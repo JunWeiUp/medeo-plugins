@@ -46,7 +46,7 @@ export const DEFAULT_RECORDING_CONFIG: RecordingConfig = {
   microphone: { enabled: false, deviceId: null, mono: true },
   camera: { enabled: false, deviceId: null, shape: 'circle', position: 'bl', mirror: true },
   clicks: { enabled: true, color: '#FF3B30', size: 'md', sound: false },
-  keystrokes: { enabled: true, shortcutsOnly: false, position: 'bottom-center' },
+  keystrokes: { enabled: true, shortcutsOnly: true, position: 'bottom-center' },
 };
 
 export const ISSUE_RECORDING_PRESET: Partial<RecordingConfig> = {
@@ -59,7 +59,7 @@ export const ISSUE_RECORDING_PRESET: Partial<RecordingConfig> = {
   separateAudio: true,
   systemAudio: { enabled: true, excludeSelf: true },
   clicks: { enabled: true, color: '#FF3B30', size: 'md', sound: false },
-  keystrokes: { enabled: true, shortcutsOnly: false, position: 'bottom-center' },
+  keystrokes: { enabled: true, shortcutsOnly: true, position: 'bottom-center' },
 };
 
 const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
@@ -77,9 +77,11 @@ export function normalizeRecordingConfig(raw: unknown): RecordingConfig {
     fps: v.fps === 30 || v.fps === 60 || v.fps === 120 ? v.fps : d.fps,
     codec: v.codec === 'auto' || v.codec === 'h264' || v.codec === 'hevc' ? v.codec : d.codec,
     quality:
-      v.quality === 'low' || v.quality === 'medium' || v.quality === 'high' || v.quality === 'lossless'
+      v.quality === 'low' || v.quality === 'medium' || v.quality === 'high'
         ? v.quality
-        : d.quality,
+        : v.quality === 'lossless'
+          ? 'high'
+          : d.quality,
     format: v.format === 'mp4' || v.format === 'gif' ? v.format : d.format,
     countdown: v.countdown === 0 || v.countdown === 3 || v.countdown === 5 ? v.countdown : d.countdown,
     showsCursor: typeof v.showsCursor === 'boolean' ? v.showsCursor : d.showsCursor,
@@ -250,7 +252,7 @@ export function buildStartPayload(
     source: sourceId,
     fps: cfg.fps,
     codec: cfg.codec,
-    quality: cfg.quality,
+    quality: cfg.quality === 'lossless' ? 'high' : cfg.quality,
     shows_cursor: cfg.showsCursor,
     exclude_plugin_windows: true,
     separate_audio: cfg.separateAudio,
@@ -343,4 +345,53 @@ export function buildIssueSummary(record: CaptureRecordV2, cfg: RecordingConfig,
       camera: cfg.camera.enabled,
     },
   };
+}
+
+/** Filters raw `telemetry.jsonl` according to a Studio export recipe so trimmed, cut,
+ *  non-shortcut, or user-excluded keystrokes never leak into a shared `issue_bundle`. */
+export function filterTelemetryJsonl(raw: string, recipe: Record<string, unknown>): string {
+  const trimStart = typeof recipe.trimStart === 'number' && Number.isFinite(recipe.trimStart) ? recipe.trimStart : 0;
+  const trimEnd = typeof recipe.trimEnd === 'number' && Number.isFinite(recipe.trimEnd) ? recipe.trimEnd : Number.POSITIVE_INFINITY;
+  const cuts = Array.isArray(recipe.cuts)
+    ? recipe.cuts
+        .filter((c): c is { start: number; end: number } =>
+          !!c && typeof c === 'object' && typeof (c as { start?: unknown }).start === 'number' && typeof (c as { end?: unknown }).end === 'number')
+        .map(c => ({ start: c.start, end: c.end }))
+    : [];
+  const cursor = recipe.cursor && typeof recipe.cursor === 'object' ? (recipe.cursor as Record<string, unknown>) : {};
+  const showKeys = cursor.showKeys !== false;
+  const shortcutsOnly = cursor.shortcutsOnly !== false;
+  const excluded = Array.isArray(cursor.excludedKeyTimes)
+    ? cursor.excludedKeyTimes.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    : [];
+
+  const out: string[] = [];
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const kind = obj.type;
+    if (kind === 'header' || kind === 'meta') {
+      out.push(trimmed);
+      continue;
+    }
+    const t = typeof obj.t === 'number' ? obj.t : null;
+    if (t !== null) {
+      if (t < trimStart || t > trimEnd) continue;
+      if (cuts.some(c => t >= c.start && t <= c.end)) continue;
+    }
+    if (kind === 'key') {
+      if (!showKeys) continue;
+      const mods = Array.isArray(obj.modifiers) ? obj.modifiers.filter(m => typeof m === 'string' && m.length > 0) : [];
+      if (shortcutsOnly && mods.length === 0) continue;
+      if (t !== null && excluded.some(et => Math.abs(et - t) < 0.025)) continue;
+    }
+    out.push(trimmed);
+  }
+  return out.length ? out.join('\n') + '\n' : '';
 }

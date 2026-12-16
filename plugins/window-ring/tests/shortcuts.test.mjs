@@ -9,13 +9,16 @@ test('recorded keys become Electron accelerators in a fixed modifier order', () 
   assert.equal(fromKey(key('ArrowLeft', { metaKey: true, altKey: true, shiftKey: true })), 'Alt+Shift+Command+Left');
   assert.equal(fromKey(key('Digit3', { ctrlKey: true })), 'Control+3');
   assert.equal(fromKey(key('F12', { altKey: true })), 'Alt+F12');
-  assert.equal(fromKey(key('BracketLeft', { ctrlKey: true })), 'Control+[');
+  assert.equal(fromKey(key('Minus', { ctrlKey: true })), 'Control+-');
+  assert.equal(fromKey(key('BracketLeft', { ctrlKey: true })), null, 'punctuation rejected by Rust Host is not recorded');
   assert.equal(fromKey(key('ControlLeft', { ctrlKey: true })), null, 'a modifier alone is not finished yet');
 });
 
 test('a global shortcut needs ⌃, ⌥ or ⌘', () => {
   assert.ok(valid('Control+Alt+R'));
   assert.ok(valid('Command+Shift+K'));
+  assert.ok(valid('Control+-'));
+  assert.ok(!valid('Control+['));
   assert.ok(!valid('Shift+K'));
   assert.ok(!valid('K'));
   assert.ok(!valid('Control+Alt'));

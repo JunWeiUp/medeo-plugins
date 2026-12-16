@@ -22,7 +22,7 @@ import {
 } from './src/protocol.ts';
 import {
   buildIssueSummary, computeBorderBounds, computeHudBounds, computeHudSize,
-  formatDuration, normalizeRecordingConfig, type RecordingConfig,
+  filterTelemetryJsonl, formatDuration, normalizeRecordingConfig, type RecordingConfig,
 } from './src/recording.ts';
 import { DEFAULTS, normalize, type Settings, type ShortcutKey } from './src/settings.ts';
 
@@ -52,7 +52,8 @@ let queue: Promise<unknown> = Promise.resolve();
 let lastDevices: CaptureDevicesResult | null = null;
 let ffmpegBin: string | null = null;
 let pinSeq = 0;
-const pins = new Map<string, { png: Buffer; payload: PinPayload }>();
+const pins = new Map<string, { png: Buffer; chunks: string[]; payload: PinPayload }>();
+const pendingPinIds: string[] = [];
 
 // Active recording runtime state
 interface ActiveRecording {
@@ -227,11 +228,14 @@ async function openPinWindow(
   const h = Math.max(80, Math.min(900, Math.round(rect?.h ?? 280)));
   const x = Math.round((display?.x ?? 100) + (rect?.x ?? 100));
   const y = Math.round((display?.y ?? 100) + (rect?.y ?? 100));
-  const payload: PinPayload = { id, dataUrl: `data:image/png;base64,${png.toString('base64')}`, width: w, height: h };
-  pins.set(id, { png, payload });
+  const chunks = split(png.toString('base64'));
+  const payload: PinPayload = { id, width: w, height: h, parts: chunks.length };
+  pins.set(id, { png, chunks, payload });
+  pendingPinIds.push(id);
   await windowsV2.open({
     id,
-    entry: `ui/pin.html?id=${encodeURIComponent(id)}`,
+    // Host rejects query strings in window entry paths; pin id is handed over on `pin-ready`.
+    entry: 'ui/pin.html',
     title: await label('action.pin'),
     width: w,
     height: h,
@@ -559,7 +563,9 @@ async function runStudioExport(req: {
     if (started.job_id) {
       await post({ type: 'review-export-progress', progress: started.progress ?? 0 });
       let finalResult: typeof started.result | undefined;
-      for (;;) {
+      const deadline = Date.now() + 15 * 60_000;
+      while (!exited) {
+        if (Date.now() > deadline) throw new Error('export_timeout');
         await new Promise(r => setTimeout(r, 250));
         const poll = await captureV2.exportState(started.job_id);
         if (typeof poll.progress === 'number') {
@@ -573,7 +579,8 @@ async function runStudioExport(req: {
           throw new Error(poll.error || 'export_failed');
         }
       }
-      exported = finalResult!;
+      if (!finalResult) throw new Error('export_cancelled');
+      exported = finalResult;
     } else if (started.ok && started.path && started.name) {
       exported = {
         path: started.path,
@@ -588,6 +595,16 @@ async function runStudioExport(req: {
       throw new Error(started.error || 'export_failed');
     }
 
+    if (req.format === 'issue_bundle' && exported.path) {
+      // Strip trimmed/cut/excluded/non-shortcut keystrokes from the exported telemetry file before sharing.
+      const telFile = path.join(exported.path, 'telemetry.jsonl');
+      if (existsSync(telFile)) {
+        const raw = await readFile(telFile, 'utf8').catch(() => null);
+        if (raw !== null) {
+          await writeFile(telFile, filterTelemetryJsonl(raw, req.recipe)).catch(() => {});
+        }
+      }
+    }
     if (req.copyFile && req.format !== 'issue_bundle' && exported.path) {
       await helper('copy-file', exported.path).catch(() => {});
     }
@@ -872,14 +889,25 @@ function onMessage(m: FromWindow) {
       if (activeRec) void post({ type: 'border-state', state: activeRec.borderState });
       break;
 
-    // Pin window
+    // Pin window (streams chunked base64 to stay well below the 1 MiB Node IPC frame cap)
     case 'pin-ready': {
-      const entry = pins.get(m.id);
-      if (entry) void post({ type: 'pin-data', pin: entry.payload });
+      const id = (m.id && pins.has(m.id) ? m.id : pendingPinIds.shift()) ?? [...pins.keys()].at(-1);
+      const entry = id ? pins.get(id) : undefined;
+      if (entry) {
+        void (async () => {
+          await post({ type: 'pin-start', pin: entry.payload });
+          for (let i = 0; i < entry.chunks.length; i++) {
+            await post({ type: 'pin-chunk', id: entry.payload.id, i, data: entry.chunks[i] });
+          }
+        })();
+      }
       break;
     }
     case 'pin-close':
       pins.delete(m.id);
+      for (let i = pendingPinIds.length - 1; i >= 0; i--) {
+        if (pendingPinIds[i] === m.id) pendingPinIds.splice(i, 1);
+      }
       void windowsV2.close(m.id).catch(() => {});
       break;
     case 'pin-copy': {
@@ -912,7 +940,8 @@ function onMessage(m: FromWindow) {
       });
       break;
     case 'review-studio-export':
-      void serial(() => runStudioExport(m));
+      // Run outside global `serial()` so a long export never blocks screenshot shortcuts or settings.
+      if (!reviewBusy) void runStudioExport(m);
       break;
 
     // Settings

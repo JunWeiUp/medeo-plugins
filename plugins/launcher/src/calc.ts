@@ -11,7 +11,13 @@ type Token = { kind: 'num'; value: number } | { kind: 'op'; value: string } | { 
 
 function tokenize(input: string): Token[] | null {
   const tokens: Token[] = [];
-  const text = input.replace(/[×xX](?=\s*[\d(.π])/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/\*\*/g, '^');
+  // Keep hex literals like `0x10` intact so they are rejected instead of turning into `0 * 10 = 0`.
+  const text = input
+    .replace(/×(?=\s*[\d(.π])/g, '*')
+    .replace(/(?<!(?:^|[^0-9a-zA-Z_])0)[xX](?=\s*[\d(.π])/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/−/g, '-')
+    .replace(/\*\*/g, '^');
   let i = 0;
   while (i < text.length) {
     const c = text[i];

@@ -301,9 +301,13 @@ function ring() {
     const next = ringAction(event.screenX - session.pointer.x, event.screenY - session.pointer.y, HUB);
     if (next !== action) void select(next);
   });
-  // Releasing ⌃ or ⌥ applies (the shortcut is still held when the ring opens); a click also
-  // applies, for a quick tap. Esc or a right click cancels.
-  window.addEventListener('keyup', event => { if (event.key === 'Control' || event.key === 'Alt') finish(true); });
+  // Releasing any modifier of the active ring shortcut applies (the shortcut is still held when the ring opens);
+  // a click also applies, for a quick tap. Esc or a right click cancels.
+  const MOD_KEY: Record<string, string> = { Control: 'Control', Alt: 'Alt', Shift: 'Shift', Command: 'Meta' };
+  window.addEventListener('keyup', event => {
+    const mods = session?.modifiers?.length ? session.modifiers : ['Control', 'Alt'];
+    if (mods.some(m => MOD_KEY[m] === event.key)) finish(true);
+  });
   window.addEventListener('keydown', event => { if (event.key === 'Escape') finish(false); });
   window.addEventListener('mousedown', event => finish(event.button === 0));
   window.addEventListener('contextmenu', event => event.preventDefault());

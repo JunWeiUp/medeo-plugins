@@ -11,13 +11,15 @@ export const appEntries = (apps: AppEntry[]): Entry[] => apps.map(a => ({
   data: { type: 'application', value: a.path, title: a.title },
 }));
 
-/** Grouping like "12,345.6789" for the row; the copied value stays plain. */
+/** Grouping like "12,345.6789" (or "12.345,6789" in de-DE) for the row; the copied value stays plain. */
 export function display(value: number, locale?: string): string {
   const plain = formatNumber(value);
   if (/e/.test(plain)) return plain;
-  const [int, frac] = plain.split('.');
-  const grouped = Number(int).toLocaleString(locale ?? 'en', { maximumFractionDigits: 0 });
-  return frac ? `${grouped}.${frac}` : grouped;
+  const fracLen = plain.includes('.') ? plain.split('.')[1].length : 0;
+  return new Intl.NumberFormat(locale ?? 'en', {
+    minimumFractionDigits: fracLen,
+    maximumFractionDigits: fracLen,
+  }).format(Number(plain));
 }
 
 /** The row for a calculation or a unit conversion, or null. */

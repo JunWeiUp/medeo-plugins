@@ -48,6 +48,8 @@ export interface RingSession {
   screen: Screen;
   window: Frame;
   gap: number;
+  /** Modifiers of the ring shortcut (`Control`/`Alt`/`Shift`/`Command`) whose release applies the selection. */
+  modifiers?: string[];
 }
 
 export type ToWorker =

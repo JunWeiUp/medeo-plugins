@@ -11,13 +11,18 @@ export function parseWords(text:string){
  if(words.size>256)throw Error('input_dictionary_too_large');return words;
 }
 /** Starts answering compositions; dispose the result to stop. */
-export function startInputProvider(persist=false):{dispose():void}{
- let words=parseWords(DEFAULT_WORDS),lastLoad=0,stopped=false,enabled=false,pulling=false,again=false;
- // Compositions are pushed as signals; the slow heartbeat only keeps the provider lease alive.
+ export function startInputProvider(persist=false):{dispose():void}{
+ let words=parseWords(DEFAULT_WORDS),lastLoad=0,stopped=false,enabled=false,granted=false,pulling=false,again=false;
+ let timer:ReturnType<typeof setTimeout>|undefined;
+ const schedule=()=>{clearTimeout(timer);timer=undefined;if(stopped||!enabled)return;timer=setTimeout(()=>{timer=undefined;void pull();},1000)};
+ // Compositions and permission changes are pushed as signals; only run the 1s lease heartbeat while enabled.
  const pull=async()=>{
   if(stopped)return;if(pulling){again=true;return}pulling=true;
   try{
-   if(!enabled&&!(await capabilities.list()).find(p=>p.permission==='input_method')?.granted)return;
+   if(!granted){
+    granted=!!(await capabilities.list()).find(p=>p.permission==='input_method')?.granted;
+    if(!granted){enabled=false;return}
+   }
    enabled=(await inputMethod.status()).enabled;
    if(!enabled)return;
    if(persist&&performance.now()-lastLoad>1000){lastLoad=performance.now();if((await capabilities.list()).find(p=>p.permission==='storage')?.granted){const saved=await storage.get<string>('dictionary');if(typeof saved==='string')words=parseWords(saved)}}
@@ -25,10 +30,11 @@ export function startInputProvider(persist=false):{dispose():void}{
     const pinyin=event.text.match(/[A-Za-z']+$/)?.[0].toLowerCase()??'';
     await inputMethod.respond(event.id,words.get(pinyin)??[]);
    }
-  }catch{enabled=false;/* Disabled, revoked and expired compositions are normal lifecycle states. */}
-  finally{pulling=false;if(again){again=false;void pull()}}
+  }catch{enabled=false;granted=false;/* Disabled, revoked and expired compositions are normal lifecycle states. */}
+  finally{pulling=false;schedule();if(again){again=false;void pull()}}
  };
- const off=events.onSignal('input_method',pull);
- const heartbeat=()=>{if(stopped)return;void pull();setTimeout(heartbeat,enabled?1000:2000)};setTimeout(heartbeat,100);
- return {dispose(){stopped=true;off()}};
+ const offIme=events.onSignal('input_method',pull);
+ const offPerm=events.onSignal('permissions',()=>{granted=false;void pull()});
+ void pull();
+ return {dispose(){stopped=true;clearTimeout(timer);offIme();offPerm()}};
 }

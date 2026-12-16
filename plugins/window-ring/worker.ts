@@ -49,8 +49,13 @@ async function load(): Promise<void> {
   try {
     const [saved, menu] = await Promise.all([storage.get('shortcuts'), storage.get<boolean>('tray')]);
     overrides = clean(saved); status.tray = menu !== false; status.storage = true;
-  } catch (error) { status.storage = code(error) !== 'permission_denied'; }
-  loaded = true;
+    loaded = true;
+  } catch (error) {
+    const denied = code(error) === 'permission_denied';
+    status.storage = !denied;
+    // If storage was denied initially, allow retrying once the user grants it later.
+    if (!denied) loaded = true;
+  }
   publishAccelerators();
 }
 function publishAccelerators() {
@@ -236,8 +241,16 @@ async function apply(action: Action, window: ManagedWindow, screens: ManagedScre
   }
   try {
     const result = await wait<{ frame: Frame }>(windowManagement.setFrame(window.id, target));
-    // Remember what the app actually accepted: that is what the next press compares against.
-    if (action === 'undo') lastApplied.delete(window.id); else lastApplied.set(window.id, { action: applied, frame: result.frame });
+    // Remember what the app actually accepted: that is what the next press compares against (bounded LRU).
+    if (action === 'undo') lastApplied.delete(window.id);
+    else {
+      lastApplied.delete(window.id);
+      lastApplied.set(window.id, { action: applied, frame: result.frame });
+      if (lastApplied.size > 200) {
+        const oldest = lastApplied.keys().next().value;
+        if (oldest !== undefined) lastApplied.delete(oldest);
+      }
+    }
     status.last = { action: applied, ok: true };
     post({ type: 'applied', action: applied });
   } catch (error) {
@@ -273,7 +286,9 @@ async function openRing(): Promise<boolean> {
   const { gap } = await settings();
   const session = ++sessions;
   ring = { session, window, screen };
-  const message: RingSession = { type: 'ring', session, pointer, screen, window: window.frame, gap };
+  const ringAccel = status.accelerators.ring ?? 'Control+Alt+R';
+  const modifiers = ringAccel.split('+').slice(0, -1).filter(Boolean);
+  const message: RingSession = { type: 'ring', session, pointer, screen, window: window.frame, gap, modifiers };
   // A page that is already loaded gets the session now; a new one asks with `hello` once ready.
   pendingRing = message;
   await appWindows.open({ id: RING, entry: 'ui/ring.html', title: await i18n.t('action.ring'), width: 240, height: 240, overlay: true });

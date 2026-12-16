@@ -5,9 +5,29 @@
 //   incoming/               where the pasteboard helper drops images and write requests
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rename, rm, writeFile, readdir } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { annotate, htmlText, LIMITS, prune, SEARCH_CHARS, upsert, type Entry, type Kind, type Limits } from './history.ts';
+
+/** Cap file paths kept inline on Entry metadata so rows stay far below the 1 MiB IPC frame limit;
+ *  full file lists live in `blobs/<hash>.json` and are restored on copy/paste. */
+const MAX_INLINE_FILES = 50;
+const MAX_INLINE_FILES_BYTES = 8 * 1024;
+const SAFE_HASH = /^[0-9a-f]{64}$/;
+export const isSafeHash = (hash: unknown): hash is string => typeof hash === 'string' && SAFE_HASH.test(hash);
+
+export function previewFiles(files: readonly string[]): string[] {
+  const out: string[] = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (out.length >= MAX_INLINE_FILES) break;
+    const len = Buffer.byteLength(file) + 4;
+    if (out.length > 0 && bytes + len > MAX_INLINE_FILES_BYTES) break;
+    out.push(file);
+    bytes += len;
+  }
+  return out;
+}
 
 /** One line of `pasteboard.js watch`. */
 export interface Copy {
@@ -39,12 +59,19 @@ export class Store {
   }
 
   async load(): Promise<void> {
-    await mkdir(this.blobs, { recursive: true });
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    await chmod(this.dir, 0o700).catch(() => {});
+    await mkdir(this.blobs, { recursive: true, mode: 0o700 });
+    await chmod(this.blobs, 0o700).catch(() => {});
     await rm(this.incoming, { recursive: true, force: true });
-    await mkdir(this.incoming, { recursive: true });
+    await mkdir(this.incoming, { recursive: true, mode: 0o700 });
     try {
       const data = JSON.parse(await readFile(path.join(this.dir, 'history.json'), 'utf8'));
-      this.entries = Array.isArray(data?.entries) ? data.entries.filter((e: Entry) => e && typeof e.hash === 'string') : [];
+      this.entries = Array.isArray(data?.entries)
+        ? data.entries
+            .filter((e: Entry) => e && isSafeHash(e.hash))
+            .map((e: Entry) => (e.kind === 'files' && Array.isArray(e.files) ? { ...e, files: previewFiles(e.files) } : e))
+        : [];
     } catch { this.entries = []; }
     await this.trim();
   }
@@ -57,15 +84,20 @@ export class Store {
     let entry: Entry, body: Body | null = null;
     if (copy.files?.length) {
       const joined = copy.files.join('\n');
-      entry = { ...base, kind: 'files', hash: sha('files', joined), text: joined.slice(0, SEARCH_CHARS), size: copy.files.length, files: copy.files };
+      const inline = previewFiles(copy.files);
+      entry = { ...base, kind: 'files', hash: sha('files', joined), text: joined.slice(0, SEARCH_CHARS), size: copy.files.length, files: inline };
+      if (inline.length < copy.files.length) body = { files: copy.files };
     } else if (copy.image) {
       const bytes = await readFile(copy.image).catch(() => null);
       if (!bytes?.length) return null;
       const hash = sha('image', bytes), file = path.join(this.blobs, `${hash}.png`);
       await rename(copy.image, file);
+      await chmod(file, 0o600).catch(() => {});
       const dims = await run('/usr/bin/sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
       const width = Number(/pixelWidth: (\d+)/.exec(dims ?? '')?.[1]) || undefined, height = Number(/pixelHeight: (\d+)/.exec(dims ?? '')?.[1]) || undefined;
-      await run('/usr/bin/sips', ['-Z', '240', '-s', 'format', 'jpeg', '-s', 'formatOptions', '70', file, '--out', path.join(this.blobs, `${hash}.thumb.jpg`)]);
+      const thumb = path.join(this.blobs, `${hash}.thumb.jpg`);
+      await run('/usr/bin/sips', ['-Z', '240', '-s', 'format', 'jpeg', '-s', 'formatOptions', '70', file, '--out', thumb]);
+      await chmod(thumb, 0o600).catch(() => {});
       entry = { ...base, kind: 'image', hash, text: '', size: bytes.length, width, height };
     } else {
       const kind: Kind = copy.html ? 'html' : copy.rtf ? 'rtf' : 'text';
@@ -76,7 +108,9 @@ export class Store {
       body = { text, html: copy.html ?? null, rtf: copy.rtf ?? null };
     }
     const result = upsert(this.entries, entry);
-    if (!result.duplicate && body) await writeFile(path.join(this.blobs, `${entry.hash}.json`), JSON.stringify(body));
+    if (!result.duplicate && body) {
+      await writeFile(path.join(this.blobs, `${entry.hash}.json`), JSON.stringify(body), { mode: 0o600 });
+    }
     this.entries = result.entries;
     const removed = await this.trim();
     this.save();
@@ -85,14 +119,21 @@ export class Store {
 
   /** What to put back on the pasteboard for an entry. */
   async body(entry: Entry): Promise<Body | null> {
-    if (entry.kind === 'files') return { files: entry.files ?? [] };
+    if (!isSafeHash(entry.hash)) return null;
+    if (entry.kind === 'files') {
+      try {
+        const stored = JSON.parse(await readFile(path.join(this.blobs, `${entry.hash}.json`), 'utf8')) as Body;
+        if (Array.isArray(stored?.files)) return { files: stored.files };
+      } catch { /* inline preview holds the full list */ }
+      return { files: entry.files ?? [] };
+    }
     if (entry.kind === 'image') return { image: path.join(this.blobs, `${entry.hash}.png`) };
     try { return JSON.parse(await readFile(path.join(this.blobs, `${entry.hash}.json`), 'utf8')); }
     catch { return entry.kind === 'text' ? { text: entry.text } : null; }
   }
 
   async thumbnail(entry: Entry): Promise<string | null> {
-    if (entry.kind !== 'image') return null;
+    if (entry.kind !== 'image' || !isSafeHash(entry.hash)) return null;
     const bytes = await readFile(path.join(this.blobs, `${entry.hash}.thumb.jpg`)).catch(() => null);
     return bytes ? `data:image/jpeg;base64,${bytes.toString('base64')}` : null;
   }
@@ -145,7 +186,7 @@ export class Store {
     const data = JSON.stringify({ version: 1, entries: this.entries });
     this.saving = this.saving.then(async () => {
       const tmp = path.join(this.dir, 'history.json.tmp');
-      await writeFile(tmp, data);
+      await writeFile(tmp, data, { mode: 0o600 });
       await rename(tmp, path.join(this.dir, 'history.json'));
     }).catch(error => console.error('saving history failed:', error));
     return this.saving;

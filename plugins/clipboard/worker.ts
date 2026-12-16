@@ -10,7 +10,7 @@ import type { Filter } from './src/history.ts';
 import { Pasteboard } from './src/pasteboard.ts';
 import { DEFAULTS, limitsOf, normalize, validShortcut, type Settings } from './src/settings.ts';
 import { launcherItems, type Labels } from './src/launcher.ts';
-import { Store, type Copy } from './src/store.ts';
+import { isSafeHash, previewFiles, Store, type Copy } from './src/store.ts';
 import type { Reply, Request, Row, State } from './src/protocol.ts';
 
 /** Under the 1 MiB channel limit with room for the envelope. */
@@ -34,11 +34,17 @@ const serial = <T>(task: () => Promise<T>) => { const next = queue.then(task); q
 const errorCode = (error: unknown) => error instanceof Error ? error.message : String(error);
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+function wireRow(row: Row): Row {
+  return row.kind === 'files' && Array.isArray(row.files) ? { ...row, files: previewFiles(row.files) } : row;
+}
+
 function sendAll() {
   let chunk: Row[] = [], size = 0, first = true;
   const flush = () => { post({ type: 'rows', reset: first, rows: chunk }); first = false; chunk = []; size = 0; };
-  for (const row of store.entries) {
+  for (const raw of store.entries) {
+    const row = wireRow(raw);
     const bytes = Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (bytes > CHUNK_BUDGET) continue;
     if (chunk.length && size + bytes > CHUNK_BUDGET) flush();
     chunk.push(row); size += bytes;
   }
@@ -47,22 +53,30 @@ function sendAll() {
 }
 
 async function captured(copy: Copy) {
-  if (exited || state.settings.paused) return;
+  if (exited || state.settings.paused) {
+    if (copy.image) await rm(copy.image, { force: true }).catch(() => {});
+    return;
+  }
   const result = await store.ingest(copy);
   if (!result) return;
   if (result.removed.length) post({ type: 'removed', ids: result.removed.map(e => e.id) });
-  post({ type: 'added', row: result.entry });
+  post({ type: 'added', row: wireRow(result.entry) });
 }
 
 async function saveSettings(patch: Partial<Settings>) {
+  const wasPaused = state.settings.paused;
   const next = normalize({ ...state.settings, ...patch });
   if (patch.shortcut !== undefined && !validShortcut(patch.shortcut)) return toast('error', 'settings.shortcut.invalid');
-  await writeFile(settingsFile, JSON.stringify(next));
+  await writeFile(settingsFile, JSON.stringify(next), { mode: 0o600 });
   const limitsChanged = next.maxItems !== state.settings.maxItems || next.retentionDays !== state.settings.retentionDays;
   setState({ settings: next });
   if (limitsChanged) { const removed = await store.setLimits(limitsOf(next)); if (removed.length) post({ type: 'removed', ids: removed.map(e => e.id) }); }
   if (patch.shortcut !== undefined) await registerShortcut();
-  if (patch.paused !== undefined) await showTray().catch(() => {});
+  if (patch.paused !== undefined && next.paused !== wasPaused) {
+    if (next.paused) pasteboard.stop();
+    else pasteboard.resume();
+    await showTray().catch(() => {});
+  }
 }
 
 /** (Re)binds the summon shortcut to the saved accelerator. */
@@ -144,7 +158,8 @@ async function paste(id: string, plain: boolean) {
   const entry = store.entries.find(e => e.id === id);
   const body = entry && await store.body(entry);
   if (!entry || !body) return toast('error', 'toast.copyFailed');
-  const ok = await pasteboard.write(plain && entry.text ? { text: entry.text } : body);
+  const fullText = body.text ?? entry.text;
+  const ok = await pasteboard.write(plain && fullText ? { text: fullText } : body);
   if (!ok) return toast('error', 'toast.copyFailed');
   if (!state.settings.autoPaste) { await hidePanel(); return; }
   if (!await refreshTrust()) return toast('info', 'toast.copiedNeedsAccess');
@@ -162,7 +177,9 @@ async function copyOnly(id: string) {
 /** The newest entry's text, pasted without formatting (a command, so it can have its own shortcut). */
 async function pastePlain() {
   const entry = store.entries.find(e => e.text);
-  if (!entry || !await pasteboard.write({ text: entry.text })) return { pasted: false };
+  const body = entry && await store.body(entry);
+  const fullText = body?.text ?? entry?.text;
+  if (!entry || !fullText || !await pasteboard.write({ text: fullText })) return { pasted: false };
   if (!state.settings.autoPaste || !await refreshTrust()) return { pasted: false, copied: true };
   return { pasted: await pasteboard.paste() };
 }
@@ -204,15 +221,18 @@ async function toDrive(id: string, choose: boolean) {
   const send = (input: { type: string; value: string; title?: string }) => plugins.run<{ ok?: boolean; cancelled?: boolean; error?: string }>(NETDISK, command, { input });
   try {
     if (entry.kind === 'image') {
+      if (!isSafeHash(entry.hash)) return;
       const file = path.join(temp, `${c['drive.image'] ?? 'Clipboard image'} ${stamp}.png`);
       await copyFile(path.join(store.blobs, `${entry.hash}.png`), file);
       await send({ type: 'image', value: file });
     } else if (entry.kind === 'files') {
-      const present = (entry.files ?? []).filter(f => existsSync(f));
+      const body = await store.body(entry);
+      const present = (body?.files ?? entry.files ?? []).filter(f => existsSync(f));
       if (!present.length) { toast('error', 'toast.driveGone'); return; }
       for (const f of present.slice(0, 20)) if ((await stat(f)).isFile()) await send({ type: 'file', value: f });
     } else {
-      const text = entry.text ?? '';
+      const body = await store.body(entry);
+      const text = body?.text ?? entry.text ?? '';
       if (Buffer.byteLength(text) <= 16 * 1024) await send({ type: /^https?:\/\/\S+$/.test(text.trim()) ? 'url' : 'text', value: text, title: entry.note || undefined });
       else {
         const file = path.join(temp, `${(entry.note || text).replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 40) || 'Text'}.txt`);
@@ -254,7 +274,7 @@ export const { activate, deactivate } = definePlugin({
       try { state.settings = normalize(JSON.parse(await readFile(settingsFile, 'utf8'))); } catch {}
       await store.load();
       await store.setLimits(limitsOf(state.settings));
-      pasteboard.start();
+      if (!state.settings.paused) pasteboard.start();
     });
     // The shortcut and the menu-bar icon need the platform: set them once this instance has taken over.
     void (async () => {

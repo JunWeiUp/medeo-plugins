@@ -10,10 +10,8 @@ const SYMBOLS: Record<string, string> = {
   Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘', Left: '←', Right: '→', Up: '↑', Down: '↓',
   Enter: '↩', Space: 'Space', Backspace: '⌫', Tab: '⇥', Plus: '+',
 };
-const PUNCTUATION: Record<string, string> = {
-  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'",
-  Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '`',
-};
+// Only punctuation accepted by Rust Host `shortcuts.register` (`[A-Za-z0-9+_-]`).
+const PUNCTUATION: Record<string, string> = { Minus: '-' };
 const NAMED: Record<string, string> = {
   ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
   Enter: 'Enter', NumpadEnter: 'Enter', Space: 'Space', Backspace: 'Backspace', Tab: 'Tab',
@@ -42,10 +40,11 @@ const canonical = (accelerator: string) => {
 };
 export const same = (a: string, b: string) => canonical(a).toLowerCase() === canonical(b).toLowerCase();
 
-/** A global shortcut needs ⌃, ⌥ or ⌘ (⇧ alone would eat ordinary typing) and one non-modifier key. */
+/** A global shortcut needs ⌃, ⌥ or ⌘ (⇧ alone would eat ordinary typing) and one Host-valid non-modifier key. */
 export function valid(accelerator: string): boolean {
   const parts = accelerator.split('+'), key = parts.pop();
   if (!key || (MODIFIERS as readonly string[]).includes(key)) return false;
+  if (!/^[A-Za-z0-9_-]+$/.test(key)) return false;
   if (parts.some(p => !(MODIFIERS as readonly string[]).includes(p)) || new Set(parts).size !== parts.length) return false;
   return parts.some(p => p !== 'Shift');
 }

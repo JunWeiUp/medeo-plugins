@@ -58,13 +58,25 @@ async function write(root: Root, dir: string, input: LauncherInput, name: string
   return path;
 }
 
-/** Ask where in the small window; null when the user cancels or closes it. */
-async function ask(request: Omit<ToPicker, 'type' | 'roots'>): Promise<{ root: string; remember: boolean } | null> {
+/** Ask where in the small window; null when the user cancels or closes it.
+ *  When invoked from a Launcher session, periodic progress heartbeats prevent the 30s command timeout. */
+async function ask(
+  request: Omit<ToPicker, 'type' | 'roots'>,
+  session?: ReturnType<typeof launcher.session>,
+): Promise<{ root: string; remember: boolean } | null> {
   asking?.resolve(null);
   const choice = new Promise<{ root: string; remember: boolean } | null>(resolve => { asking = { request, resolve }; });
-  await appWindows.open({ id: PICKER, entry: 'ui/store.html', title: await t('store_title'), width: 440, height: 500 });
+  const title = await t('store_title');
+  await appWindows.open({ id: PICKER, entry: 'ui/store.html', title, width: 440, height: 500 });
+  const heartbeat = session ? setInterval(() => { void session.progress(title).catch(() => {}); }, 10_000) : null;
+  if (session) void session.progress(title).catch(() => {});
   const timeout = setTimeout(() => asking?.resolve(null), 5 * 60_000);
-  try { return await choice; } finally { clearTimeout(timeout); asking = null; await appWindows.close(PICKER).catch(() => {}); }
+  try { return await choice; } finally {
+    clearTimeout(timeout);
+    if (heartbeat) clearInterval(heartbeat);
+    asking = null;
+    await appWindows.close(PICKER).catch(() => {});
+  }
 }
 
 /** The picker window's side of the conversation. */
@@ -72,7 +84,11 @@ export function listen() {
   return channel.onMessage<FromPicker>(message => {
     if (!asking) return;
     if (message?.type === 'store.hello') {
-      void driveRoots().then(roots => channel.post({ type: 'store.request', ...asking!.request, roots: roots.map(r => ({ name: r.name, label: r.label })) } satisfies ToPicker));
+      const current = asking;
+      void driveRoots().then(roots => {
+        if (asking !== current) return;
+        return channel.post({ type: 'store.request', ...current.request, roots: roots.map(r => ({ name: r.name, label: r.label })) } satisfies ToPicker);
+      });
     } else if (message?.type === 'store.choose' && typeof message.root === 'string') {
       asking.resolve({ root: message.root, remember: message.remember === true });
     } else if (message?.type === 'store.cancel') {
@@ -107,7 +123,7 @@ export async function receive(args: unknown, choose: boolean): Promise<{ ok: boo
     let dest: Destination | null = choose ? null : remembered[from] ?? null;
     let root = dest ? roots.find(r => r.name === dest!.root) : undefined;
     if (!root) {
-      const picked = await ask({ name, size: input.file?.size ?? input.value.length, from, remembered: remembered[from]?.root ?? null });
+      const picked = await ask({ name, size: input.file?.size ?? input.value.length, from, remembered: remembered[from]?.root ?? null }, session);
       if (!picked) {
         if (session) await session.result({ tone: 'info', title: await t('store_cancelled') });
         return { ok: false, cancelled: true };

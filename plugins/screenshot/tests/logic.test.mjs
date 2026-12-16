@@ -15,8 +15,10 @@ import {
   computeHudBounds,
   detectFpsHealth,
   effectiveCodec,
+  filterTelemetryJsonl,
   formatBytes,
   formatDuration,
+  ISSUE_RECORDING_PRESET,
   normalizeRecordingConfig,
 } from '../src/recording.ts';
 import {
@@ -126,7 +128,7 @@ test('chunks reassemble', () => {
 test('120Hz recording config normalization and auto HEVC selection', () => {
   assert.deepEqual(normalizeRecordingConfig(null), DEFAULT_RECORDING_CONFIG);
   assert.equal(DEFAULT_RECORDING_CONFIG.keystrokes.enabled, true);
-  assert.equal(DEFAULT_RECORDING_CONFIG.keystrokes.shortcutsOnly, false);
+  assert.equal(DEFAULT_RECORDING_CONFIG.keystrokes.shortcutsOnly, true);
   const cfg = normalizeRecordingConfig({
     fps: 120,
     codec: 'auto',
@@ -139,6 +141,7 @@ test('120Hz recording config normalization and auto HEVC selection', () => {
     keystrokes: { enabled: true, shortcutsOnly: false, position: 'bottom-left' },
   });
   assert.equal(cfg.fps, 120);
+  assert.equal(cfg.quality, 'high');
   assert.equal(cfg.clicks.color, '#007AFF');
   assert.equal(cfg.camera.shape, 'rounded');
   assert.equal(cfg.keystrokes.shortcutsOnly, false);
@@ -253,16 +256,40 @@ test('Studio telemetry parsing, Auto-Zoom clustering, easing, and export recipe'
   // 6.0 - 1.0 (cut) + 1.0 (0.5x slowmo on 1s span) + 1.0 (freeze) = 7.0s
   assert.equal(Math.round(computeOutputDuration(proj) * 10) / 10, 7.0);
 
-  // Keystroke filter: shortcutsOnly and per-key exclusion
+  // Keystroke filter: default is shortcutsOnly=true; disabling includes plain keys, per-key exclusion removes them
+  assert.equal(DEFAULT_RECORDING_CONFIG.keystrokes.shortcutsOnly, true);
+  assert.equal(ISSUE_RECORDING_PRESET.keystrokes?.shortcutsOnly, true);
+  assert.equal(normalizeRecordingConfig({ quality: 'lossless' }).quality, 'high');
   const keyEvents = parseTelemetryJsonl([
     JSON.stringify({ type: 'key', t: 1.0, modifiers: [], label: 'A', key_code: 0 }),
     JSON.stringify({ type: 'key', t: 2.0, modifiers: ['⌘'], label: '⌘S', key_code: 1 }),
   ].join('\n'));
+  assert.equal(activeKeystrokes(keyEvents, proj).length, 1);
+  proj.cursor.shortcutsOnly = false;
   assert.equal(activeKeystrokes(keyEvents, proj).length, 2);
   proj.cursor.shortcutsOnly = true;
   assert.equal(activeKeystrokes(keyEvents, proj).length, 1);
   proj.cursor.excludedKeyTimes = [2.0];
   assert.equal(activeKeystrokes(keyEvents, proj).length, 0);
+
+  // Issue bundle telemetry filtering strips trimmed, cut, non-shortcut, and manually excluded keystrokes
+  const rawTel = [
+    JSON.stringify({ type: 'header', version: 1, fps: 120 }),
+    JSON.stringify({ type: 'key', t: 0.2, modifiers: ['⌘'], label: '⌘A' }),
+    JSON.stringify({ type: 'key', t: 1.2, modifiers: [], label: 'p' }),
+    JSON.stringify({ type: 'key', t: 2.5, modifiers: ['⌘'], label: '⌘C' }),
+    JSON.stringify({ type: 'key', t: 3.5, modifiers: ['⌘'], label: '⌘V' }),
+    JSON.stringify({ type: 'key', t: 4.0, modifiers: ['⌘'], label: '⌘S' }),
+    JSON.stringify({ type: 'click', t: 3.8, down: true, x: 0.5, y: 0.5 }),
+  ].join('\n');
+  const filteredTel = filterTelemetryJsonl(rawTel, {
+    trimStart: 0.5,
+    trimEnd: 5.0,
+    cuts: [{ start: 2.0, end: 3.0 }],
+    cursor: { showKeys: true, shortcutsOnly: true, excludedKeyTimes: [3.5] },
+  });
+  const kept = filteredTel.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(kept.map(e => `${e.type}:${e.label ?? e.t ?? ''}`), ['header:', 'key:⌘S', 'click:3.8']);
 
   const spec = estimateExportSpec(proj, 2560, 1440, 'hevc120');
   assert.equal(spec.format, 'mp4');

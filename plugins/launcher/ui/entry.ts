@@ -290,7 +290,7 @@ function iconBox(entry: Entry, small = false): HTMLElement {
   if (entry.kind === 'answer') { box.classList.add('answer'); box.textContent = '='; return box; }
   const src = entry.kind === 'app' ? appIcons.get(entry.key) : entry.image ?? (entry.symbol ? null : entry.pluginIcon);
   if (src) { box.classList.add('img'); const img = el('img'); img.src = src; img.alt = ''; box.append(img); return box; }
-  if (entry.symbol && SYMBOLS[entry.symbol]) { box.classList.add('sym'); box.textContent = SYMBOLS[entry.symbol]; return box; }
+  if (entry.symbol && Object.hasOwn(SYMBOLS, entry.symbol)) { box.classList.add('sym'); box.textContent = SYMBOLS[entry.symbol]; return box; }
   if (entry.pluginIcon && !small) { box.classList.add('img'); const img = el('img'); img.src = entry.pluginIcon; img.alt = ''; box.append(img); return box; }
   box.textContent = (entry.pluginName ?? entry.title).slice(0, 1).toUpperCase();
   return box;
@@ -480,13 +480,38 @@ function leave(): boolean {
   if (scope) { scope = null; providerRows = []; refresh(); return true; }
   return false;
 }
+function matchesShortcut(event: KeyboardEvent, spec: string): boolean {
+  const parts = spec.split('+');
+  const key = parts.pop();
+  if (!key) return false;
+  const mods = new Set(parts);
+  return event.metaKey === mods.has('Cmd')
+    && event.ctrlKey === mods.has('Ctrl')
+    && event.altKey === mods.has('Alt')
+    && event.shiftKey === mods.has('Shift')
+    && event.key.toUpperCase() === key.toUpperCase();
+}
 document.addEventListener('keydown', event => {
+  if (event.isComposing || event.keyCode === 229) return;
   const k = event.key;
   if (menu) {
     if (k === 'ArrowDown' || k === 'ArrowUp') { event.preventDefault(); menuSel = (menuSel + (k === 'ArrowDown' ? 1 : -1) + menu.length) % menu.length; drawMenu(); return; }
     if (k === 'Enter') { event.preventDefault(); const run = menu[menuSel]?.run; closeMenu(); void run?.(); return; }
+    const hit = menu.find(m => m.key && matchesShortcut(event, m.key));
+    if (hit) { event.preventDefault(); closeMenu(); void hit.run(); return; }
   }
-  if (mode.kind === 'view' && mode.view.type === 'confirm' && mode.run?.prompt && k === 'Enter' && !menu) { event.preventDefault(); void answerPrompt(true); return; }
+  if (mode.kind === 'view' && mode.view.type === 'confirm' && mode.run?.prompt && k === 'Enter' && !menu) {
+    // Destructive confirmations require ⌘↩ or explicit button click so a stray Enter cannot delete data.
+    if (mode.view.style !== 'destructive' || event.metaKey) {
+      event.preventDefault();
+      void answerPrompt(true);
+    }
+    return;
+  }
+  if (!menu && mode.kind === 'search' && rows[selected]) {
+    const hit = actionsOf(rows[selected].entry).find(a => a.key && matchesShortcut(event, a.key));
+    if (hit) { event.preventDefault(); void hit.run(); return; }
+  }
   const grid = mode.kind === 'args' && !!list.querySelector('.grid');
   const move = (delta: number) => { event.preventDefault(); if (rows.length) { selected = (selected + delta + rows.length) % rows.length; drawSelection(); } };
   if (k === 'ArrowDown' || (event.ctrlKey && k === 'n')) move(grid ? 4 : 1);

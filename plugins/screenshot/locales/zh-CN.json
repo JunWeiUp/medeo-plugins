@@ -405,5 +405,10 @@
   "studio.export.kvSize": "预估体积",
   "studio.export.kvExtra": "附加产物",
   "studio.export.hwNote": "Apple Silicon VideoToolbox 硬件加速渲染，导出过程不阻塞编辑界面。",
-  "studio.export.revealAfter": "导出完成后在访达中显示"
+  "studio.export.revealAfter": "导出完成后在访达中显示",
+  "studio.export.pIssuePill": "120fps + 遥测",
+  "studio.cam.tl": "左上",
+  "studio.cam.tr": "右上",
+  "studio.cam.bl": "左下",
+  "studio.cam.br": "右下"
 }
