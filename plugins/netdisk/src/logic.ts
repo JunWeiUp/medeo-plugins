@@ -45,11 +45,13 @@ export function when(ms: number | null | undefined, now = Date.now()): string {
 export const format = (template: string | undefined, params: Record<string, string | number> = {}) =>
   (template ?? '').replace(/\{(\w+)\}/g, (_, k) => (k in params ? String(params[k]) : `{${k}}`));
 
-/** Which drive folder a granted root belongs to, from its display path: the last path segment equal to a
- * folder's name decides, and whatever follows is the prefix. Null when the root is not inside one. */
+/** Which drive folder a granted root belongs to, from its display path: skip leading home
+ *  segments (`/Users/<user>` or `~`), then match the outermost synced folder name so a
+ *  subfolder sharing another synced folder's name still binds to its enclosing drive root. */
 export function linkFor(rootName: string, folders: { id: string; name: string }[]): { folder: string; prefix: string } | null {
   const parts = rootName.split('/').filter(Boolean);
-  for (let i = parts.length - 1; i >= 0; i--) {
+  const start = parts[0] === 'Users' && parts.length > 2 ? 2 : parts[0] === '~' ? 1 : 0;
+  for (let i = start; i < parts.length; i++) {
     const folder = folders.find(f => f.name === parts[i]);
     if (folder) return { folder: folder.id, prefix: parts.slice(i + 1).join('/') };
   }

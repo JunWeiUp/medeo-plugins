@@ -14,6 +14,8 @@ test('converts within a category with several spellings', () => {
   near(convert('100 km/h to mph').result, 62.1371192237);
   near(convert('1 acre to m2').result, 4046.8564224);
   near(convert('5 公斤 换成 斤').result, 10);
+  near(convert('5公斤换成斤').result, 10);
+  near(convert('10 m into cm').result, 1000);
   assert.equal(convert('10 km to mi').to, 'mi');
 });
 test('temperatures convert through kelvin', () => {

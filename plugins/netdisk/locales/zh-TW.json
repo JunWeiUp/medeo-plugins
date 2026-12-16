@@ -39,7 +39,6 @@
   "st_downloading": "下載中 {p}%",
   "st_failed": "同步失敗",
   "st_cloud": "僅在雲端",
-  "st_unknown": "—",
   "empty": "這個資料夾是空的，把檔案拖進來即可存入。",
   "items": "{n} 項",
   "selected": "已選 {n} 項",

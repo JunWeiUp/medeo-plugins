@@ -24,7 +24,7 @@ Star the snippets you reuse and add a note to find them by. Clearing the history
 
 ## Privacy
 
-History stays on this Mac, in the plugin's own storage. You can pause recording at any time from the panel or with the **Pause or Resume Recording** command; uninstalling the plugin removes its history.
+History stays on this Mac, in the plugin's own storage. You can pause recording at any time from the panel or with the **Pause or Resume Recording** command; clearing the history (or choosing to delete saved data when uninstalling the plugin) removes stored entries.
 
 ## Permissions
 

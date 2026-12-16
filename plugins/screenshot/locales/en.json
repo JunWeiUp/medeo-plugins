@@ -405,5 +405,10 @@
   "studio.export.kvSize": "Estimated Size",
   "studio.export.kvExtra": "Extras",
   "studio.export.hwNote": "Hardware-accelerated via Apple Silicon VideoToolbox without blocking Studio.",
-  "studio.export.revealAfter": "Show in Finder after export"
+  "studio.export.revealAfter": "Show in Finder after export",
+  "studio.export.pIssuePill": "120fps + Telemetry",
+  "studio.cam.tl": "Top Left",
+  "studio.cam.tr": "Top Right",
+  "studio.cam.bl": "Bottom Left",
+  "studio.cam.br": "Bottom Right"
 }

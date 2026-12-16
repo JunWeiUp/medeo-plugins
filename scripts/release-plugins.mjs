@@ -104,7 +104,7 @@ function notes({ manifest, publisher, digest, item, sha256, size, zh }) {
     `| 插件 ID | \`${manifest.id}\` |`,
     `| 版本 | ${manifest.version} |`,
     `| 运行时 | ${manifest.runtime === 'node' ? 'Node（需单独确认）' : '沙盒'} |`,
-    `| 权限 | ${manifest.permissions.map(p => '`' + p + '`').join(' ') || '—'} |`,
+    `| 权限 | ${manifest.permissions.map(p => '`' + (typeof p === 'string' ? p : `${Object.keys(p)[0]}(${Object.values(p).flat().join(', ')})`) + '`').join(' ') || '—'} |`,
     `| 发布者 | \`${publisher}\` |`,
     `| SHA-256 | \`${sha256}\` |`,
     `| 签名索引摘要 | \`${digest}\` |`,
@@ -257,7 +257,7 @@ export async function prepare(item, key, out, { download = downloadOriginal, pub
   // open an AI edit workspace without this repository; keys and builds stay out.
   await cp(item.dir, path.join(dir, metadata.medeo.source), { recursive: true, filter: file => {
     const name = path.basename(file);
-    return !['node_modules', 'dist', 'build', '.git', '.DS_Store'].includes(name) && !name.endsWith('.pem') && !name.endsWith('.medeoplugin');
+    return !['node_modules', 'dist', 'build', 'tests', '.git', '.DS_Store'].includes(name) && !name.endsWith('.pem') && !name.endsWith('.medeoplugin');
   } });
   // npm's page shows the plugin's own introduction (the signed README.md), then how to verify the package.
   const intro = catalog.files['README.md'] ? Buffer.from(catalog.files['README.md'], 'base64').toString('utf8').trimEnd() + '\n\n---\n\n' : `# ${metadata.name}\n\n`;

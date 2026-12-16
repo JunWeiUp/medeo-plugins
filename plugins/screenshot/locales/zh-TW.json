@@ -405,5 +405,10 @@
   "studio.export.kvSize": "預估體積",
   "studio.export.kvExtra": "附加產物",
   "studio.export.hwNote": "Apple Silicon VideoToolbox 硬體加速算圖，匯出過程不阻塞編輯介面。",
-  "studio.export.revealAfter": "匯出完成後在 Finder 中顯示"
+  "studio.export.revealAfter": "匯出完成後在 Finder 中顯示",
+  "studio.export.pIssuePill": "120fps + 遙測",
+  "studio.cam.tl": "左上",
+  "studio.cam.tr": "右上",
+  "studio.cam.bl": "左下",
+  "studio.cam.br": "右下"
 }

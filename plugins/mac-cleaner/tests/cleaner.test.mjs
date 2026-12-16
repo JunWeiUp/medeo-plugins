@@ -83,11 +83,26 @@ test('scan finds rule items, project artifacts and skips system data', async () 
 });
 test('protected paths are refused, through links too', () => {
   const root = home();
-  for (const p of ['/', '/System/Library', '/usr/bin', '/private/var/db/x', root, `${root}/.Trash`, `${root}/Library/Keychains/login.keychain-db`, `${root}/Library/Caches/app.medeo.desktop.stg`])
+  for (const p of [
+    '/', '/Users', '/System/Library', '/SYSTEM/Library', '/usr/bin', '/private/var/db/x',
+    root, `${root}/Library`, `${root}/Documents`, `${root}/Desktop`, `${root}/Downloads`,
+    `${root}/.Trash`, `${root}/.ssh/id_ed25519`, `${root}/.medeo/plugin-dev/dev-key.pem`,
+    `${root}/Library/Keychains/login.keychain-db`, `${root}/LIBRARY/KEYCHAINS/login.keychain-db`,
+    `${root}/Library/Caches/app.medeo.desktop.stg`, `${root}/Library/Caches/foo/../../../Documents`,
+  ]) {
     assert.ok(isProtected(p, root), p);
+  }
   symlinkSync('/System', path.join(root, 'sys'));
   assert.ok(isProtected(path.join(root, 'sys'), root));
+  assert.ok(isProtected(path.join(root, 'sys/nonexistent/child'), root));
+  // Broken symlink must fail closed rather than returning false.
+  symlinkSync('/nonexistent-target-for-test', path.join(root, 'dangling'));
+  assert.ok(isProtected(path.join(root, 'dangling'), root));
   assert.ok(!isProtected(`${root}/Library/Caches/Homebrew`, root));
+  // Unsafe env overrides pointing to protected directories must fall back to defaults.
+  assert.equal(resolvePath('${GOCACHE}', { GOCACHE: '~' }, root), `${root}/Library/Caches/go-build`);
+  assert.equal(resolvePath('${GOCACHE}', { GOCACHE: `${root}/Documents` }, root), `${root}/Library/Caches/go-build`);
+  assert.equal(resolvePath('${GOCACHE}', { GOCACHE: '/' }, root), `${root}/Library/Caches/go-build`);
 });
 test('trash batches stay under the request limit', () => {
   const long = Array.from({ length: 600 }, (_, i) => `/Users/x/${'a'.repeat(200)}/${i}`);

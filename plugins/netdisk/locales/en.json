@@ -39,7 +39,6 @@
   "st_downloading": "Downloading {p}%",
   "st_failed": "Sync failed",
   "st_cloud": "Only in the cloud",
-  "st_unknown": "—",
   "empty": "This folder is empty. Drag files here to store them.",
   "items": "{n} items",
   "selected": "{n} selected",

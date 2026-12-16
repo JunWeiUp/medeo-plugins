@@ -633,7 +633,19 @@ function drawFrameLoop() {
       }
     }
   }
-  rafId = requestAnimationFrame(drawFrameLoop);
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+  if (screenVideo && !screenVideo.paused && !screenVideo.ended && !document.hidden) {
+    rafId = requestAnimationFrame(drawFrameLoop);
+  }
+}
+
+function scheduleFrame() {
+  if (!rafId && !document.hidden) {
+    rafId = requestAnimationFrame(drawFrameLoop);
+  }
 }
 
 function togglePlayback() {
@@ -1099,7 +1111,9 @@ function renderInspector() {
         shapeSeg.append(b);
       }
       const posSeg = el('div', 'st-seg four');
-      for (const [corner, lbl] of [['tl', '左上'], ['tr', '右上'], ['bl', '左下'], ['br', '右下']] as [CameraCorner, string][]) {
+      for (const [corner, lbl] of [
+        ['tl', tr('studio.cam.tl')], ['tr', tr('studio.cam.tr')], ['bl', tr('studio.cam.bl')], ['br', tr('studio.cam.br')],
+      ] as [CameraCorner, string][]) {
         const b = el('button', `st-seg-item${project.camera.position === corner ? ' on' : ''}`, lbl);
         b.addEventListener('click', () => { pushUndo(); project!.camera.position = corner; applyStageStyles(); renderInspector(); });
         posSeg.append(b);
@@ -1845,7 +1859,7 @@ function renderPopovers() {
     const presets: { id: StudioExportPresetId; title: string; pill: string; tone: string; desc: string }[] = [
       { id: 'hevc120', title: tr('studio.export.pHevcTitle'), pill: 'HEVC hvc1', tone: 'acc', desc: tr('studio.export.pHevcDesc') },
       { id: 'h264_60', title: tr('studio.export.pH264Title'), pill: 'H.264 High', tone: 'grn', desc: tr('studio.export.pH264Desc') },
-      { id: 'issue120', title: tr('studio.export.pIssueTitle'), pill: '120fps + 遥测', tone: 'org', desc: tr('studio.export.pIssueDesc') },
+      { id: 'issue120', title: tr('studio.export.pIssueTitle'), pill: tr('studio.export.pIssuePill'), tone: 'org', desc: tr('studio.export.pIssueDesc') },
       { id: 'gif20', title: tr('studio.export.pGifTitle'), pill: '20fps · ≤960px', tone: 'blu', desc: tr('studio.export.pGifDesc') },
     ];
     for (const p of presets) {
@@ -2244,12 +2258,14 @@ function renderShell() {
       m.playbackRate = screenVideo!.playbackRate;
       void m.play().catch(() => {});
     }
+    scheduleFrame();
   });
   screenVideo.addEventListener('pause', () => {
     syncPlayButton();
     camVideo?.pause();
     micAudio?.pause();
     sysAudio?.pause();
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
   });
   screenVideo.addEventListener('seeked', () => {
     const cur = screenVideo!.currentTime;
@@ -2257,7 +2273,9 @@ function renderShell() {
       if (m) m.currentTime = cur;
     }
     lastOverlayTickBucket = -1;
+    scheduleFrame();
   });
+  screenVideo.addEventListener('loadeddata', () => scheduleFrame());
 
   stageWallEl.append(stageFrameEl);
   stage.append(stageWallEl);
@@ -2279,10 +2297,17 @@ function renderShell() {
   renderInspector();
   renderTimeline();
   renderPopovers();
-  rafId = requestAnimationFrame(drawFrameLoop);
+  scheduleFrame();
 }
 
 export async function startReview() {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    } else {
+      scheduleFrame();
+    }
+  });
   t = await i18n.catalog().catch(() => ({}));
   document.title = tr('studio.title');
   i18n.onDidChangeLocale(async () => {

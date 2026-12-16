@@ -77,9 +77,9 @@ export interface ReviewState {
 
 export interface PinPayload {
   id: string;
-  dataUrl: string;
   width: number;
   height: number;
+  parts: number;
 }
 
 export interface HubRecentScreenshot {
@@ -168,9 +168,11 @@ export type FromReview =
   | { type: 'review-reveal'; id: string }
   | { type: 'review-record-new'; issueMode: boolean };
 
-export type ToPin = { type: 'pin-data'; pin: PinPayload };
+export type ToPin =
+  | { type: 'pin-start'; pin: PinPayload }
+  | { type: 'pin-chunk'; id: string; i: number; data: string };
 export type FromPin =
-  | { type: 'pin-ready'; id: string }
+  | { type: 'pin-ready'; id?: string }
   | { type: 'pin-close'; id: string }
   | { type: 'pin-copy'; id: string }
   | { type: 'pin-save'; id: string };

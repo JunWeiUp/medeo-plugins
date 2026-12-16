@@ -49,9 +49,14 @@ export class Pasteboard {
 
   stop(): void {
     this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.child?.kill();
     this.child = null;
+  }
+
+  resume(): void {
+    this.stopped = false;
+    this.start();
   }
 
   /** Runs a one-shot helper mode and parses its JSON line. */
@@ -70,7 +75,7 @@ export class Pasteboard {
 
   async write(body: Body): Promise<boolean> {
     const request = path.join(this.incoming, `write-${randomUUID()}.json`);
-    await writeFile(request, JSON.stringify(body));
+    await writeFile(request, JSON.stringify(body), { mode: 0o600 });
     try { return (await this.once(['write', request]))?.ok === true; }
     finally { await rm(request, { force: true }); }
   }

@@ -46,3 +46,26 @@ test('the history survives a restart', async () => {
   const empty = new Store(store.dir); await empty.load();
   assert.equal(empty.entries.length, 0);
 });
+
+test('large file lists stay bounded in metadata while body restores all paths; long text is not truncated; bad hashes are refused', async () => {
+  const store = fresh(); await store.load();
+  const many = Array.from({ length: 300 }, (_, i) => `/Users/test/Desktop/folder-${i}/file-${i}.png`);
+  const f = await store.ingest({ files: many });
+  assert.equal(f.entry.size, 300);
+  assert.ok((f.entry.files?.length ?? 0) <= 50, 'entry.files inline metadata must stay bounded');
+  assert.deepEqual(await store.body(f.entry), { files: many });
+
+  const longText = 'x'.repeat(6000) + '-END';
+  const t = await store.ingest({ text: longText });
+  assert.equal(t.entry.text.length, 4000);
+  assert.equal((await store.body(t.entry))?.text, longText);
+
+  // Tampered hash with path traversal must be ignored on load and refused by body/thumbnail.
+  await store.flush();
+  const badEntry = { ...t.entry, id: 'evil', hash: '../../etc/passwd' };
+  assert.equal(await store.body(badEntry), null);
+  assert.equal(await store.thumbnail({ ...badEntry, kind: 'image' }), null);
+  writeFileSync(path.join(store.dir, 'history.json'), JSON.stringify({ version: 1, entries: [badEntry, t.entry] }));
+  const reloaded = new Store(store.dir, () => 2000); await reloaded.load();
+  assert.deepEqual(reloaded.entries.map(e => e.id), [t.entry.id]);
+});

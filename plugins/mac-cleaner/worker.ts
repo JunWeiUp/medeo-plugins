@@ -262,16 +262,20 @@ async function launcherClean(args: unknown, scopes: Scope[]): Promise<unknown> {
   const locale = (await i18n.state().catch(() => null))?.locale ?? 'en';
   const t = (key: string, params: Record<string, string | number> = {}) => i18n.t(key, params).catch(() => key);
   let phase = { title: await t('launcher.scanning'), message: '' as string | undefined, value: undefined as number | undefined };
+  let confirming = false;
   const show = () => session.progress(phase.title, { message: phase.message, value: phase.value }).catch(() => {});
-  // The command stays alive only while it keeps the launcher informed: report at least every few seconds.
+  // Keep the launcher informed while scanning or cleaning, never overwriting an open confirm prompt.
   const beat = setInterval(() => {
+    if (confirming) return;
     if (state.status === 'scanning') {
       const found = items.filter(i => scopes.includes(scopeOf(i.category)));
-      void t('launcher.found', { count: found.length, size: size(found.reduce((n, i) => n + i.bytes, 0), locale) }).then(m => { phase.message = m; void show(); });
+      void t('launcher.found', { count: found.length, size: size(found.reduce((n, i) => n + i.bytes, 0), locale) }).then(m => {
+        if (!confirming && state.status === 'scanning') { phase.message = m; void show(); }
+      });
     } else if (state.status === 'cleaning') {
       phase.value = state.progress.total ? state.progress.done / state.progress.total : undefined;
       void show();
-    } else void show();
+    }
   }, 1500);
   try {
     // A scan from the last half hour is reused: the launcher should not make the user wait minutes twice.
@@ -285,15 +289,21 @@ async function launcherClean(args: unknown, scopes: Scope[]): Promise<unknown> {
     for (const item of chosen) { const g = groups.get(item.category) ?? { bytes: 0, count: 0 }; g.bytes += item.bytes; g.count++; groups.set(item.category, g); }
     const ordered = [...groups].sort((a, b) => b[1].bytes - a[1].bytes);
     const total = chosen.reduce((n, i) => n + i.bytes, 0);
-    const answer = await session.confirm({
-      title: await t('launcher.confirm', { size: size(total, locale) }),
-      message: await t('launcher.confirm_note'),
-      items: await Promise.all(ordered.map(async ([category, g]) => ({
-        id: category, title: await t(`category.${category}.title`), subtitle: await t('launcher.items', { count: g.count }),
-        accessory: { text: size(g.bytes, locale) }, checked: true,
-      }))),
-      confirm: await t('launcher.go'), style: 'destructive',
-    });
+    confirming = true;
+    let answer;
+    try {
+      answer = await session.confirm({
+        title: await t('launcher.confirm', { size: size(total, locale) }),
+        message: await t('launcher.confirm_note'),
+        items: await Promise.all(ordered.map(async ([category, g]) => ({
+          id: category, title: await t(`category.${category}.title`), subtitle: await t('launcher.items', { count: g.count }),
+          accessory: { text: size(g.bytes, locale) }, checked: true,
+        }))),
+        confirm: await t('launcher.go'), style: 'destructive',
+      });
+    } finally {
+      confirming = false;
+    }
     if (!answer.confirmed) return { ok: false, cancelled: true };
     const picked = new Set(answer.selected ?? ordered.map(([c]) => c));
     const ids = chosen.filter(i => picked.has(i.category)).map(i => i.id);

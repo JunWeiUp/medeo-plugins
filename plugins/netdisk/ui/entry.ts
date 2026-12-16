@@ -48,7 +48,7 @@ const s = {
   switcher: null as null | { query: string; index: number },
   dropping: false,
 };
-let watch: string | null = null, refreshTimer = 0, listToken = 0, dragOut = false;
+let watch: string | null = null, watchCursor = 0, generation: number | null = null, refreshTimer = 0, listToken = 0, dragOut = false;
 const layout = (): Layout => (s.root && s.layouts[s.root.name]) || 'grid';
 
 // ---------- DOM helpers (no innerHTML) ----------
@@ -139,6 +139,7 @@ async function start() {
   document.title = t('plugin.name');
   try {
     const state = await drive.state();
+    generation = state.generation;
     if (!state.signedIn) return show('signed_out');
     if (state.engine !== 'ready') return show('unavailable');
     s.status = state.status;
@@ -235,12 +236,15 @@ async function go(place: Place | undefined, stack: Place[], other: Place[]) {
 /** Reload when the folder changes on disk (Medeo's file watch), not on a timer. */
 async function follow() {
   if (watch) { await files.unwatch(watch).catch(() => {}); watch = null; }
+  watchCursor = 0;
   try { watch = (await rooted(id => files.watch(id, s.path, false))).id; } catch { /* a listing still works */ }
 }
 events.onSignal('files.watch', async () => {
   if (!watch || s.view !== 'files') return;
-  const changed = await files.events(watch, 0).catch(() => null);
-  if (changed?.events.some(e => e.kind !== 'ready')) await reload();
+  const changed = await files.events(watch, watchCursor).catch(() => null);
+  if (!changed) return;
+  watchCursor = changed.cursor;
+  if (changed.rescan_required || changed.events.some(e => e.kind !== 'ready')) await reload();
 });
 /** Sync states, speeds and failures. Only while something moves does it check again (3 s, window visible). */
 async function refreshStates() {
@@ -253,12 +257,26 @@ async function refreshStates() {
       paths.length ? drive.fileStates(root.folder, paths.map(p => drivePath(root, p))) : Promise.resolve({} as Record<string, FileState>),
       drive.transfers(), drive.failed(), drive.state(),
     ]);
+    if (generation !== null && state.generation !== generation) {
+      generation = state.generation;
+      s.root = null; s.path = '';
+      return void start();
+    }
+    generation = state.generation;
     s.states = Object.fromEntries(paths.map(p => [p, (states as Record<string, FileState>)[drivePath(root, p)] ?? { state: 'unknown' as const }]));
     s.up = transfers.uploadBytesPerSec; s.down = transfers.downloadBytesPerSec;
     s.failed = failed.filter(f => s.roots.some(r => r.folder === f.folder));
     s.status = state.status;
     if (!state.signedIn) return show('signed_out');
-    render();
+    // Avoid tearing down an active search/rename input (or breaking IME composition) on 3s ticks.
+    const active = document.activeElement as HTMLElement | null;
+    const typingInChrome = !!active && (active.dataset.testid === 'netdisk.search' || active.dataset.testid === 'netdisk.rename');
+    if (s.view === 'files' && (typingInChrome || s.renaming)) {
+      if (!s.renaming) renderContent();
+      renderXfer();
+    } else {
+      render();
+    }
   } catch (error) { if (unavailable(error)) return show(unavailable(error)!); }
   const moving = busy(s.states) || s.jobs.some(j => j.stage === 'copying') || s.up > 0 || s.down > 0;
   if (moving) refreshTimer = window.setTimeout(() => (document.visibilityState === 'visible' ? void refreshStates() : document.addEventListener('visibilitychange', () => void refreshStates(), { once: true })), 3000);
@@ -353,7 +371,7 @@ function openMenu(x: number, y: number, items: Item[]) {
   for (const it of items) {
     if (it === 'sep') { if (nodes.length && !(nodes.at(-1) instanceof HTMLHRElement)) nodes.push(el('hr')); continue; }
     nodes.push(el('button', { role: 'menuitem', class: `${it.danger ? 'danger' : ''} ${it.check ? 'check' : ''}`, test: `menu.${it.key}`, onclick: () => { closeMenu(); it.run(); } },
-      el('i', {}, it.check ? '✓' : it.icon), t(it.key.startsWith('sort_') || it.key.startsWith('view_') ? it.key : `m_${it.key}`), it.kbd ? el('kbd', {}, it.kbd) : null));
+      el('i', {}, it.check ? '✓' : it.icon), t(it.key.startsWith('sort_') || it.key.startsWith('view_') || it.key === 'remove_folder' ? it.key : `m_${it.key}`), it.kbd ? el('kbd', {}, it.kbd) : null));
   }
   if (nodes.at(-1) instanceof HTMLHRElement) nodes.pop();
   menuBox.replaceChildren(...nodes);
@@ -465,12 +483,15 @@ function render() {
   if (input && document.activeElement !== input) { input.focus(); const dot = input.value.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : input.value.length); }
 }
 function draw() {
+  const prevScroll = app.querySelector<HTMLElement>('[data-testid="netdisk.content"]')?.scrollTop ?? 0;
   app.setAttribute('aria-busy', String(s.view === 'loading'));
   if (s.view === 'loading') return app.replaceChildren();
   if (s.view === 'signed_out' || s.view === 'unsupported' || s.view === 'unavailable') return app.replaceChildren(top(null), statePage());
   if (s.view === 'pick') return app.replaceChildren(top(null), pickPage());
   const body = el('div', { class: `body${s.info && s.view === 'files' ? ' with-info' : ''}` }, side(), s.view === 'failed' ? failedView() : mainView(), s.info && s.view === 'files' ? infoPanel() : null);
   app.replaceChildren(top(s.root), body, ...(s.switcher ? [switcher()] : []));
+  const nextScroll = app.querySelector<HTMLElement>('[data-testid="netdisk.content"]');
+  if (nextScroll && prevScroll) nextScroll.scrollTop = prevScroll;
   renderXfer();
 }
 function top(root: Root | null) {
@@ -544,7 +565,13 @@ function mainView() {
   main.append(el('div', { id: 'xfer' }));
   return main;
 }
-function renderContent() { const box = app.querySelector<HTMLElement>('[data-testid="netdisk.content"]'); if (box) renderContentInto(box); }
+function renderContent() {
+  const box = app.querySelector<HTMLElement>('[data-testid="netdisk.content"]');
+  if (!box) return;
+  const scrollTop = box.scrollTop;
+  renderContentInto(box);
+  box.scrollTop = scrollTop;
+}
 function renderContentInto(box: HTMLElement) {
   const list = shown();
   if (!s.entries.length) {

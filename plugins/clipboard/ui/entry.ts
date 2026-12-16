@@ -292,6 +292,7 @@ function bind() {
     if (list.scrollTop + list.clientHeight > list.scrollHeight - 400 && limit < visible().length) { limit += PAGE; renderList(); }
   };
   document.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (get<HTMLDialogElement>('confirm').open) return;
     if (recording) {
       e.preventDefault();
@@ -312,7 +313,7 @@ function bind() {
     else if (e.key === 'f' && e.metaKey) { e.preventDefault(); input.focus(); input.select(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
     else if (e.key === 'Enter' && selected) { e.preventDefault(); if (e.metaKey) send({ type: 'copy', id: selected }); else paste(selected, e.shiftKey); }
-    else if ((e.key === 'Backspace' || e.key === 'Delete') && selected && (document.activeElement !== input || !input.value)) { e.preventDefault(); remove(selected); }
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && selected && (document.activeElement !== input || e.metaKey)) { e.preventDefault(); remove(selected); }
     else if (e.key === 'Tab') { e.preventDefault(); const at = FILTERS.indexOf(filter); filter = FILTERS[(at + (e.shiftKey ? FILTERS.length - 1 : 1)) % FILTERS.length]; limit = PAGE; selected = ''; render(); }
     else if (e.key === 'd' && e.metaKey && selected) { e.preventDefault(); const entry = entries.find(x => x.id === selected); if (entry) send({ type: 'favorite', id: entry.id, favorite: !entry.favorite }); }
   });

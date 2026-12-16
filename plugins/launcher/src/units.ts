@@ -77,10 +77,10 @@ const unit = (name: string) => UNITS.get(name.trim().toLowerCase().replace(/^°\
 
 export interface Conversion { value: number; from: string; to: string; result: number }
 
-/** `<number> <unit> (to|in|as|=|->|→) <unit>`, or null. */
+/** `<number> <unit> (to|into|in|as|=|->|→|换成|转) <unit>`, or null. */
 export function convert(input: string): Conversion | null {
-  const match = /^\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*(.+?)\s+(?:to|in|as|into|=|->|→|换成|转)\s*(.+?)\s*$/i.exec(input)
-    ?? /^\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*(.+?)\s*(?:=|->|→)\s*(.+?)\s*$/i.exec(input);
+  const match = /^\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*(.+?)\s+(?:into|to|in|as|=|->|→|换成|转)\s*(.+?)\s*$/i.exec(input)
+    ?? /^\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*(.+?)\s*(?:=|->|→|换成|转)\s*(.+?)\s*$/i.exec(input);
   if (!match) return null;
   const value = Number(match[1].replace(/,/g, ''));
   const from = unit(match[2]), to = unit(match[3]);

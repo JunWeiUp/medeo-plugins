@@ -36,6 +36,10 @@ test('roots link to the drive folder they live in', () => {
   const folders = [{ id: 'f1', name: '设计素材' }, { id: 'f2', name: '客户交付' }];
   assert.deepEqual(linkFor('/Users/me/Medeo/设计素材', folders), { folder: 'f1', prefix: '' });
   assert.deepEqual(linkFor('~/Medeo/客户交付/2026/合同', folders), { folder: 'f2', prefix: '2026/合同' });
+  // A subfolder whose name matches another synced root binds to its enclosing drive folder.
+  assert.deepEqual(linkFor('/Users/me/Medeo/设计素材/客户交付', folders), { folder: 'f1', prefix: '客户交付' });
+  // Leading /Users/<username> is skipped so a username matching a folder name never hijacks linking.
+  assert.deepEqual(linkFor('/Users/设计素材/Medeo/客户交付', folders), { folder: 'f2', prefix: '' });
   assert.equal(linkFor('/Users/me/Desktop', folders), null);
   assert.equal(drivePath({ prefix: '2026' }, 'a.pdf'), '2026/a.pdf');
   assert.equal(drivePath({ prefix: '' }, 'a.pdf'), 'a.pdf');
@@ -90,4 +94,19 @@ test('a sent item is stored under a safe name', async () => {
   assert.equal(nameFor({ type: 'url', value: 'https://a.b/', title: 'Medeo 首页' }), 'Medeo 首页.webloc');
   assert.equal(nameFor({ type: 'text', value: '   ' }), 'Text.txt');
   assert.match(webloc('https://a.b/?x=1&y=<2>'), /<string>https:\/\/a\.b\/\?x=1&amp;y=&lt;2>/);
+});
+
+test('locale catalogs have no duplicate keys and keep st_unknown distinct from dash', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const path = await import('node:path');
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../locales');
+  for (const file of ['en.json', 'zh-CN.json', 'zh-TW.json']) {
+    const raw = readFileSync(path.join(dir, file), 'utf8');
+    const keys = [...raw.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(m => m[1]);
+    assert.equal(new Set(keys).size, keys.length, `${file} contains duplicate keys`);
+    const parsed = JSON.parse(raw);
+    assert.ok(parsed.st_unknown && parsed.st_unknown !== '—', `${file} st_unknown must not be overwritten by dash`);
+    assert.ok(parsed.remove_folder, `${file} must define remove_folder`);
+  }
 });
