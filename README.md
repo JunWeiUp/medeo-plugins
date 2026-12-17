@@ -33,7 +33,10 @@ npx medeo-plugin dev plugins/launcher   # rebuild on change and load into a runn
 Never commit signing keys. Packages signed with a different key than the installed copy are
 treated as a different publisher.
 
-Official signed releases are currently still published from the Medeo plugin SDK release pipeline.
+Official signed releases are built and published directly from this repository (`JunWeiUp/medeo-plugins`)
+via [`.github/workflows/release-plugins.yml`](.github/workflows/release-plugins.yml) to npm
+(`@medeo-plugin/plugin-<slug>`). Bump a plugin's `manifest.json` `version` and merge to `main`
+(or trigger the workflow manually) to publish.
 
 ## License
 

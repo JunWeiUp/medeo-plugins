@@ -32,7 +32,10 @@ npx medeo-plugin dev plugins/launcher   # 改动即重建并加载进运行中�
 
 签名密钥不要提交进仓库。与已安装版本签名密钥不同的包会被视为另一个发布者。
 
-官方签名发布目前仍由 Medeo 插件 SDK 的发布流程完成。
+官方签名发布由本仓库（`JunWeiUp/medeo-plugins`）通过
+[`.github/workflows/release-plugins.yml`](.github/workflows/release-plugins.yml) 直接构建并发布到 npm
+（`@medeo-plugin/plugin-<slug>`）。升级对应插件 `manifest.json` 的 `version` 后合入 `main`
+（或手动触发该 workflow）即可发布。
 
 ## 许可证
 
