@@ -486,7 +486,7 @@ export async function startDashboard(): Promise<void> {
         el('div', { className: 'card-head' },
           el('div', null,
             el('div', { className: 'card-title' }, tr.t('disk.artTitle', 'Large Rebuildable Build Caches')),
-            el('div', { className: 'card-sub' }, `${formatBytes(d.totalArtifactBytes)} across target/, node_modules, build/, dist/`),
+            el('div', { className: 'card-sub' }, tr.t('disk.artSub', '{size} across target/, node_modules, build/, dist/', { size: formatBytes(d.totalArtifactBytes) })),
           ),
         ),
         el('div', { className: 'row-list' }, ...artifacts.map(art => el('div', { className: 'item-row' },
@@ -704,6 +704,13 @@ export async function startDashboard(): Promise<void> {
   // ---------------- Main Render
 
   function render() {
+    const prevContentScroll = root!.querySelector<HTMLElement>('.content')?.scrollTop ?? 0;
+    const prevSidebarScroll = root!.querySelector<HTMLElement>('.sidebar')?.scrollTop ?? 0;
+    const activeEl = document.activeElement;
+    const wasSearchFocused = activeEl instanceof HTMLInputElement && activeEl.classList.contains('search-input');
+    const selStart = wasSearchFocused ? activeEl.selectionStart : null;
+    const selEnd = wasSearchFocused ? activeEl.selectionEnd : null;
+
     root!.innerHTML = '';
     if (!snap) {
       root!.append(el('div', { className: 'empty-state', style: 'grid-column: 1 / -1; align-self: center' }, tr.t('loading', 'Collecting Agent telemetry…')));
@@ -719,14 +726,23 @@ export async function startDashboard(): Promise<void> {
         el('div', { className: 'brand-icon' }, 'AM'),
         el('div', null,
           el('div', { className: 'brand-title' }, tr.t('plugin.name', 'Agent Monitor')),
-          el('div', { className: 'brand-sub num' }, `${s.system.agentProcessCount} proc · ${s.system.alertCount} alert`),
+          el('div', { className: 'brand-sub num' }, tr.t('brand.sub', '{procs} proc · {alerts} alert', { procs: s.system.agentProcessCount, alerts: s.system.alertCount })),
         ),
       ),
       el('nav', { className: 'nav-list' },
         ...tabs.map(item => el('button', {
           className: `nav-btn${item.id === activeTab ? ' active' : ''}`,
           'data-testid': `nav.${item.id}`,
-          onClick: () => { activeTab = item.id; send({ type: 'set-tab', tab: item.id }); render(); },
+          onClick: () => {
+            const changed = activeTab !== item.id;
+            activeTab = item.id;
+            send({ type: 'set-tab', tab: item.id });
+            render();
+            if (changed) {
+              const contentEl = root!.querySelector<HTMLElement>('.content');
+              if (contentEl) contentEl.scrollTop = 0;
+            }
+          },
         },
           el('span', { className: 'nav-label' },
             el('span', { className: 'nav-dot' }),
@@ -801,6 +817,16 @@ export async function startDashboard(): Promise<void> {
 
     const main = el('main', { className: 'main' }, topbar, viewEl);
     root!.append(sidebar, main);
+
+    if (prevContentScroll > 0) viewEl.scrollTop = prevContentScroll;
+    if (prevSidebarScroll > 0) sidebar.scrollTop = prevSidebarScroll;
+    if (wasSearchFocused) {
+      const nextSearch = root!.querySelector<HTMLInputElement>('.search-input');
+      if (nextSearch) {
+        nextSearch.focus();
+        if (selStart !== null && selEnd !== null) nextSearch.setSelectionRange(selStart, selEnd);
+      }
+    }
 
     if (showSettings) root!.append(renderSettingsModal(s.settings));
     const killModal = renderKillConfirm();
