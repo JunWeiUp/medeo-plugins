@@ -40,7 +40,15 @@ function origin(item: Item) {
   if (item.category === 'downloads') return t(`${item.rule}.detail`);
   return abbreviate(item.path, state?.home ?? '');
 }
-const APP_NAMES: Record<string, string> = { 'codex-app': 'Codex', codex: 'Codex', 'claude-app': 'Claude' };
+const APP_NAMES: Record<string, string> = {
+  'codex-app': 'Codex',
+  codex: 'Codex',
+  'claude-app': 'Claude',
+  'antigravity-app': 'Antigravity',
+  't3-app': 'T3 Code',
+  'orca-app': 'Orca',
+  'paseo-app': 'Paseo',
+};
 function subtitle(item: Item) {
   if (item.running && item.guard) return t('agent.running', { app: APP_NAMES[item.guard] });
   if (item.kind === 'command') return t(`rule.${item.rule}.note`);

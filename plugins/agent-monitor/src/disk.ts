@@ -6,6 +6,7 @@ import type {
   AgentDiskEntry,
   AgentFamily,
   BuildArtifactEntry,
+  CleanerCategory,
   DiskGovernanceState,
   WorktreeEntry,
 } from './types.ts';
@@ -101,17 +102,19 @@ interface AgentLocationSpec {
   family: AgentFamily;
   label: string;
   relPath: string;
-  cleanerCategory: 'codex' | 'claude' | 'projects' | null;
+  cleanerCategory: CleanerCategory | null;
 }
 
 const AGENT_STORAGE_SPECS: AgentLocationSpec[] = [
+  { id: 't3-home', family: 'antigravity', label: 'T3 Code & Antigravity (~/.t3)', relPath: '.t3', cleanerCategory: 't3code' },
   { id: 'claude-home', family: 'claude', label: 'Claude Code (~/.claude)', relPath: '.claude', cleanerCategory: 'claude' },
   { id: 'claude-app', family: 'claude', label: 'Claude Desktop Support', relPath: 'Library/Application Support/Claude', cleanerCategory: 'claude' },
   { id: 'codex-home', family: 'codex', label: 'Codex (~/.codex)', relPath: '.codex', cleanerCategory: 'codex' },
   { id: 'codex-app', family: 'codex', label: 'Codex App Support', relPath: 'Library/Application Support/Codex', cleanerCategory: 'codex' },
-  { id: 'dsh-home', family: 'deepseek', label: 'DeepSeek Harness (~/.dsh)', relPath: '.dsh', cleanerCategory: null },
-  { id: 'gemini-home', family: 'gemini', label: 'Gemini / Antigravity (~/.gemini)', relPath: '.gemini', cleanerCategory: null },
-  { id: 'cursor-home', family: 'cursor', label: 'Cursor (~/.cursor)', relPath: '.cursor', cleanerCategory: null },
+  { id: 'gemini-home', family: 'antigravity', label: 'Antigravity / Gemini (~/.gemini)', relPath: '.gemini', cleanerCategory: 'antigravity' },
+  { id: 'dsh-home', family: 'deepseek', label: 'DeepSeek Harness (~/.dsh)', relPath: '.dsh', cleanerCategory: 'agents' },
+  { id: 'paseo-home', family: 'other', label: 'Paseo (~/.paseo)', relPath: '.paseo', cleanerCategory: 'agents' },
+  { id: 'cursor-home', family: 'cursor', label: 'Cursor (~/.cursor)', relPath: '.cursor', cleanerCategory: 'agents' },
   { id: 'opencode-home', family: 'opencode', label: 'OpenCode (~/.local/share/opencode)', relPath: '.local/share/opencode', cleanerCategory: null },
 ];
 

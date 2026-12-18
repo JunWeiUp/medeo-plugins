@@ -4,7 +4,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { plugins } from '@one2x/medeo-plugin-sdk';
-import { OFFICIAL_PLUGIN_IDS, type EcosystemPluginInfo, type OfficialPluginId, type WindowRingAction } from './types.ts';
+import {
+  OFFICIAL_PLUGIN_IDS,
+  type CleanerCategory,
+  type EcosystemPluginInfo,
+  type OfficialPluginId,
+  type WindowRingAction,
+} from './types.ts';
 
 export const OFFICIAL_PLUGIN_META: Record<OfficialPluginId, { defaultName: string }> = {
   'app.medeo.mac-cleaner': { defaultName: 'Mac Cleaner' },
@@ -58,7 +64,7 @@ const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 /** Opens Mac Cleaner focused on the relevant Agent / project / disk analysis view (v1.8.0+), falling back to `plugins.open`. */
 export async function invokeMacCleaner(
   eco: Record<OfficialPluginId, EcosystemPluginInfo>,
-  opts: { category?: 'codex' | 'claude' | 'projects'; path?: string },
+  opts: { category?: CleanerCategory; path?: string },
 ): Promise<EcosystemResult> {
   const id: OfficialPluginId = 'app.medeo.mac-cleaner';
   const info = eco[id];

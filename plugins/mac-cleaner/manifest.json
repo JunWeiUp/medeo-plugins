@@ -111,12 +111,15 @@
                 {
                   "value": "agent",
                   "title": "Clean AI Agent caches",
-                  "subtitle": "Claude & Codex caches, logs, and idle worktrees",
+                  "subtitle": "Codex, Claude, Antigravity, T3 Code, DeepSeek, Paseo & Orca caches, logs & worktrees",
                   "keywords": [
                     "agent",
                     "claude",
                     "codex",
-                    "aaa",
+                    "antigravity",
+                    "t3",
+                    "paseo",
+                    "orca",
                     "worktree"
                   ]
                 }

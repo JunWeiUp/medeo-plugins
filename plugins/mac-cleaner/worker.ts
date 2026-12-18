@@ -178,7 +178,15 @@ async function diskAction(action: 'reveal' | 'terminal' | 'copy' | 'trash', targ
 }
 
 const toast = (tone: 'success' | 'info' | 'error', key: string, params?: Record<string, string>) => post({ type: 'toast', tone, key, params });
-const APP: Record<string, string> = { 'codex-app': 'Codex', codex: 'Codex', 'claude-app': 'Claude' };
+const APP: Record<string, string> = {
+  'codex-app': 'Codex',
+  codex: 'Codex',
+  'claude-app': 'Claude',
+  'antigravity-app': 'Antigravity',
+  't3-app': 'T3 Code',
+  'orca-app': 'Orca',
+  'paseo-app': 'Paseo',
+};
 /** One item from the context menu. Moving to the Trash asks nothing (as in Mackit and Finder), so it refuses what needs the clean flow. */
 async function itemAction(action: 'reveal' | 'terminal' | 'copy' | 'trash', id: string) {
   const item = items.find(i => i.id === id);
@@ -252,7 +260,7 @@ function diskFailed(error: unknown) {
 // the Trash with progress, then show what was freed. The window's state follows along.
 const QUICK: Scope[] = ['general', 'developer'];
 const RECENT_SCAN_MS = 30 * 60_000;
-const AGENT_CATEGORIES = new Set(['claude', 'codex']);
+const AGENT_CATEGORIES = new Set(['codex', 'claude', 'antigravity', 't3code', 'agents']);
 async function launcherClean(args: unknown, scopes: Scope[], categories?: Set<string>): Promise<unknown> {
   const session = launcher.session(args);
   // Deleting needs the user's eyes: without a launcher to ask in, the window is the place.

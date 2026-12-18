@@ -194,9 +194,26 @@ test('ecosystem manifest commands and locales stay valid without adding permissi
   assert.ok(manifest.commands.some(c => c.id === 'cleaner.inspect'));
   const scopeArg = manifest.contributes.launcher.commands.find(c => c.command === 'cleaner.scope')?.arguments?.[0];
   assert.ok(scopeArg?.options?.some(o => o.value === 'agent'));
+  const catalogs = {};
   for (const loc of ['en', 'zh-CN', 'zh-TW']) {
     const cat = JSON.parse(readFileSync(path.join(dir, 'locales', `${loc}.json`), 'utf8'));
+    catalogs[loc] = cat;
     assert.ok(cat['command.cleaner.inspect'], `${loc} missing command.cleaner.inspect`);
     assert.ok(cat['launcher.cleaner.scope.scope.agent'], `${loc} missing launcher.cleaner.scope.scope.agent`);
+    for (const c of ['codex', 'claude', 'antigravity', 't3code', 'agents']) {
+      assert.ok(cat[`category.${c}.title`], `${loc} missing category.${c}.title`);
+      assert.ok(cat[`category.${c}.summary`], `${loc} missing category.${c}.summary`);
+    }
+  }
+  const enKeys = Object.keys(catalogs.en).sort();
+  assert.deepEqual(Object.keys(catalogs['zh-CN']).sort(), enKeys, 'zh-CN locale key mismatch with en');
+  assert.deepEqual(Object.keys(catalogs['zh-TW']).sort(), enKeys, 'zh-TW locale key mismatch with en');
+  // Every rule referenced in src/agents.ts + scan.ts agent artifacts must have title & note in all locales.
+  const agentsSrc = readFileSync(path.join(dir, 'src/agents.ts'), 'utf8') + '\n' + readFileSync(path.join(dir, 'src/scan.ts'), 'utf8');
+  const ruleIds = new Set([...agentsSrc.matchAll(/['"]((?:codex|claude|antigravity|t3code|agents)\.[a-z0-9-]+)['"]/g)].map(m => m[1]));
+  assert.ok(ruleIds.size >= 40, `expected >= 40 AI Agent rules, found ${ruleIds.size}`);
+  for (const r of ruleIds) {
+    assert.ok(catalogs.en[`rule.${r}.title`], `missing rule.${r}.title`);
+    assert.ok(catalogs.en[`rule.${r}.note`], `missing rule.${r}.note`);
   }
 });

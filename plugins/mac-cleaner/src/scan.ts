@@ -8,7 +8,7 @@ import { entries, glob, measure, type Cancelled } from './files.ts';
 import { isProtected } from './protect.ts';
 import { locate } from './tools.ts';
 import { appJunk, appleLanguages, APP_ROOTS, discoverApps, unusedLocalizations } from './apps.ts';
-import { claudeTargets, codexBuild, codexTargets, git, running, type AgentDeps, type Guard } from './agents.ts';
+import { antigravityTargets, claudeTargets, codexBuild, codexTargets, git, otherAgentTargets, running, t3CodeTargets, type AgentDeps, type Guard } from './agents.ts';
 
 import { scopeOf, type Scope } from './scope.ts';
 export { GENERAL_CATEGORIES, scopeOf, type Scope } from './scope.ts';
@@ -112,17 +112,27 @@ export async function scan(opts: ScanOptions, report: (item: Item) => void): Pro
     for (const t of await targets(rule, opts)) await add({ rule: rule.id, category: rule.category, risk: rule.risk, kind: 'path', path: t.path, name: t.name });
   });
   if (opts.scope === 'general') return;
-  // Codex and Claude, by our own rules (agents.ts); their worktrees' build output like a project's.
+  // AI Agents (Codex, Claude, Antigravity, T3 Code, DeepSeek/Paseo/Orca) and their worktrees' build output.
   const deps: AgentDeps = { now: Date.now(), git, sessionDays: 90, codexBuild: null, ...opts.agents } as AgentDeps;
   if (!opts.agents || !('codexBuild' in opts.agents)) deps.codexBuild = await codexBuild(opts.home);
   const live = opts.agents?.running ?? await running();
-  const codex = await codexTargets(opts.home, deps), claude = await claudeTargets(opts.home, deps);
-  for (const t of [...codex.targets, ...claude]) {
+  const [codex, claude, antigravity, t3, others] = await Promise.all([
+    codexTargets(opts.home, deps),
+    claudeTargets(opts.home, deps),
+    antigravityTargets(opts.home, deps),
+    t3CodeTargets(opts.home, deps),
+    otherAgentTargets(opts.home, deps),
+  ]);
+  for (const t of [...codex.targets, ...claude, ...antigravity, ...t3.targets, ...others.targets]) {
     await add({ rule: t.rule, category: t.category, risk: t.risk, kind: 'path', path: t.path, name: t.name,
       ...(t.guard ? { guard: t.guard, running: live.has(t.guard) } : {}), ...(t.prune ? { prune: t.prune } : {}) });
   }
   await each(codex.worktrees, 2, root => projectJunk(root, opts, (p, name) =>
     add({ rule: 'codex.artifacts', category: 'codex', risk: 'review', kind: 'path', path: p, name: path.relative(path.join(opts.home, '.codex/worktrees'), p) || name })));
+  await each(t3.worktrees, 2, root => projectJunk(root, opts, (p, name) =>
+    add({ rule: 't3code.artifacts', category: 't3code', risk: 'review', kind: 'path', path: p, name: path.relative(path.join(opts.home, '.t3/worktrees'), p) || name })));
+  await each(others.worktrees, 2, root => projectJunk(root, opts, (p, name) =>
+    add({ rule: 'agents.orca-artifacts', category: 'agents', risk: 'review', kind: 'path', path: p, name: path.relative(path.join(opts.home, 'orca/workspaces'), p) || name })));
   await each(opts.projectRoots.map(r => resolvePath(r, opts.env, opts.home)), 2, root => projectJunk(root, opts, (p, name) =>
     add({ rule: `projects.${name}`, category: 'projects', risk: REVIEWED.has(name) ? 'review' : 'safe', kind: 'path', path: p, name: path.relative(root, p) || name })));
   if (!opts.commands) return;

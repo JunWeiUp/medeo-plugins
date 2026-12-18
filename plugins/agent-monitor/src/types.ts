@@ -161,6 +161,8 @@ export interface NetworkGuardState {
   error: string | null;
 }
 
+export type CleanerCategory = 'codex' | 'claude' | 'antigravity' | 't3code' | 'agents' | 'projects';
+
 export interface AgentDiskEntry {
   id: string;
   family: AgentFamily;
@@ -168,7 +170,7 @@ export interface AgentDiskEntry {
   path: string;
   bytes: number;
   exists: boolean;
-  cleanerCategory: 'codex' | 'claude' | 'projects' | null;
+  cleanerCategory: CleanerCategory | null;
 }
 
 export interface WorktreeEntry {
@@ -385,7 +387,7 @@ export type FromWindow =
   | { type: 'kill-process'; pid: number; force?: boolean }
   | { type: 'toggle-launchd'; label: string; filePath: string; enable: boolean }
   | { type: 'probe-remote'; id: string }
-  | { type: 'ecosystem-clean'; category?: 'codex' | 'claude' | 'projects'; path?: string }
+  | { type: 'ecosystem-clean'; category?: CleanerCategory; path?: string }
   | { type: 'ecosystem-store-snapshot'; choose?: boolean }
   | { type: 'ecosystem-copy-snapshot' }
   | { type: 'ecosystem-record-issue' }

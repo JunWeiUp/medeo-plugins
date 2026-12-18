@@ -182,7 +182,7 @@ export async function startDashboard(): Promise<void> {
         el('button', {
           className: 'btn btn-sm',
           onClick: () => cleanerReady
-            ? send({ type: 'ecosystem-clean', category: 'claude' })
+            ? send({ type: 'ecosystem-clean', category: s.disk.agents.find(x => x.cleanerCategory)?.cleanerCategory ?? 'antigravity' })
             : void suggestInstallPlugin('app.medeo.mac-cleaner'),
         }, cleanerReady ? tr.t('action.cleanAgents', 'Clean Agent Caches') : tr.t('action.installCleaner', '+ Mac Cleaner')),
         el('button', {
@@ -319,7 +319,7 @@ export async function startDashboard(): Promise<void> {
             a.recommendedPlugin === 'app.medeo.mac-cleaner' && el('button', {
               className: 'btn btn-sm btn-primary',
               onClick: () => s.ecosystem['app.medeo.mac-cleaner']?.installed
-                ? send({ type: 'ecosystem-clean', category: 'claude' })
+                ? send({ type: 'ecosystem-clean', category: s.disk.agents.find(x => x.cleanerCategory)?.cleanerCategory ?? 'antigravity' })
                 : void suggestInstallPlugin('app.medeo.mac-cleaner'),
             }, tr.t('action.cleanNow', 'Clean')),
             a.recommendedPlugin === 'app.medeo.screenshot' && el('button', {
@@ -721,7 +721,7 @@ export async function startDashboard(): Promise<void> {
           el('button', {
             className: 'btn btn-sm btn-primary',
             onClick: () => cleanerReady
-              ? send({ type: 'ecosystem-clean', category: 'claude' })
+              ? send({ type: 'ecosystem-clean', category: d.agents.find(x => x.cleanerCategory)?.cleanerCategory ?? 'antigravity' })
               : void suggestInstallPlugin('app.medeo.mac-cleaner'),
           }, cleanerReady ? tr.t('action.openCleaner', 'Clean in Mac Cleaner') : tr.t('action.installCleaner', '+ Install Mac Cleaner')),
         ),
