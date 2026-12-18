@@ -16,8 +16,8 @@ import { matchInspectTarget, searchLauncherItems } from '../src/launcher.ts';
 import { EMPTY_NETWORK, countDirectPublicIpv6Sockets, isPublicIpv6Endpoint, parseAgentConnections, parseScutilProxy, parseVpnInterfaces } from '../src/network.ts';
 import { buildAgentProcessGroups, classifyAgentFamily, flattenGroupPids, parseElapsed, parsePsOutput } from '../src/processes.ts';
 import { extractActiveSsh, parseSshConfig, parseTailscaleStatus } from '../src/remote.ts';
-import { parseCrontab, parseLaunchAgentJson, parseLaunchctlList } from '../src/schedules.ts';
-import { EMPTY_USAGE, aggregateUsage, parseClaudeUsageJsonl, parseCodexUsageJsonl, parseDshUsageJsonl } from '../src/usage.ts';
+import { formatRrule, formatT3Schedule, parseClaudeScheduledTasksJson, parseCodexAutomationToml, parseCrontab, parseLaunchAgentJson, parseLaunchctlList, parsePaseoScheduleJson } from '../src/schedules.ts';
+import { EMPTY_USAGE, aggregateUsage, parseAntigravityUsageJsonl, parseClaudeUsageJsonl, parseCodexUsageJsonl, parseDshUsageJsonl } from '../src/usage.ts';
 
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -228,10 +228,22 @@ test('usage engine parses Claude (dedup), Codex (delta + rate_limits), and DeepS
   assert.equal(dRecs.length, 1);
   assert.equal(dRecs[0].project, 'medeo');
 
-  const summary = aggregateUsage([...cRecs, ...xParsed.records, ...dRecs], now, xParsed.latestRateLimit);
+  const agyText = [
+    JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-18T11:30:00Z', model: 'gemini-4-neon-high', input_tokens: 20000, cache_read_tokens: 15000, output_tokens: 800 }),
+    // Duplicate step_index ignored
+    JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-18T11:30:00Z', model: 'gemini-4-neon-high', input_tokens: 20000, cache_read_tokens: 15000, output_tokens: 800 }),
+  ].join('\n');
+  const agyRecs = parseAntigravityUsageJsonl(agyText, 'medeo-desktop', now);
+  assert.equal(agyRecs.length, 1);
+  assert.equal(agyRecs[0].family, 'antigravity');
+  assert.equal(agyRecs[0].inputTokens, 5000); // 20000 - 15000 cached
+  assert.equal(agyRecs[0].cacheReadTokens, 15000);
+
+  const summary = aggregateUsage([...cRecs, ...xParsed.records, ...dRecs, ...agyRecs], now, xParsed.latestRateLimit);
   assert.equal(summary.daily7d.length, 7);
   assert.ok(summary.today.costUsd > 0);
-  assert.equal(summary.byFamily7d.length, 3);
+  assert.equal(summary.byFamily7d.length, 4);
+  assert.ok(summary.byFamily7d.some(f => f.family === 'antigravity'));
   assert.ok(summary.quotas.some(q => q.id === 'codex-primary' && q.usedPercent === 42));
   assert.ok(summary.quotas.some(q => q.id === 'claude-5h-local'));
 });
@@ -302,6 +314,36 @@ test('schedule parsers decode crontab, launchctl list, and LaunchAgent plists', 
   assert.ok(entry);
   assert.equal(entry.agentRelated, true);
   assert.equal(entry.schedule, 'Every 5m');
+
+  // T3 Code, Codex/ChatGPT, Claude, Paseo schedules
+  assert.equal(formatT3Schedule('{"type":"fixed_time","timeOfDay":"08:00"}'), 'Daily 08:00');
+  assert.equal(formatT3Schedule('{"type":"fixed_time","timeOfDay":"22:30","weekdays":[0]}'), 'Sun 22:30');
+  assert.equal(formatRrule('FREQ=DAILY;BYHOUR=7;BYMINUTE=30;BYSECOND=0'), 'Daily 07:30');
+  assert.equal(formatRrule('RRULE:FREQ=MINUTELY;INTERVAL=120'), 'Every 2h');
+
+  const codexAuto = parseCodexAutomationToml(
+    'id = "gmail"\nname = "Gmail Digest"\nstatus = "ACTIVE"\nrrule = "FREQ=DAILY;BYHOUR=9,13;BYMINUTE=0"\nprompt = "Summarize mail"',
+    '/tmp/.codex/automations/gmail/automation.toml',
+  );
+  assert.ok(codexAuto);
+  assert.equal(codexAuto.source, 'codex');
+  assert.equal(codexAuto.enabled, true);
+  assert.equal(codexAuto.schedule, 'Daily 09:00, 13:00');
+
+  const claudeTasks = parseClaudeScheduledTasksJson(
+    JSON.stringify({ scheduledTasks: [{ id: 'c1', name: 'Morning Brief', cron: '0 8 * * *', enabled: true, prompt: 'Check PRs' }] }),
+    '/tmp/scheduled-tasks.json',
+  );
+  assert.equal(claudeTasks.length, 1);
+  assert.equal(claudeTasks[0].source, 'claude');
+
+  const paseoTask = parsePaseoScheduleJson(
+    JSON.stringify({ id: 'p1', name: 'Sync Notes', status: 'active', cadence: { type: 'cron', expression: '30 6 * * *' }, prompt: 'Sync', runs: [{ status: 'succeeded' }] }),
+    '/tmp/.paseo/schedules/p1.json',
+  );
+  assert.ok(paseoTask);
+  assert.equal(paseoTask.source, 'paseo');
+  assert.equal(paseoTask.runCount, 1);
 });
 
 test('remote parsers decode ~/.ssh/config, active ssh processes, and tailscale JSON', () => {

@@ -1,5 +1,7 @@
 // Multi-AAA Token Usage, USD Cost Calculator, 7d/30d Breakdown & Quota Extractor (ccusage + CodexBar style).
-// Strictly read-only: parses local Claude Code, Codex, and DeepSeek Harness JSONL logs with mtime+size caching.
+// Strictly read-only: parses local Claude Code, Codex (sessions + archived), DeepSeek Harness (.jsonl/.zstd),
+// and Antigravity (agy CLI, Desktop, T3 Code antigravity-acp, Orca) with mtime+size caching.
+import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -45,7 +47,8 @@ const PRICING_RULES: [RegExp, ModelPrice][] = [
   [/deepseek/i, { input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0.27 }],
   [/gpt-5.*mini|o4-mini|o3-mini/i, { input: 0.4, output: 1.6, cacheRead: 0.1, cacheWrite: 0.4 }],
   [/gpt-5|codex|o3/i, { input: 2.5, output: 10, cacheRead: 0.625, cacheWrite: 2.5 }],
-  [/gemini.*flash/i, { input: 0.3, output: 1.2, cacheRead: 0.075, cacheWrite: 0.3 }],
+  [/gemini.*(?:flash|hydrogen)/i, { input: 0.3, output: 1.5, cacheRead: 0.075, cacheWrite: 0.3 }],
+  [/gemini.*(?:carbon|pro-orchestrator|neon|4)/i, { input: 2.0, output: 12, cacheRead: 0.2, cacheWrite: 2.0 }],
   [/gemini/i, { input: 1.25, output: 10, cacheRead: 0.31, cacheWrite: 1.25 }],
 ];
 
@@ -322,6 +325,46 @@ export function parseDshUsageJsonl(text: string, fallbackProject: string, fallba
   return records;
 }
 
+/** Parses one Antigravity transcript.jsonl / transcript_full.jsonl file (`PLANNER_RESPONSE` rows). */
+export function parseAntigravityUsageJsonl(text: string, fallbackProject: string, fallbackMs: number): UsageRecord[] {
+  const records: UsageRecord[] = [];
+  const seenSteps = new Set<number>();
+  let project = fallbackProject || 'antigravity';
+
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || !line.startsWith('{')) continue;
+    if (!line.includes('PLANNER_RESPONSE')) continue;
+    const rec = safeJson(line);
+    if (!rec || rec.type !== 'PLANNER_RESPONSE') continue;
+
+    const inputTokens = posInt(rec.input_tokens);
+    const outputTokens = posInt(rec.output_tokens);
+    const cacheReadTokens = posInt(rec.cache_read_tokens);
+    const cacheWriteTokens = posInt(rec.cache_write_tokens);
+    if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) continue;
+
+    if (typeof rec.step_index === 'number') {
+      if (seenSteps.has(rec.step_index)) continue;
+      seenSteps.add(rec.step_index);
+    }
+    const model = cleanModelName(rec.model, 'gemini-4-neon');
+    // In Antigravity PLANNER_RESPONSE, input_tokens is typically total prompt input (including cached); separate uncached input.
+    const uncachedInput = Math.max(0, inputTokens - cacheReadTokens);
+
+    records.push({
+      at: parseTimestamp(rec.created_at, fallbackMs),
+      family: 'antigravity',
+      model,
+      project,
+      inputTokens: uncachedInput,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+    });
+  }
+  return records;
+}
+
 function localDayKey(ms: number): string {
   const d = new Date(ms);
   const y = d.getFullYear();
@@ -565,20 +608,125 @@ async function listRecentJsonl(root: string, maxDepth: number, cutoffMs: number,
   return out;
 }
 
+const runSqliteJson = (dbPath: string, sql: string, timeout = 3000) =>
+  new Promise<Record<string, any>[]>((resolve) => {
+    execFile('/usr/bin/sqlite3', ['-readonly', '-json', dbPath, sql], { timeout, maxBuffer: 8 << 20 }, (err, stdout) => {
+      if (err || !stdout.trim()) return resolve([]);
+      try {
+        const parsed = JSON.parse(stdout);
+        resolve(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        resolve([]);
+      }
+    });
+  });
+
+function projectFromWorkspaceUris(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let first = raw.trim();
+  if (first.startsWith('[')) {
+    try {
+      const arr = JSON.parse(first);
+      if (Array.isArray(arr) && typeof arr[0] === 'string') first = arr[0];
+    } catch { /* use raw */ }
+  }
+  first = first.replace(/^file:\/\//i, '').replace(/\/+$/, '');
+  try { first = decodeURIComponent(first); } catch { /* ignore */ }
+  const base = path.basename(first);
+  return base && base !== '.' && base !== '/' ? base : null;
+}
+
+async function discoverAntigravityRoots(home: string): Promise<string[]> {
+  const roots: string[] = [
+    path.join(home, '.gemini', 'antigravity-cli'),
+    path.join(home, '.gemini', 'antigravity'),
+    path.join(home, '.gemini', 'antigravity-acp'),
+  ];
+  const t3Base = path.join(home, '.t3', 'userdata', 'providers', 'antigravity');
+  for (const hash of await readdir(t3Base).catch(() => [])) {
+    if (hash.startsWith('.')) continue;
+    for (const sub of ['antigravity-acp', 'antigravity-cli']) {
+      roots.push(path.join(t3Base, hash, sub));
+    }
+  }
+  const orcaBase = path.join(home, 'Library', 'Application Support', 'orca', 'antigravity-accounts');
+  for (const acct of await readdir(orcaBase).catch(() => [])) {
+    if (acct.startsWith('.')) continue;
+    for (const sub of ['', 'antigravity-acp', 'antigravity-cli', 'antigravity']) {
+      roots.push(sub ? path.join(orcaBase, acct, sub) : path.join(orcaBase, acct));
+    }
+  }
+  return roots;
+}
+
+async function listRecentAntigravityTranscripts(
+  home: string,
+  cutoffMs: number,
+): Promise<{ file: string; mtimeMs: number; size: number; parent: string }[]> {
+  const roots = await discoverAntigravityRoots(home);
+  const byConvId = new Map<string, { file: string; mtimeMs: number; size: number; parent: string }>();
+
+  for (const root of roots) {
+    const brainDir = path.join(root, 'brain');
+    const convDirs = await readdir(brainDir, { withFileTypes: true }).catch(() => []);
+    if (!convDirs.length) continue;
+
+    // Best-effort project lookup from conversation_summaries.db in this root.
+    const projByConv = new Map<string, string>();
+    const dbPath = path.join(root, 'conversation_summaries.db');
+    const dbStat = await stat(dbPath).catch(() => null);
+    if (dbStat?.isFile()) {
+      const rows = await runSqliteJson(dbPath, 'SELECT conversation_id, workspace_uris FROM conversation_summaries;');
+      for (const r of rows) {
+        const cid = typeof r.conversation_id === 'string' ? r.conversation_id : '';
+        const proj = projectFromWorkspaceUris(r.workspace_uris);
+        if (cid && proj) projByConv.set(cid, proj);
+      }
+    }
+
+    for (const d of convDirs) {
+      if (!d.isDirectory() || d.name.startsWith('.')) continue;
+      const logsDir = path.join(brainDir, d.name, '.system_generated', 'logs');
+      const primary = path.join(logsDir, 'transcript.jsonl');
+      let st = await stat(primary).catch(() => null);
+      let chosen = primary;
+      if (!st || !st.isFile()) {
+        const alt = path.join(logsDir, 'transcript_full.jsonl');
+        st = await stat(alt).catch(() => null);
+        chosen = alt;
+      }
+      if (!st || !st.isFile() || st.mtimeMs < cutoffMs || st.size <= 0 || st.size > MAX_FILE_BYTES) continue;
+      const prev = byConvId.get(d.name);
+      if (!prev || st.mtimeMs > prev.mtimeMs || st.size > prev.size) {
+        byConvId.set(d.name, {
+          file: chosen,
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          parent: projByConv.get(d.name) ?? 'antigravity',
+        });
+      }
+    }
+  }
+  return [...byConvId.values()];
+}
+
 export async function collectUsage(home: string, now = Date.now()): Promise<UsageSummary> {
   const cutoffMs = now - MAX_WINDOW_MS;
-  const [claudeFiles, codexFiles, dshFiles] = await Promise.all([
+  const [claudeFiles, codexActive, codexArchived, dshFiles, agyFiles] = await Promise.all([
     listRecentJsonl(path.join(home, '.claude', 'projects'), 2, cutoffMs, false),
     listRecentJsonl(path.join(home, '.codex', 'sessions'), 4, cutoffMs, false),
+    listRecentJsonl(path.join(home, '.codex', 'archived_sessions'), 4, cutoffMs, false),
     listRecentJsonl(path.join(home, '.dsh', 'sessions'), 3, cutoffMs, true),
+    listRecentAntigravityTranscripts(home, cutoffMs),
   ]);
+  const codexFiles = [...codexActive, ...codexArchived];
 
   const allRecords: UsageRecord[] = [];
   let newestCodexRl: CodexParsedFile['latestRateLimit'] = null;
 
   const loadOrParse = async (
     item: { file: string; mtimeMs: number; size: number; parent: string },
-    kind: 'claude' | 'codex' | 'dsh',
+    kind: 'claude' | 'codex' | 'dsh' | 'antigravity',
   ) => {
     const cached = fileCache.get(item.file);
     if (cached && cached.mtimeMs === item.mtimeMs && cached.size === item.size) {
@@ -597,6 +745,10 @@ export async function collectUsage(home: string, now = Date.now()): Promise<Usag
       fileCache.set(item.file, { mtimeMs: item.mtimeMs, size: item.size, records: parsed.records, rateLimit: parsed.latestRateLimit });
       allRecords.push(...parsed.records);
       if (parsed.latestRateLimit && (!newestCodexRl || parsed.latestRateLimit.at > newestCodexRl.at)) newestCodexRl = parsed.latestRateLimit;
+    } else if (kind === 'antigravity') {
+      const records = parseAntigravityUsageJsonl(text, item.parent, item.mtimeMs);
+      fileCache.set(item.file, { mtimeMs: item.mtimeMs, size: item.size, records });
+      allRecords.push(...records);
     } else {
       const records = parseDshUsageJsonl(text, item.parent, item.mtimeMs);
       fileCache.set(item.file, { mtimeMs: item.mtimeMs, size: item.size, records });
@@ -607,6 +759,7 @@ export async function collectUsage(home: string, now = Date.now()): Promise<Usag
   for (const f of claudeFiles) await loadOrParse(f, 'claude');
   for (const f of codexFiles) await loadOrParse(f, 'codex');
   for (const f of dshFiles) await loadOrParse(f, 'dsh');
+  for (const f of agyFiles) await loadOrParse(f, 'antigravity');
 
   return aggregateUsage(allRecords, now, newestCodexRl);
 }

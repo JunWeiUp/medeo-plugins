@@ -29,6 +29,7 @@ export async function startDashboard(): Promise<void> {
   let snap: MonitorSnapshot | null = null;
   let activeTab: TabId = 'overview';
   let usageRange: '7d' | '30d' = '7d';
+  let scheduleFilter: 'all' | 't3-code' | 'codex' | 'claude' | 'paseo' | 'system' = 'all';
   let searchQuery = '';
   let showSettings = false;
   let pendingKill: { pid: number; command: string; args: string } | null = null;
@@ -811,24 +812,60 @@ export async function startDashboard(): Promise<void> {
   // ---------------- View 6: Schedules & View 7: Remotes
 
   const renderSchedules = (s: MonitorSnapshot) => {
-    const list = s.schedules.filter(c => filterMatch([c.name, c.label, c.command, c.schedule, c.source]));
+    const sourceLabel = (src: string) => {
+      if (src === 't3-code') return 'T3 Code';
+      if (src === 'codex') return 'Codex / ChatGPT';
+      if (src === 'claude') return 'Claude';
+      if (src === 'paseo') return 'Paseo';
+      if (src === 'crontab') return 'Crontab';
+      if (src === 'launchd') return 'LaunchAgent';
+      return src;
+    };
+    const isSystem = (src: string) => src === 'crontab' || src === 'launchd';
+    const counts = {
+      all: s.schedules.length,
+      't3-code': s.schedules.filter(c => c.source === 't3-code').length,
+      codex: s.schedules.filter(c => c.source === 'codex').length,
+      claude: s.schedules.filter(c => c.source === 'claude').length,
+      paseo: s.schedules.filter(c => c.source === 'paseo').length,
+      system: s.schedules.filter(c => isSystem(c.source)).length,
+    };
+    const list = s.schedules.filter(c => {
+      if (scheduleFilter === 'system' && !isSystem(c.source)) return false;
+      if (scheduleFilter !== 'all' && scheduleFilter !== 'system' && c.source !== scheduleFilter) return false;
+      return filterMatch([c.name, c.label, c.command, c.schedule, c.source, sourceLabel(c.source)]);
+    });
+    const filterTabs: { id: typeof scheduleFilter; label: string; count: number }[] = [
+      { id: 'all', label: tr.t('cron.filterAll', 'All'), count: counts.all },
+      { id: 't3-code', label: 'T3 Code', count: counts['t3-code'] },
+      { id: 'codex', label: 'Codex / ChatGPT', count: counts.codex },
+      { id: 'claude', label: 'Claude', count: counts.claude },
+      { id: 'paseo', label: 'Paseo', count: counts.paseo },
+      { id: 'system', label: tr.t('cron.filterSystem', 'macOS System'), count: counts.system },
+    ];
     return el('div', { className: 'content' },
       el('div', { className: 'card' },
-        el('div', { className: 'card-head' },
+        el('div', { className: 'card-head', style: 'flex-wrap: wrap' },
           el('div', null,
-            el('div', { className: 'card-title' }, tr.t('cron.title', 'Scheduled Jobs (crontab & LaunchAgents)')),
-            el('div', { className: 'card-sub' }, tr.t('cron.sub', 'Agent-related background jobs appear first; user LaunchAgents can be safely paused or resumed')),
+            el('div', { className: 'card-title' }, tr.t('cron.title', 'Scheduled Jobs (T3 Code, Codex/ChatGPT, Claude, Paseo & macOS)')),
+            el('div', { className: 'card-sub' }, tr.t('cron.sub', 'Aggregates AI Agent scheduled tasks alongside user crontab and LaunchAgents')),
           ),
-          el('span', { className: 'pill num' }, `${list.length}`),
+          el('div', { className: 'seg-group' },
+            ...filterTabs.filter(ft => ft.id === 'all' || ft.count > 0).map(ft => el('button', {
+              className: `seg-btn${scheduleFilter === ft.id ? ' active' : ''}`,
+              onClick: () => { scheduleFilter = ft.id; render(); },
+            }, `${ft.label} (${ft.count})`)),
+          ),
         ),
         list.length
           ? el('div', { className: 'row-list' }, ...list.map(c => el('div', { className: 'item-row' },
               el('div', { className: 'item-main' },
                 el('div', { className: 'item-head' },
-                  el('span', { className: `pill ${c.agentRelated ? 'info' : ''}` }, c.source),
-                  c.agentRelated && el('span', { className: 'pill running' }, 'Agent'),
+                  el('span', { className: `pill ${c.enabled ? 'running' : 'idle'}` }, c.enabled ? tr.t('cron.enabled', 'Active') : tr.t('cron.paused', 'Paused')),
+                  el('span', { className: `pill ${c.agentRelated ? 'info' : ''}` }, sourceLabel(c.source)),
                   el('strong', null, c.name),
                   el('span', { className: 'pill mono' }, c.schedule),
+                  typeof c.runCount === 'number' && c.runCount > 0 && el('span', { className: 'pill num' }, tr.t('cron.runs', '{count} runs', { count: c.runCount })),
                   c.lastExitCode !== null && c.lastExitCode !== 0 && el('span', { className: 'pill danger' }, `exit ${c.lastExitCode}`),
                 ),
                 el('div', { className: 'item-sub mono', title: c.command }, c.command),
@@ -844,7 +881,7 @@ export async function startDashboard(): Promise<void> {
                 }, c.enabled ? tr.t('action.disable', 'Disable') : tr.t('action.enable', 'Enable')),
               ),
             )))
-          : el('div', { className: 'empty-state' }, tr.t('cron.empty', 'No user crontab or LaunchAgent entries found.')),
+          : el('div', { className: 'empty-state' }, tr.t('cron.empty', 'No scheduled jobs found in this category.')),
       ),
     );
   };
@@ -1060,7 +1097,7 @@ export async function startDashboard(): Promise<void> {
             const isInstalling = installingPlugin === id;
             return el('button', {
               className: `eco-item${info?.installed ? ' installed' : ''}`,
-              title: info?.installed ? `Open ${info.name}` : `Install ${info?.name ?? id}`,
+              title: info?.installed ? tr.t('eco.installedTip', 'Installed — click to open {name}', { name: info.name }) : `Install ${info?.name ?? id}`,
               onClick: () => info?.installed ? send({ type: 'ecosystem-open-plugin', pluginId: id }) : void suggestInstallPlugin(id),
             },
               el('span', { className: 'eco-left' },

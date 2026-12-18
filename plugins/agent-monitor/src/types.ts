@@ -208,9 +208,11 @@ export interface DiskGovernanceState {
   diskTotalBytes: number | null;
 }
 
+export type ScheduleSource = 't3-code' | 'codex' | 'claude' | 'paseo' | 'crontab' | 'launchd' | 'agent-config';
+
 export interface CronJobEntry {
   id: string;
-  source: 'crontab' | 'launchd' | 'agent-config';
+  source: ScheduleSource;
   name: string;
   schedule: string;
   command: string;
@@ -219,6 +221,10 @@ export interface CronJobEntry {
   label: string | null;
   agentRelated: boolean;
   lastExitCode: number | null;
+  runCount?: number | null;
+  lastStatus?: string | null;
+  nextRunAt?: string | null;
+  lastRunAt?: string | null;
 }
 
 export interface RemoteHostEntry {

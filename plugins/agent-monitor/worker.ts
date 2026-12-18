@@ -25,7 +25,6 @@ import { buildDiagnosticMarkdown } from './src/diagnostics.ts';
 import { collectDiskGovernance, EMPTY_DISK } from './src/disk.ts';
 import {
   emptyEcosystem,
-  invokeClipboardAdd,
   invokeMacCleaner,
   invokeNetdiskStore,
   invokeOpenPlugin,
@@ -473,14 +472,10 @@ function restartPolling() {
 
 // ------------------------------------------------------------------ Cross-Plugin & Action Helpers
 
-async function copyDiagnosticSnapshot(allowClipboardPlugin: boolean): Promise<{ ok: boolean; bytes: number }> {
+async function copyDiagnosticSnapshot(_allowClipboardPlugin: boolean): Promise<{ ok: boolean; bytes: number }> {
   const md = buildDiagnosticMarkdown(snapshot, home);
-  let ok = false;
-  if (allowClipboardPlugin && snapshot.ecosystem['app.medeo.clipboard']?.installed) {
-    const res = await invokeClipboardAdd(snapshot.ecosystem, md);
-    ok = res.ok;
-  }
-  if (!ok) ok = await pbcopy(md);
+  // Always write via pbcopy so we never wake up a stopped Clipboard plugin; if Clipboard IS running, its pasteboard watcher records it automatically.
+  const ok = await pbcopy(md);
   if (ok) toast(await t('toast.snapshotCopied', {}, 'Diagnostic snapshot copied to clipboard'), 'success');
   else toast(await t('toast.copyFailed', {}, 'Failed to copy to clipboard'), 'danger');
   return { ok, bytes: Buffer.byteLength(md, 'utf8') };
@@ -660,10 +655,8 @@ async function handleWindowMessage(msg: FromWindow) {
       await openInTerminal(msg.cwd, msg.command);
       break;
     case 'copy-text': {
-      const eco = snapshot.ecosystem['app.medeo.clipboard']?.installed
-        ? await invokeClipboardAdd(snapshot.ecosystem, msg.text)
-        : { ok: false };
-      const ok = eco.ok || (await pbcopy(msg.text));
+      // Use native pbcopy so copying never auto-starts a stopped Clipboard plugin.
+      const ok = await pbcopy(msg.text);
       toast(ok ? (msg.title || (await t('toast.copied', {}, 'Copied'))) : await t('toast.copyFailed', {}, 'Copy failed'), ok ? 'success' : 'danger');
       break;
     }
