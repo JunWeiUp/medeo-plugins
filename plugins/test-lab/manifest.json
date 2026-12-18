@@ -3,7 +3,7 @@
   "name": "Test Lab",
   "description": "Exercises every platform capability, one tab per permission, plus a self-test.",
   "icon": "icon.svg",
-  "version": "1.2.13",
+  "version": "1.2.14",
   "api_version": 1,
   "worker": "worker.js",
   "ui": "ui/index.html",
