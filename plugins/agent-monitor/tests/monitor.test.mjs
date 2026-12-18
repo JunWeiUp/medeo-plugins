@@ -1,0 +1,449 @@
+// Comprehensive unit tests for Agent Monitor collectors, classifiers, alerts, redaction, Launcher v1, and locales.
+// Uses strictly synthetic fixtures — never reads real user data.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, formatDuration, normalizeSettings } from '../src/alerts.ts';
+import { classifyClaudeTail, classifyCodexTail, collectSessions } from '../src/agents.ts';
+import { buildDiagnosticMarkdown, redactText } from '../src/diagnostics.ts';
+import { collectDiskGovernance, EMPTY_DISK, parseWorktreePorcelain } from '../src/disk.ts';
+import { emptyEcosystem } from '../src/ecosystem.ts';
+import { matchInspectTarget, searchLauncherItems } from '../src/launcher.ts';
+import { EMPTY_NETWORK, parseAgentConnections, parseScutilProxy, parseVpnInterfaces } from '../src/network.ts';
+import { buildAgentProcessGroups, classifyAgentFamily, flattenGroupPids, parseElapsed, parsePsOutput } from '../src/processes.ts';
+import { extractActiveSsh, parseSshConfig, parseTailscaleStatus } from '../src/remote.ts';
+import { parseCrontab, parseLaunchAgentJson, parseLaunchctlList } from '../src/schedules.ts';
+
+const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('parseElapsed handles MM:SS, HH:MM:SS, and D-HH:MM:SS formats', () => {
+  assert.equal(parseElapsed('05:30'), 330);
+  assert.equal(parseElapsed('02:10:05'), 7805);
+  assert.equal(parseElapsed('1-03:00:00'), 97200);
+  assert.equal(parseElapsed('invalid'), 0);
+});
+
+test('parsePsOutput and buildAgentProcessGroups group Agent trees and flag stalled shells', () => {
+  const ps = [
+    '100   1   12.4  524288  01:10:00  S   /usr/local/bin/claude  claude --dangerously-skip-permissions',
+    '101 100    0.0   16384    25:00   S   /bin/zsh               zsh -lc npm run build',
+    '102 100   99.2  102400    20:00   R   /usr/bin/cargo         cargo build --release',
+    '200   1    4.1  262144    15:00   S   /opt/homebrew/bin/codex codex exec fix tests',
+    '201 200    0.0    8192    05:00   Z   /bin/sh                sh -c echo done',
+    '300   1    1.0   50000    02:00   S   /usr/bin/node          node /app/medeo-platform-host/worker.js',
+  ].join('\n');
+
+  const raw = parsePsOutput(ps);
+  assert.equal(raw.length, 6);
+  assert.equal(classifyAgentFamily('claude', 'claude --help'), 'claude');
+  assert.equal(classifyAgentFamily('node', 'medeo-platform-host'), null);
+
+  const cwds = new Map([[100, '/tmp/demo-repo'], [200, '/tmp/other-repo']]);
+  const groups = buildAgentProcessGroups(raw, { stallMinutes: 10, selfPid: 999999, cwds });
+  assert.equal(groups.length, 2);
+
+  const claude = groups.find(g => g.family === 'claude');
+  assert.ok(claude);
+  assert.equal(claude.processCount, 3);
+  assert.equal(claude.shellChildCount, 2);
+  assert.equal(claude.stalledCount, 2); // 0% CPU silent shell + 99.2% CPU runaway build
+  assert.equal(claude.roots[0].cwd, '/tmp/demo-repo');
+
+  const codex = groups.find(g => g.family === 'codex');
+  assert.ok(codex);
+  assert.equal(codex.stalledCount, 1); // Zombie child
+
+  const pids = flattenGroupPids(groups);
+  assert.equal(pids.get(101), 'claude');
+  assert.equal(pids.get(201), 'codex');
+  assert.equal(pids.has(300), false);
+});
+
+test('classifyClaudeTail and classifyCodexTail classify waiting, running, stalled, done, and idle', () => {
+  const now = 1_700_000_000_000;
+  const claudeWaitTail = [
+    JSON.stringify({ type: 'user', cwd: '/tmp/proj', message: { content: 'Refactor auth flow' } }),
+    JSON.stringify({
+      type: 'assistant',
+      message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'AskUserQuestion' }] },
+    }),
+  ].join('\n');
+  const cw = classifyClaudeTail(claudeWaitTail, now - 30_000, now, true, 12);
+  assert.equal(cw.state, 'waiting');
+  assert.equal(cw.title, 'Refactor auth flow');
+  assert.equal(cw.cwd, '/tmp/proj');
+
+  const claudeStallTail = [
+    JSON.stringify({ type: 'user', cwd: '/tmp/proj', message: { content: 'Run long tests' } }),
+    JSON.stringify({
+      type: 'assistant',
+      message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'Bash' }] },
+    }),
+  ].join('\n');
+  const cs = classifyClaudeTail(claudeStallTail, now - 15 * 60_000, now, true, 12);
+  assert.equal(cs.state, 'stalled');
+
+  const codexWaitTail = [
+    JSON.stringify({ type: 'session_meta', payload: { cwd: '/tmp/codex-app' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Deploy staging' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'exec_approval_request' } }),
+  ].join('\n');
+  const xw = classifyCodexTail(codexWaitTail, now - 10_000, now, true, 12);
+  assert.equal(xw.state, 'waiting');
+  assert.equal(xw.cwd, '/tmp/codex-app');
+  assert.equal(xw.title, 'Deploy staging');
+});
+
+test('collectSessions discovers synthetic Claude, Codex, and DeepSeek Harness sessions in priority order', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'agent-monitor-home-'));
+  try {
+    const now = Date.now();
+    // Synthetic Claude session waiting for approval
+    const claudeDir = path.join(root, '.claude', 'projects', '-tmp-myrepo');
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(
+      path.join(claudeDir, 'sess-1.jsonl'),
+      `${JSON.stringify({ type: 'user', cwd: '/tmp/myrepo', message: { content: 'Fix payment webhook' } })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'AskUserQuestion' }] } })}\n`,
+    );
+
+    // Synthetic Codex completed session
+    const codexDir = path.join(root, '.codex', 'sessions', '2026', '12', '18');
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      path.join(codexDir, 'rollout-1.jsonl'),
+      `${JSON.stringify({ type: 'session_meta', payload: { cwd: '/tmp/backend' } })}\n${JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Write API tests' } })}\n${JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete' } })}\n`,
+    );
+
+    // Synthetic DeepSeek Harness session
+    const dshDir = path.join(root, '.dsh', 'storages', 'session_projcache', 'sessions');
+    mkdirSync(dshDir, { recursive: true });
+    writeFileSync(
+      path.join(dshDir, 'dsh-1.json'),
+      JSON.stringify({
+        sessionId: 'dsh-1',
+        cwd: '/tmp/dsh-proj',
+        timeContext: { lastMessageTime: now - 5000 },
+        sessionListMetadata: { title: 'Audit Rust crate' },
+      }),
+    );
+
+    const sessions = await collectSessions({ home: root, now, stallMinutes: 12, processGroups: [] });
+    assert.equal(sessions.length, 3);
+    assert.equal(sessions[0].family, 'claude');
+    assert.equal(sessions[0].state, 'waiting');
+    assert.ok(sessions.some(s => s.family === 'codex' && s.state === 'done'));
+    assert.ok(sessions.some(s => s.family === 'deepseek' && s.title === 'Audit Rust crate'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('network parsers detect macOS proxy, VPN utun interfaces, and Agent IPv6 sockets', () => {
+  const scutil = `
+<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  SOCKSEnable : 1
+  SOCKSPort : 7891
+  SOCKSProxy : 127.0.0.1
+}`;
+  const proxy = parseScutilProxy(scutil);
+  assert.equal(proxy.enabled, true);
+  assert.match(proxy.detail ?? '', /HTTP 127\.0\.0\.1:7890/);
+  assert.match(proxy.detail ?? '', /SOCKS 127\.0\.0\.1:7891/);
+
+  const ifcfg = [
+    'en0: flags=8863<UP,BROADCAST>',
+    '\tinet 192.168.1.10 netmask 0xffffff00',
+    'utun3: flags=8051<UP,POINTOPOINT>',
+    '\tinet 100.64.0.12 --> 100.64.0.12 netmask 0xffffffff',
+    'utun4: flags=8051<UP,POINTOPOINT>',
+    '\tinet6 fe80::1%utun4 prefixlen 64',
+  ].join('\n');
+  assert.deepEqual(parseVpnInterfaces(ifcfg), ['utun3']);
+
+  const lsof = [
+    'COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME',
+    'claude    100  mac   21u  IPv4 0x1234      0t0  TCP 192.168.1.10:51234->160.79.104.10:443 (ESTABLISHED)',
+    'claude    100  mac   22u  IPv6 0x1235      0t0  TCP [240e::1]:51235->[2606:4700::1]:443 (ESTABLISHED)',
+    'claude    100  mac   23u  IPv4 0x1236      0t0  TCP 127.0.0.1:51236->127.0.0.1:7890 (ESTABLISHED)',
+    'other     999  mac   10u  IPv4 0x9999      0t0  TCP 192.168.1.10:50000->8.8.8.8:443 (ESTABLISHED)',
+  ].join('\n');
+  const conns = parseAgentConnections(lsof, new Map([[100, 'claude']]));
+  assert.equal(conns.length, 2); // loopback & non-agent PID filtered out
+  assert.equal(conns.filter(c => c.ipVersion === 'IPv6').length, 1);
+});
+
+test('disk governance parses worktree porcelain and audits a synthetic git repo + stale worktree', async () => {
+  const parsed = parseWorktreePorcelain(
+    'worktree /repo/main\nHEAD aabbccddee11\nbranch refs/heads/main\n\nworktree /repo/wt-1\nHEAD 112233445566\ndetached\n',
+  );
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].branch, 'main');
+  assert.equal(parsed[1].detached, true);
+
+  const root = mkdtempSync(path.join(tmpdir(), 'agent-monitor-git-'));
+  try {
+    const repo = path.join(root, 'code', 'demo');
+    const wtDir = path.join(root, 'code', 'demo-wt');
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(path.join(root, '.claude'), { recursive: true });
+    writeFileSync(path.join(root, '.claude', 'history.jsonl'), 'x'.repeat(2048));
+
+    execFileSync('/usr/bin/git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('/usr/bin/git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('/usr/bin/git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
+    writeFileSync(path.join(repo, 'README.md'), 'hello\n');
+    execFileSync('/usr/bin/git', ['add', 'README.md'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('/usr/bin/git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('/usr/bin/git', ['worktree', 'add', '-b', 'feat/old', wtDir], { cwd: repo, stdio: 'ignore' });
+    // Mark worktree older than 10 days so stale detection triggers.
+    const oldDate = new Date(Date.now() - 10 * 24 * 60 * 60_000);
+    utimesSync(wtDir, oldDate, oldDate);
+
+    const disk = await collectDiskGovernance({
+      home: root,
+      projectRoots: [path.join(root, 'code')],
+      activeCwds: [],
+    });
+    assert.ok(disk.agents.some(a => a.family === 'claude' && a.bytes > 0));
+    assert.equal(disk.staleWorktreeCount, 1);
+    const wt = disk.worktrees.find(w => !w.isMain);
+    assert.ok(wt);
+    assert.equal(wt.branch, 'feat/old');
+    assert.equal(wt.stale, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('schedule parsers decode crontab, launchctl list, and LaunchAgent plists', () => {
+  const crons = parseCrontab([
+    '# comment',
+    'PATH=/usr/local/bin:/usr/bin',
+    '*/15 * * * * /opt/homebrew/bin/claude --headless check',
+    '@daily /usr/local/bin/backup.sh',
+  ].join('\n'));
+  assert.equal(crons.length, 2);
+  assert.equal(crons[0].agentRelated, true);
+  assert.equal(crons[1].schedule, '@daily');
+
+  const rt = parseLaunchctlList('PID\tStatus\tLabel\n1234\t0\tcom.one2x.agent.sync\n-\t78\tcom.example.broken\n');
+  assert.equal(rt.get('com.one2x.agent.sync')?.pid, 1234);
+  assert.equal(rt.get('com.example.broken')?.exitCode, 78);
+
+  const entry = parseLaunchAgentJson(
+    { Label: 'com.one2x.codex.helper', ProgramArguments: ['/usr/local/bin/codex', 'daemon'], StartInterval: 300 },
+    '/Users/demo/Library/LaunchAgents/com.one2x.codex.helper.plist',
+    { pid: null, exitCode: 0 },
+  );
+  assert.ok(entry);
+  assert.equal(entry.agentRelated, true);
+  assert.equal(entry.schedule, 'Every 5m');
+});
+
+test('remote parsers decode ~/.ssh/config, active ssh processes, and tailscale JSON', () => {
+  const sshEntries = parseSshConfig(`
+Host *
+  ServerAliveInterval 30
+
+Host gpu-box
+  HostName 10.0.0.42
+  User ubuntu
+  Port 2222
+`);
+  assert.equal(sshEntries.length, 1);
+  assert.equal(sshEntries[0].address, '10.0.0.42');
+  assert.equal(sshEntries[0].port, 2222);
+
+  const active = extractActiveSsh([
+    { pid: 10, ppid: 1, cpu: 0, rssKb: 100, elapsedSec: 60, state: 'S', command: 'ssh', args: 'ssh -p 2222 ubuntu@gpu-box' },
+    { pid: 11, ppid: 1, cpu: 0, rssKb: 100, elapsedSec: 60, state: 'S', command: 'ssh', args: 'ssh -N -L 8080:localhost:8080 dev-vm' },
+  ]);
+  assert.equal(active.get('gpu-box'), 1);
+  assert.equal(active.get('dev-vm'), 1);
+
+  const ts = parseTailscaleStatus(JSON.stringify({
+    Peer: {
+      a: { HostName: 'mac-mini-ci', TailscaleIPs: ['100.70.1.9'], OS: 'macOS', Online: true, Tags: ['tag:ci'] },
+    },
+  }));
+  assert.equal(ts.length, 1);
+  assert.equal(ts[0].name, 'mac-mini-ci');
+  assert.equal(ts[0].online, true);
+});
+
+test('alerts, tray title, diagnostic redaction, and Launcher Protocol v1 work end-to-end', () => {
+  const settings = normalizeSettings({ expected_country: 'us', warn_ipv6_exposure: true, disk_alert_gb: 5 });
+  const network = {
+    ...EMPTY_NETWORK,
+    ipv4: '203.0.113.5',
+    ipv6: '240e::abcd',
+    country: 'CN',
+    proxyEnabled: true,
+    ipv6Exposed: true,
+    countryMismatch: true,
+    agentIpv6Connections: 2,
+  };
+  const disk = {
+    ...EMPTY_DISK,
+    totalAgentBytes: 6 * 1024 ** 3,
+    staleWorktreeCount: 2,
+    totalWorktreeBytes: 900 * 1024 ** 2,
+    worktrees: [{
+      id: 'wt:/Users/alice/code/app-wt',
+      repoRoot: '/Users/alice/code/app',
+      repoName: 'app',
+      path: '/Users/alice/code/app-wt',
+      branch: 'feat/old',
+      head: 'abc1234',
+      isMain: false,
+      dirty: false,
+      stale: true,
+      activeAgent: false,
+      bytes: 900 * 1024 ** 2,
+      modifiedAt: Date.now() - 8 * 86400_000,
+    }],
+  };
+  const sessions = [{
+    id: 'claude:1',
+    family: 'claude',
+    appLabel: 'Claude Code',
+    appName: 'Claude',
+    title: 'Fix OAuth with sk-ant-secret1234567890',
+    project: 'app',
+    cwd: '/Users/alice/code/app',
+    state: 'waiting',
+    stateReason: 'Waiting for your confirmation',
+    updatedAt: Date.now(),
+    idleMinutes: 1,
+    sourcePath: '/Users/alice/.claude/projects/x.jsonl',
+    pid: 4242,
+    unread: true,
+  }];
+  const groups = [{
+    id: 'proc:claude',
+    family: 'claude',
+    label: 'Claude',
+    appName: 'Claude',
+    rootPids: [4242],
+    processCount: 3,
+    shellChildCount: 1,
+    totalCpu: 45,
+    totalRssKb: 512000,
+    maxElapsedSec: 600,
+    stalledCount: 0,
+    roots: [{
+      pid: 4242,
+      ppid: 1,
+      command: 'claude',
+      args: 'claude',
+      cpu: 45,
+      rssKb: 512000,
+      elapsedSec: 600,
+      state: 'S',
+      family: 'claude',
+      role: 'agent',
+      cwd: '/Users/alice/code/app',
+      stalled: false,
+      stallReason: null,
+      children: [],
+    }],
+  }];
+
+  const alerts = evaluateAlerts(sessions, groups, network, disk, settings);
+  assert.ok(alerts.some(a => a.kind === 'ipv6-exposure' && a.severity === 'danger'));
+  assert.ok(alerts.some(a => a.kind === 'country-mismatch' && a.severity === 'danger'));
+  assert.ok(alerts.some(a => a.kind === 'waiting-session'));
+  assert.ok(alerts.some(a => a.kind === 'disk-high' && a.recommendedPlugin === 'app.medeo.mac-cleaner'));
+
+  const snapshot = {
+    updatedAt: Date.now(),
+    scanning: false,
+    islandVisible: false,
+    islandExpanded: false,
+    activeTab: 'overview',
+    focusFilter: '',
+    system: {
+      cpuCores: 10,
+      loadAvg1m: 2.1,
+      loadAvg5m: 1.8,
+      memTotalBytes: 32 * 1024 ** 3,
+      memFreeBytes: 12 * 1024 ** 3,
+      memUsedPercent: 62,
+      agentCpuTotal: 45,
+      agentMemBytes: 512 * 1024 ** 2,
+      agentProcessCount: 3,
+      waitingCount: 1,
+      runningCount: 0,
+      stalledCount: 0,
+      alertCount: alerts.length,
+      dangerCount: 2,
+    },
+    sessions,
+    processGroups: groups,
+    network,
+    disk,
+    schedules: [],
+    remotes: [{
+      id: 'ssh:gpu-box',
+      source: 'ssh-config',
+      name: 'gpu-box',
+      address: '10.0.0.42',
+      user: 'ubuntu',
+      port: 22,
+      os: 'linux',
+      online: true,
+      activeSessions: 1,
+      tags: ['SSH'],
+      sshCommand: 'ssh gpu-box',
+      probeResult: null,
+    }],
+    alerts,
+    ecosystem: emptyEcosystem(),
+    settings: DEFAULT_SETTINGS,
+  };
+
+  assert.equal(buildTrayTitle(snapshot.system), '!2·1W');
+  assert.equal(formatBytes(1536), '1.5 KB');
+  assert.equal(formatDuration(3660), '1h 1m');
+
+  const md = buildDiagnosticMarkdown(snapshot, '/Users/alice');
+  assert.ok(!md.includes('/Users/alice'), 'home directory must be redacted');
+  assert.ok(!md.includes('sk-ant-secret1234567890'), 'API key must be redacted');
+  assert.ok(md.includes('[REDACTED_KEY]'));
+  assert.equal(redactText('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc', '/Users/alice'), 'Authorization: Bearer [REDACTED]');
+
+  // Launcher v1 provider + inspect matcher
+  const launcherItems = searchLauncherItems(snapshot, '', true, 12);
+  assert.ok(launcherItems.length >= 4);
+  assert.equal(searchLauncherItems(snapshot, 'a', false, 12).length, 0);
+  assert.equal(matchInspectTarget(snapshot, '4242').tab, 'processes');
+  assert.equal(matchInspectTarget(snapshot, '/Users/alice/code/app-wt').tab, 'disk');
+  assert.equal(matchInspectTarget(snapshot, 'ipv6').tab, 'network');
+  assert.equal(matchInspectTarget(snapshot, 'gpu-box').tab, 'remotes');
+});
+
+test('manifest commands and all 3 locale catalogs stay in 100% parity', () => {
+  const manifest = JSON.parse(readFileSync(path.join(PLUGIN_DIR, 'manifest.json'), 'utf8'));
+  const en = JSON.parse(readFileSync(path.join(PLUGIN_DIR, 'locales', 'en.json'), 'utf8'));
+  const zhCN = JSON.parse(readFileSync(path.join(PLUGIN_DIR, 'locales', 'zh-CN.json'), 'utf8'));
+  const zhTW = JSON.parse(readFileSync(path.join(PLUGIN_DIR, 'locales', 'zh-TW.json'), 'utf8'));
+
+  const enKeys = Object.keys(en).sort();
+  assert.deepEqual(Object.keys(zhCN).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTW).sort(), enKeys);
+
+  for (const cmd of manifest.commands) {
+    assert.ok(`command.${cmd.id}` in en, `missing locale key command.${cmd.id}`);
+  }
+  for (const prop of Object.keys(manifest.contributes.configuration.properties)) {
+    assert.ok(`config.${prop}.title` in en, `missing locale key config.${prop}.title`);
+    assert.ok(`config.${prop}.description` in en, `missing locale key config.${prop}.description`);
+  }
+});

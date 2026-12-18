@@ -186,3 +186,17 @@ test('sizes read naturally', () => {
   assert.equal(size(21_524_000_000), '21.52 GB');
   assert.equal(size(840_940_000), '840.9 MB');
 });
+test('ecosystem manifest commands and locales stay valid without adding permissions', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.permissions, ['node', 'storage']);
+  assert.ok(manifest.commands.some(c => c.id === 'cleaner.inspect'));
+  const scopeArg = manifest.contributes.launcher.commands.find(c => c.command === 'cleaner.scope')?.arguments?.[0];
+  assert.ok(scopeArg?.options?.some(o => o.value === 'agent'));
+  for (const loc of ['en', 'zh-CN', 'zh-TW']) {
+    const cat = JSON.parse(readFileSync(path.join(dir, 'locales', `${loc}.json`), 'utf8'));
+    assert.ok(cat['command.cleaner.inspect'], `${loc} missing command.cleaner.inspect`);
+    assert.ok(cat['launcher.cleaner.scope.scope.agent'], `${loc} missing launcher.cleaner.scope.scope.agent`);
+  }
+});

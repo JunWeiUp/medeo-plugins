@@ -1,0 +1,861 @@
+// Agent Monitor worker: live multi-AAA telemetry, Dynamic Island floating pill, menu-bar status,
+// Launcher Protocol v1 provider, and official Medeo plugin ecosystem orchestrator.
+import { execFile, spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  appWindows,
+  capabilities,
+  channel,
+  config,
+  definePlugin,
+  events,
+  i18n,
+  launcher,
+  notifications,
+  shortcuts,
+  system,
+  tray,
+  type LauncherActionResult,
+  type TrayItem,
+} from '@one2x/medeo-plugin-sdk';
+import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, normalizeSettings } from './src/alerts.ts';
+import { collectSessions } from './src/agents.ts';
+import { buildDiagnosticMarkdown } from './src/diagnostics.ts';
+import { collectDiskGovernance, EMPTY_DISK } from './src/disk.ts';
+import {
+  emptyEcosystem,
+  invokeClipboardAdd,
+  invokeMacCleaner,
+  invokeNetdiskStore,
+  invokeOpenPlugin,
+  invokeScreenshotRecordIssue,
+  invokeWindowRingLayout,
+  refreshEcosystem,
+  type EcosystemResult,
+} from './src/ecosystem.ts';
+import { DEFAULT_LAUNCHER_LABELS, matchInspectTarget, searchLauncherItems, type LauncherLabels } from './src/launcher.ts';
+import { collectNetworkGuard, EMPTY_NETWORK } from './src/network.ts';
+import { collectProcesses, flattenGroupPids, type RawProcess } from './src/processes.ts';
+import { collectRemoteHosts, probeRemoteHost } from './src/remote.ts';
+import { collectSchedules, toggleLaunchAgent } from './src/schedules.ts';
+import type { FromWindow, MonitorSnapshot, OfficialPluginId, Settings, SystemSummary, TabId, ToWindow, WindowRingAction } from './src/types.ts';
+
+const DASHBOARD_WIN = 'dashboard';
+const ISLAND_WIN = 'island';
+const SHORTCUT_OPEN = 'monitor.open';
+const SHORTCUT_ISLAND = 'monitor.island';
+const ISLAND_COMPACT = { width: 336, height: 42 };
+const ISLAND_EXPANDED = { width: 410, height: 396 };
+const DEEP_SCAN_INTERVAL_MS = 75_000;
+const ECO_REFRESH_INTERVAL_MS = 45_000;
+const NOTIFY_COOLDOWN_MS = 10 * 60_000;
+
+const home = os.homedir();
+let storageDir = '';
+let exited = false;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let refreshInFlight: Promise<void> | null = null;
+let lastDeepScan = 0;
+let lastEcoRefresh = 0;
+let lastTraySignature = '';
+let lastRawProcesses: RawProcess[] = [];
+let postQueue = Promise.resolve();
+const notifiedAt = new Map<string, number>();
+
+const emptySummary = (): SystemSummary => {
+  const total = os.totalmem();
+  const free = os.freemem();
+  const [l1, l5] = os.loadavg();
+  return {
+    cpuCores: Math.max(1, os.cpus().length),
+    loadAvg1m: l1,
+    loadAvg5m: l5,
+    memTotalBytes: total,
+    memFreeBytes: free,
+    memUsedPercent: total > 0 ? Math.round(((total - free) / total) * 100) : 0,
+    agentCpuTotal: 0,
+    agentMemBytes: 0,
+    agentProcessCount: 0,
+    waitingCount: 0,
+    runningCount: 0,
+    stalledCount: 0,
+    alertCount: 0,
+    dangerCount: 0,
+  };
+};
+
+let snapshot: MonitorSnapshot = {
+  updatedAt: 0,
+  scanning: false,
+  islandVisible: false,
+  islandExpanded: false,
+  activeTab: 'overview',
+  focusFilter: '',
+  system: emptySummary(),
+  sessions: [],
+  processGroups: [],
+  network: { ...EMPTY_NETWORK },
+  disk: { ...EMPTY_DISK },
+  schedules: [],
+  remotes: [],
+  alerts: [],
+  ecosystem: emptyEcosystem(),
+  settings: { ...DEFAULT_SETTINGS },
+};
+
+const post = (msg: ToWindow) => {
+  postQueue = postQueue.then(() => channel.post(msg)).catch(() => {});
+};
+
+const toast = (message: string, tone: 'info' | 'success' | 'warning' | 'danger' = 'info') => {
+  post({ type: 'toast', message, tone });
+};
+
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+const t = async (key: string, params: Record<string, string | number> = {}, fallback?: string): Promise<string> => {
+  const catalog = await i18n.catalog().catch(() => ({} as Record<string, string>));
+  let text = catalog[key] ?? fallback ?? key;
+  for (const [k, v] of Object.entries(params)) {
+    text = text.replaceAll(`{${k}}`, String(v));
+  }
+  return text;
+};
+
+// ------------------------------------------------------------------ Safe OS helpers (macOS)
+
+function execOk(cmd: string, args: string[], timeout = 4000): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout }, err => resolve(!err));
+  });
+}
+
+function pbcopy(text: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn('/usr/bin/pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] });
+    child.on('error', () => resolve(false));
+    child.on('close', code => resolve(code === 0));
+    child.stdin.end(text, 'utf8');
+  });
+}
+
+async function focusApp(appName: string, targetPath?: string): Promise<boolean> {
+  const cleanApp = appName.trim();
+  if (!cleanApp || /[\r\n\0]/.test(cleanApp)) return false;
+  if (cleanApp === 'Terminal' && targetPath && path.isAbsolute(targetPath)) {
+    return openInTerminal(targetPath);
+  }
+  const ok = await execOk('/usr/bin/open', ['-a', cleanApp]);
+  if (!ok && targetPath && path.isAbsolute(targetPath)) {
+    return execOk('/usr/bin/open', ['-R', targetPath]);
+  }
+  return ok;
+}
+
+async function revealPath(targetPath: string): Promise<boolean> {
+  if (!targetPath || !path.isAbsolute(targetPath)) return false;
+  return execOk('/usr/bin/open', ['-R', targetPath]);
+}
+
+function escapeAppleScript(str: string): string {
+  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function escapeShellArg(str: string): string {
+  return `'${str.replace(/'/g, `'\\''`)}'`;
+}
+
+async function openInTerminal(cwd: string, command?: string): Promise<boolean> {
+  const dir = path.isAbsolute(cwd) ? cwd : home;
+  const shellCmd = command ? `cd ${escapeShellArg(dir)} && ${command}` : `cd ${escapeShellArg(dir)}`;
+  const script = [
+    'tell application "Terminal"',
+    '  activate',
+    `  do script "${escapeAppleScript(shellCmd)}"`,
+    'end tell',
+  ].join('\n');
+  return execOk('/usr/bin/osascript', ['-e', script], 5000);
+}
+
+// ------------------------------------------------------------------ Windows & Dynamic Island
+
+async function computeIslandBounds(expanded: boolean): Promise<{ x: number; y: number; width: number; height: number }> {
+  const size = expanded ? ISLAND_EXPANDED : ISLAND_COMPACT;
+  const info = await system.info().catch(() => null);
+  const display = info?.displays?.[0]?.bounds ?? { x: 0, y: 0, width: 1440, height: 900 };
+  const x = Math.round(display.x + (display.width - size.width) / 2);
+  // Sit right below macOS menu bar / notch so it remains unobstructed and draggable.
+  const y = Math.round(display.y + 34);
+  return { x, y, width: size.width, height: size.height };
+}
+
+async function openDashboard(tab?: TabId, query?: string) {
+  if (tab) snapshot.activeTab = tab;
+  if (query !== undefined) snapshot.focusFilter = query;
+  const title = await t('plugin.name', {}, 'Agent Monitor');
+  await appWindows.open({
+    id: DASHBOARD_WIN,
+    entry: 'ui/index.html',
+    title,
+    width: 1120,
+    height: 760,
+  });
+  await appWindows.focus(DASHBOARD_WIN).catch(() => {});
+  if (tab || query !== undefined) {
+    post({ type: 'focus-tab', tab: snapshot.activeTab, query: snapshot.focusFilter });
+  }
+  post({ type: 'snapshot', snapshot });
+}
+
+async function setIslandExpanded(expanded: boolean) {
+  snapshot.islandExpanded = expanded;
+  if (snapshot.islandVisible) {
+    const bounds = await computeIslandBounds(expanded);
+    await capabilities.invoke('windows.setBounds', { id: ISLAND_WIN, bounds }).catch(() => {});
+  }
+  post({ type: 'island-state', expanded });
+  post({ type: 'snapshot', snapshot });
+}
+
+async function openIsland(expanded = false) {
+  snapshot.islandVisible = true;
+  snapshot.islandExpanded = expanded;
+  const bounds = await computeIslandBounds(expanded);
+  const title = await t('island.title', {}, 'Agent Monitor Status');
+  await globalThis.medeoPlugin.invoke('windows.open', {
+    id: ISLAND_WIN,
+    entry: 'ui/island.html',
+    title,
+    width: bounds.width,
+    height: bounds.height,
+    panel: true,
+    bounds,
+    hide_on_blur: false,
+    focusable: false,
+    transparent: true,
+    movable: true,
+    resizable: false,
+  });
+  post({ type: 'snapshot', snapshot });
+  void updateTray(true);
+}
+
+async function hideIsland() {
+  snapshot.islandVisible = false;
+  snapshot.islandExpanded = false;
+  await appWindows.hide(ISLAND_WIN).catch(() => {});
+  post({ type: 'snapshot', snapshot });
+  void updateTray(true);
+}
+
+async function toggleIsland(explicit?: boolean) {
+  const list = await appWindows.list().catch(() => []);
+  const currentlyVisible = list.some(w => w.id === ISLAND_WIN && w.visible);
+  const next = explicit !== undefined ? explicit : !currentlyVisible;
+  if (next) await openIsland(false);
+  else await hideIsland();
+}
+
+// ------------------------------------------------------------------ Menu-Bar Tray
+
+async function updateTray(force = false) {
+  if (exited) return;
+  const title = buildTrayTitle(snapshot.system);
+  const topAlerts = snapshot.alerts.slice(0, 3);
+  const signature = `${title}|${snapshot.islandVisible}|${topAlerts.map(a => a.id).join(',')}|${snapshot.network.country ?? ''}|${snapshot.network.ipv6Exposed}`;
+  if (!force && signature === lastTraySignature) return;
+  lastTraySignature = signature;
+
+  const s = snapshot.system;
+  const items: TrayItem[] = [
+    {
+      id: 'tray.open',
+      title: await t('tray.summary', {
+        running: s.runningCount,
+        waiting: s.waitingCount,
+        cpu: Math.round(s.agentCpuTotal),
+      }, `Agents: ${s.runningCount} running · ${s.waitingCount} waiting · CPU ${Math.round(s.agentCpuTotal)}%`),
+    },
+    {
+      id: 'tray.island',
+      title: await t('tray.island', {}, 'Floating Status Bar'),
+      checked: snapshot.islandVisible,
+    },
+    { separator: true },
+  ];
+
+  if (topAlerts.length > 0) {
+    for (let i = 0; i < topAlerts.length; i++) {
+      const a = topAlerts[i];
+      items.push({
+        id: `tray.alert.${i}`,
+        title: `${a.severity === 'danger' ? '● ' : '○ '}${a.title.slice(0, 48)}`,
+      });
+    }
+    items.push({ separator: true });
+  }
+
+  items.push(
+    { id: 'tray.refresh', title: await t('tray.refresh', {}, 'Refresh Telemetry') },
+    { id: 'tray.snapshot', title: await t('tray.snapshot', {}, 'Copy Diagnostic Snapshot') },
+    { separator: true },
+    { id: 'tray.clean', title: await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)') },
+    { id: 'tray.record', title: await t('tray.record', {}, 'Record Issue (Screenshot)') },
+  );
+
+  await tray.set(title, items).catch(() => {});
+}
+
+async function handleTrayEvents() {
+  const pressed = (await tray.events().catch(() => [])) as { id?: string }[];
+  for (const ev of pressed) {
+    const id = ev?.id ?? '';
+    if (id === 'tray.open') await openDashboard();
+    else if (id === 'tray.island') await toggleIsland();
+    else if (id === 'tray.refresh') void runTelemetry(true);
+    else if (id === 'tray.snapshot') await copyDiagnosticSnapshot(true);
+    else if (id === 'tray.clean') await runEcosystemResult(await invokeMacCleaner(snapshot.ecosystem, { category: 'claude' }));
+    else if (id === 'tray.record') await runEcosystemResult(await invokeScreenshotRecordIssue(snapshot.ecosystem));
+    else if (id.startsWith('tray.alert.')) {
+      const idx = Number(id.slice('tray.alert.'.length));
+      const alert = snapshot.alerts[idx];
+      await openDashboard(alert?.tab ?? 'overview');
+    }
+  }
+}
+
+// ------------------------------------------------------------------ Telemetry Loop
+
+async function loadSettings(): Promise<Settings> {
+  const raw = await config.all().catch(() => ({}));
+  return normalizeSettings(raw);
+}
+
+function maybeNotifyAlerts() {
+  if (!snapshot.settings.notifyWaiting) return;
+  const now = Date.now();
+  for (const alert of snapshot.alerts) {
+    if (alert.severity !== 'danger' && alert.kind !== 'waiting-session') continue;
+    const prev = notifiedAt.get(alert.id) ?? 0;
+    if (now - prev < NOTIFY_COOLDOWN_MS) continue;
+    notifiedAt.set(alert.id, now);
+    void notifications.show(alert.id, alert.title, alert.detail).catch(() => {});
+  }
+}
+
+async function runTelemetry(deep = false): Promise<void> {
+  if (exited) return;
+  if (refreshInFlight) {
+    if (!deep) return refreshInFlight;
+    await refreshInFlight;
+  }
+
+  const task = (async () => {
+    snapshot.scanning = true;
+    post({ type: 'snapshot', snapshot });
+
+    try {
+      const now = Date.now();
+      const needDeep = deep || now - lastDeepScan >= DEEP_SCAN_INTERVAL_MS || !snapshot.disk.scannedAt;
+      const needEco = deep || now - lastEcoRefresh >= ECO_REFRESH_INTERVAL_MS;
+
+      const { raw, groups } = await collectProcesses(snapshot.settings.stallMinutes);
+      lastRawProcesses = raw;
+      const pidMap = flattenGroupPids(groups);
+
+      const [sessions, net, eco] = await Promise.all([
+        collectSessions({
+          home,
+          now,
+          stallMinutes: snapshot.settings.stallMinutes,
+          processGroups: groups,
+        }),
+        collectNetworkGuard({
+          pidToFamily: pidMap,
+          checkPublicIp: snapshot.settings.checkPublicIp,
+          expectedCountry: snapshot.settings.expectedCountry,
+          previous: snapshot.network,
+          forceIpProbe: deep,
+        }),
+        needEco ? refreshEcosystem() : Promise.resolve(snapshot.ecosystem),
+      ]);
+
+      if (needEco) lastEcoRefresh = now;
+
+      let disk = snapshot.disk;
+      let schedules = snapshot.schedules;
+      let remotes = snapshot.remotes;
+
+      if (needDeep) {
+        const activeCwds = [
+          ...sessions.map(s => s.cwd).filter((c): c is string => Boolean(c)),
+          ...groups.flatMap(g => g.roots.map(r => r.cwd)).filter((c): c is string => Boolean(c)),
+        ];
+        [disk, schedules, remotes] = await Promise.all([
+          collectDiskGovernance({
+            home,
+            projectRoots: snapshot.settings.projectRoots,
+            activeCwds,
+            now,
+          }),
+          collectSchedules(home),
+          collectRemoteHosts(home, raw, snapshot.remotes),
+        ]);
+        lastDeepScan = now;
+      }
+
+      const alerts = evaluateAlerts(sessions, groups, net, disk, snapshot.settings);
+      const totalMem = os.totalmem();
+      const freeMem = os.freemem();
+      const [l1, l5] = os.loadavg();
+      const agentCpuTotal = Math.round(groups.reduce((acc, g) => acc + g.totalCpu, 0) * 10) / 10;
+      const agentMemBytes = groups.reduce((acc, g) => acc + g.totalRssKb * 1024, 0);
+      const agentProcessCount = groups.reduce((acc, g) => acc + g.processCount, 0);
+
+      snapshot = {
+        ...snapshot,
+        updatedAt: now,
+        scanning: false,
+        system: {
+          cpuCores: Math.max(1, os.cpus().length),
+          loadAvg1m: l1,
+          loadAvg5m: l5,
+          memTotalBytes: totalMem,
+          memFreeBytes: freeMem,
+          memUsedPercent: totalMem > 0 ? Math.round(((totalMem - freeMem) / totalMem) * 100) : 0,
+          agentCpuTotal,
+          agentMemBytes,
+          agentProcessCount,
+          waitingCount: sessions.filter(s => s.state === 'waiting').length,
+          runningCount: sessions.filter(s => s.state === 'running').length,
+          stalledCount: sessions.filter(s => s.state === 'stalled').length + groups.reduce((n, g) => n + g.stalledCount, 0),
+          alertCount: alerts.length,
+          dangerCount: alerts.filter(a => a.severity === 'danger').length,
+        },
+        sessions,
+        processGroups: groups,
+        network: net,
+        disk,
+        schedules,
+        remotes,
+        alerts,
+        ecosystem: eco,
+      };
+
+      post({ type: 'snapshot', snapshot });
+      maybeNotifyAlerts();
+      await updateTray();
+    } catch (err) {
+      console.error('agent-monitor telemetry failed:', err);
+      snapshot.scanning = false;
+      post({ type: 'snapshot', snapshot });
+    }
+  })();
+
+  refreshInFlight = task.finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+
+function restartPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  const ms = Math.max(3, snapshot.settings.pollIntervalSec) * 1000;
+  pollTimer = setInterval(() => { void runTelemetry(false); }, ms);
+}
+
+// ------------------------------------------------------------------ Cross-Plugin & Action Helpers
+
+async function copyDiagnosticSnapshot(allowClipboardPlugin: boolean): Promise<{ ok: boolean; bytes: number }> {
+  const md = buildDiagnosticMarkdown(snapshot, home);
+  let ok = false;
+  if (allowClipboardPlugin && snapshot.ecosystem['app.medeo.clipboard']?.installed) {
+    const res = await invokeClipboardAdd(snapshot.ecosystem, md);
+    ok = res.ok;
+  }
+  if (!ok) ok = await pbcopy(md);
+  if (ok) toast(await t('toast.snapshotCopied', {}, 'Diagnostic snapshot copied to clipboard'), 'success');
+  else toast(await t('toast.copyFailed', {}, 'Failed to copy to clipboard'), 'danger');
+  return { ok, bytes: Buffer.byteLength(md, 'utf8') };
+}
+
+async function runEcosystemResult(res: EcosystemResult, successKey?: string) {
+  if (res.ok) {
+    if (successKey) toast(await t(successKey, {}, 'Done'), 'success');
+    return;
+  }
+  if (res.cancelled) return;
+  if (res.missingPlugin) {
+    const name = snapshot.ecosystem[res.missingPlugin]?.name ?? res.missingPlugin;
+    toast(await t('toast.pluginMissing', { name }, `${name} is not installed — click its badge in the Ecosystem bar to install.`), 'warning');
+    return;
+  }
+  toast(res.error || (await t('toast.actionFailed', {}, 'Action failed')), 'danger');
+}
+
+async function safeKillProcess(pid: number, force = false) {
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) {
+    toast(await t('toast.killRefused', {}, 'Refused to terminate non-Agent process'), 'danger');
+    return;
+  }
+  const allowedPids = flattenGroupPids(snapshot.processGroups);
+  if (!allowedPids.has(pid)) {
+    toast(await t('toast.killRefused', {}, 'Refused: PID is no longer in an Agent process tree'), 'danger');
+    return;
+  }
+  try {
+    process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
+    toast(await t('toast.killed', { pid, sig: force ? 'SIGKILL' : 'SIGTERM' }, `Sent ${force ? 'SIGKILL' : 'SIGTERM'} to PID ${pid}`), 'success');
+    setTimeout(() => void runTelemetry(false), 700);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'danger');
+  }
+}
+
+async function applySettingsPatch(patch: Partial<Settings>) {
+  const mapping: [keyof Settings, string, (v: unknown) => unknown][] = [
+    ['pollIntervalSec', 'poll_interval_sec', v => Number(v)],
+    ['showIslandOnStartup', 'show_island_on_startup', v => Boolean(v)],
+    ['projectRoots', 'project_roots', v => (Array.isArray(v) ? v.join('\n') : String(v ?? ''))],
+    ['checkPublicIp', 'check_public_ip', v => Boolean(v)],
+    ['expectedCountry', 'expected_country', v => String(v ?? '').trim().toUpperCase()],
+    ['warnIpv6Exposure', 'warn_ipv6_exposure', v => Boolean(v)],
+    ['cpuAlertPercent', 'cpu_alert_percent', v => Number(v)],
+    ['memoryAlertMb', 'memory_alert_mb', v => Number(v)],
+    ['stallMinutes', 'stall_minutes', v => Number(v)],
+    ['diskAlertGb', 'disk_alert_gb', v => Number(v)],
+    ['notifyWaiting', 'notify_waiting', v => Boolean(v)],
+  ];
+  for (const [field, key, conv] of mapping) {
+    if (patch[field] !== undefined) {
+      await config.set(key, conv(patch[field])).catch(() => {});
+    }
+  }
+  snapshot.settings = await loadSettings();
+  restartPolling();
+  toast(await t('toast.settingsSaved', {}, 'Settings saved'), 'success');
+  void runTelemetry(true);
+}
+
+// ------------------------------------------------------------------ Medeo Launcher Protocol v1
+
+async function launcherLabels(): Promise<LauncherLabels> {
+  const c = await i18n.catalog().catch(() => ({} as Record<string, string>));
+  return {
+    openDashboard: c['launcher.action.open'] ?? DEFAULT_LAUNCHER_LABELS.openDashboard,
+    focusApp: c['launcher.action.focus'] ?? DEFAULT_LAUNCHER_LABELS.focusApp,
+    copyPath: c['launcher.action.copyPath'] ?? DEFAULT_LAUNCHER_LABELS.copyPath,
+    copySsh: c['launcher.action.copySsh'] ?? DEFAULT_LAUNCHER_LABELS.copySsh,
+    revealFinder: c['launcher.action.reveal'] ?? DEFAULT_LAUNCHER_LABELS.revealFinder,
+    copyReport: c['launcher.action.copyReport'] ?? DEFAULT_LAUNCHER_LABELS.copyReport,
+    stalled: c['state.stalled'] ?? DEFAULT_LAUNCHER_LABELS.stalled,
+    waiting: c['state.waiting'] ?? DEFAULT_LAUNCHER_LABELS.waiting,
+    running: c['state.running'] ?? DEFAULT_LAUNCHER_LABELS.running,
+    idle: c['state.idle'] ?? DEFAULT_LAUNCHER_LABELS.idle,
+    done: c['state.done'] ?? DEFAULT_LAUNCHER_LABELS.done,
+  };
+}
+
+async function handleLauncherAction(itemId: string, action: string): Promise<LauncherActionResult> {
+  if (action === 'copy-report') {
+    // Launcher context must NOT invoke `plugins.run` (recursive_command), so use pbcopy directly.
+    const res = await copyDiagnosticSnapshot(false);
+    return { close: true, toast: res.ok ? await t('toast.snapshotCopied', {}, 'Diagnostic snapshot copied') : 'Copy failed' };
+  }
+  if (itemId.startsWith('alert:')) {
+    const alertId = itemId.slice('alert:'.length);
+    const alert = snapshot.alerts.find(a => a.id === alertId);
+    await openDashboard(alert?.tab ?? 'overview');
+    return { close: true };
+  }
+  if (itemId.startsWith('session:')) {
+    const sid = itemId.slice('session:'.length);
+    const sess = snapshot.sessions.find(s => s.id === sid);
+    if (!sess) return { refresh: true };
+    if (action === 'focus-session') {
+      await focusApp(sess.appName, sess.cwd ?? undefined);
+      return { close: true };
+    }
+    if (action === 'reveal-path' && sess.cwd) {
+      await revealPath(sess.cwd);
+      return { close: true };
+    }
+    await openDashboard('overview', sess.project ?? sess.title);
+    return { close: true };
+  }
+  if (itemId.startsWith('group:')) {
+    const gid = itemId.slice('group:'.length);
+    const group = snapshot.processGroups.find(g => g.id === gid);
+    if (action === 'focus-group' && group) {
+      await focusApp(group.appName);
+      return { close: true };
+    }
+    await openDashboard('processes', group?.label ?? '');
+    return { close: true };
+  }
+  if (itemId.startsWith('worktree:')) {
+    const wtPath = itemId.slice('worktree:'.length);
+    if (action === 'reveal-path') { await revealPath(wtPath); return { close: true }; }
+    if (action === 'copy-path') { await pbcopy(wtPath); return { close: true, toast: wtPath }; }
+    await openDashboard('disk');
+    return { close: true };
+  }
+  if (itemId.startsWith('remote:')) {
+    const rid = itemId.slice('remote:'.length);
+    const r = snapshot.remotes.find(x => x.id === rid);
+    if (action === 'copy-ssh' && r) {
+      await pbcopy(r.sshCommand);
+      return { close: true, toast: r.sshCommand };
+    }
+    await openDashboard('remotes', r?.name ?? '');
+    return { close: true };
+  }
+  await openDashboard();
+  return { close: true };
+}
+
+// ------------------------------------------------------------------ Window Message Handler
+
+async function handleWindowMessage(msg: FromWindow) {
+  if (!msg || typeof msg !== 'object' || exited) return;
+  switch (msg.type) {
+    case 'hello':
+      post({ type: 'snapshot', snapshot });
+      if (!snapshot.updatedAt) void runTelemetry(true);
+      break;
+    case 'refresh':
+      void runTelemetry(msg.deep === true);
+      break;
+    case 'set-tab':
+      snapshot.activeTab = msg.tab;
+      break;
+    case 'toggle-island':
+      await toggleIsland(msg.visible);
+      break;
+    case 'island-expand':
+      await setIslandExpanded(msg.expanded);
+      break;
+    case 'open-dashboard':
+      await openDashboard(msg.tab, msg.query);
+      break;
+    case 'focus-app':
+      await focusApp(msg.appName, msg.path);
+      break;
+    case 'split-app': {
+      const res = await invokeWindowRingLayout(snapshot.ecosystem, msg.layout as WindowRingAction, () => focusApp(msg.appName));
+      await runEcosystemResult(res);
+      break;
+    }
+    case 'reveal-path':
+      await revealPath(msg.path);
+      break;
+    case 'open-terminal':
+      await openInTerminal(msg.cwd, msg.command);
+      break;
+    case 'copy-text': {
+      const eco = snapshot.ecosystem['app.medeo.clipboard']?.installed
+        ? await invokeClipboardAdd(snapshot.ecosystem, msg.text)
+        : { ok: false };
+      const ok = eco.ok || (await pbcopy(msg.text));
+      toast(ok ? (msg.title || (await t('toast.copied', {}, 'Copied'))) : await t('toast.copyFailed', {}, 'Copy failed'), ok ? 'success' : 'danger');
+      break;
+    }
+    case 'kill-process':
+      await safeKillProcess(msg.pid, msg.force === true);
+      break;
+    case 'toggle-launchd': {
+      const res = await toggleLaunchAgent(home, msg.label, msg.filePath, msg.enable);
+      if (res.ok) {
+        toast(await t(msg.enable ? 'toast.launchdEnabled' : 'toast.launchdDisabled', { name: msg.label }, `Updated ${msg.label}`), 'success');
+        void runTelemetry(true);
+      } else {
+        toast(res.error || 'launchctl failed', 'danger');
+      }
+      break;
+    }
+    case 'probe-remote': {
+      const host = snapshot.remotes.find(r => r.id === msg.id);
+      if (!host) return;
+      toast(await t('toast.probing', { name: host.name }, `Probing ${host.name}…`), 'info');
+      const result = await probeRemoteHost(host);
+      snapshot = {
+        ...snapshot,
+        remotes: snapshot.remotes.map(r => (r.id === host.id ? { ...r, online: result.reachable, probeResult: result } : r)),
+      };
+      post({ type: 'snapshot', snapshot });
+      toast(
+        result.reachable
+          ? await t('toast.probeOk', { name: host.name, ms: result.latencyMs ?? 0, agents: result.agentCount ?? 0 }, `${host.name} reachable (${result.latencyMs}ms · ${result.agentCount ?? 0} agents)`)
+          : `${host.name}: ${result.error ?? 'unreachable'}`,
+        result.reachable ? 'success' : 'warning',
+      );
+      break;
+    }
+    case 'ecosystem-clean': {
+      const res = await invokeMacCleaner(snapshot.ecosystem, { category: msg.category, path: msg.path });
+      await runEcosystemResult(res, 'toast.openedCleaner');
+      break;
+    }
+    case 'ecosystem-copy-snapshot':
+      await copyDiagnosticSnapshot(true);
+      break;
+    case 'ecosystem-store-snapshot': {
+      const md = buildDiagnosticMarkdown(snapshot, home);
+      const res = await invokeNetdiskStore(snapshot.ecosystem, md, storageDir, msg.choose === true);
+      await runEcosystemResult(res, 'toast.storedDrive');
+      break;
+    }
+    case 'ecosystem-record-issue': {
+      const res = await invokeScreenshotRecordIssue(snapshot.ecosystem);
+      await runEcosystemResult(res);
+      break;
+    }
+    case 'ecosystem-open-plugin': {
+      const res = await invokeOpenPlugin(snapshot.ecosystem, msg.pluginId);
+      await runEcosystemResult(res);
+      break;
+    }
+    case 'ecosystem-installed': {
+      snapshot.ecosystem = await refreshEcosystem();
+      post({ type: 'snapshot', snapshot });
+      const name = snapshot.ecosystem[msg.pluginId as OfficialPluginId]?.name ?? msg.pluginId;
+      toast(await t('toast.pluginReady', { name }, `${name} is now connected`), 'success');
+      break;
+    }
+    case 'save-settings':
+      await applySettingsPatch(msg.patch);
+      break;
+  }
+}
+
+// ------------------------------------------------------------------ Lifecycle
+
+async function registerShortcutsWithRetry() {
+  for (let attempt = 0; attempt < 15 && !exited; attempt++) {
+    await pause(attempt ? 1000 : 80);
+    try {
+      await shortcuts.register(SHORTCUT_OPEN, 'Alt+Shift+M', false);
+      await shortcuts.register(SHORTCUT_ISLAND, 'Alt+Shift+I', false);
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/denied|invalid/.test(msg)) return;
+    }
+  }
+}
+
+export const { activate, deactivate } = definePlugin({
+  activate(context) {
+    exited = false;
+    storageDir = context.storagePath ?? '';
+
+    context.commands.register('monitor.open', async () => {
+      await openDashboard();
+      return { ok: true };
+    });
+
+    context.commands.register('monitor.island', async () => {
+      await toggleIsland();
+      return { ok: true, visible: snapshot.islandVisible };
+    });
+
+    context.commands.register('monitor.refresh', async (args) => {
+      const session = launcher.session(args);
+      if (session) await session.progress(await t('launcher.refreshing', {}, 'Refreshing telemetry…')).catch(() => {});
+      await runTelemetry(true);
+      const s = snapshot.system;
+      const summary = `${s.runningCount} running · ${s.waitingCount} waiting · CPU ${Math.round(s.agentCpuTotal)}% · Disk ${formatBytes(snapshot.disk.totalAgentBytes)}`;
+      if (session) {
+        await session.result({
+          tone: s.dangerCount > 0 ? 'warning' : 'success',
+          title: await t('launcher.refreshed', {}, 'Telemetry updated'),
+          message: summary,
+        }).catch(() => {});
+      }
+      return { ok: true, summary };
+    });
+
+    context.commands.register('monitor.snapshot', async (args) => {
+      const session = launcher.session(args);
+      if (!snapshot.updatedAt) await runTelemetry(true);
+      const res = await copyDiagnosticSnapshot(!session);
+      if (session) {
+        await session.result({
+          tone: res.ok ? 'success' : 'error',
+          title: await t(res.ok ? 'toast.snapshotCopied' : 'toast.copyFailed', {}, res.ok ? 'Diagnostic snapshot copied' : 'Copy failed'),
+          message: `${formatBytes(res.bytes)} redacted Markdown`,
+        }).catch(() => {});
+      }
+      return res;
+    });
+
+    context.commands.register('monitor.inspect', async (args) => {
+      const input = launcher.input(args);
+      const rawValue = input?.value ?? (typeof (args as { query?: unknown } | undefined)?.query === 'string' ? (args as { query: string }).query : '');
+      if (!snapshot.updatedAt) await runTelemetry(true);
+      const match = matchInspectTarget(snapshot, rawValue);
+      await openDashboard(match.tab, match.query);
+      const session = launcher.session(args);
+      if (session) {
+        await session.result({ tone: 'info', title: match.summary }).catch(() => {});
+      }
+      return { ok: true, ...match };
+    });
+
+    context.subscriptions.push(launcher.provide({
+      search: async (query, { scoped, limit }) => {
+        if (!snapshot.updatedAt) await runTelemetry(false);
+        return searchLauncherItems(snapshot, query, scoped, limit, await launcherLabels());
+      },
+      action: (item, action) => handleLauncherAction(item, action),
+    }));
+
+    context.subscriptions.push({
+      dispose: channel.onMessage<FromWindow>(msg => { void handleWindowMessage(msg); }),
+    });
+
+    context.subscriptions.push({
+      dispose: events.onSignal('tray', () => { void handleTrayEvents(); }),
+    });
+
+    context.subscriptions.push({
+      dispose: events.onSignal('shortcuts', async () => {
+        const pressed = (await shortcuts.events().catch(() => [])) as { id?: string }[];
+        if (pressed.some(e => e.id === SHORTCUT_OPEN)) await openDashboard();
+        if (pressed.some(e => e.id === SHORTCUT_ISLAND)) await toggleIsland();
+      }),
+    });
+
+    context.subscriptions.push({
+      dispose: config.onDidChange(values => {
+        snapshot.settings = normalizeSettings(values);
+        restartPolling();
+        void runTelemetry(true);
+      }),
+    });
+
+    context.subscriptions.push({
+      dispose: i18n.onDidChangeLocale(() => { void updateTray(true); }),
+    });
+
+    // Defer platform calls slightly so Host finishes activation handshake before tray/shortcuts/island mount.
+    void (async () => {
+      snapshot.settings = await loadSettings();
+      restartPolling();
+      await runTelemetry(true);
+      void registerShortcutsWithRetry();
+      if (!exited && snapshot.settings.showIslandOnStartup) {
+        await openIsland(false).catch(() => {});
+      }
+      // Keep lastRawProcesses referenced for active SSH reconciliation.
+      void lastRawProcesses;
+    })();
+  },
+  deactivate() {
+    exited = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    void tray.remove().catch(() => {});
+  },
+});

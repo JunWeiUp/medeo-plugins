@@ -55,4 +55,6 @@ export type Reply =
   | { type: 'toast'; tone: 'success' | 'info' | 'error'; key: string; params?: Record<string, string> }
   | { type: 'disk'; state: DiskState }
   /** The folder the disk analysis shows now. */
-  | { type: 'disk-view'; view: DiskView };
+  | { type: 'disk-view'; view: DiskView }
+  /** Deep-link navigation from a sibling plugin (e.g. Agent Monitor). */
+  | { type: 'navigate'; view: 'items' | 'disk'; category?: string };

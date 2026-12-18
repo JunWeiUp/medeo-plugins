@@ -1,0 +1,219 @@
+{
+  "id": "app.medeo.agent-monitor",
+  "name": "Agent Monitor",
+  "description": "Live dashboard and floating status pill for your AI Agents: sessions, process trees, IP/IPv6 guard, worktrees, crons, SSH nodes, and one-click Medeo plugin actions.",
+  "icon": "icon.svg",
+  "version": "1.0.0",
+  "api_version": 1,
+  "engines": {
+    "medeo": ">=0.1.52"
+  },
+  "runtime": "node",
+  "platforms": [
+    "macos"
+  ],
+  "worker": "main.mjs",
+  "ui": "ui/index.html",
+  "permissions": [
+    "node",
+    "storage",
+    "system_info",
+    "tray",
+    "app_windows",
+    "global_shortcuts",
+    "notifications",
+    "plugin_commands"
+  ],
+  "activation_events": [
+    "onStartup"
+  ],
+  "commands": [
+    {
+      "id": "monitor.open",
+      "title": "Open Agent Monitor"
+    },
+    {
+      "id": "monitor.island",
+      "title": "Toggle Floating Status Bar"
+    },
+    {
+      "id": "monitor.refresh",
+      "title": "Refresh All Telemetry"
+    },
+    {
+      "id": "monitor.snapshot",
+      "title": "Copy Diagnostic Snapshot"
+    },
+    {
+      "id": "monitor.inspect",
+      "title": "Inspect in Agent Monitor"
+    }
+  ],
+  "contributes": {
+    "keybindings": [
+      {
+        "command": "monitor.open",
+        "key": "Alt+Shift+M"
+      },
+      {
+        "command": "monitor.island",
+        "key": "Alt+Shift+I"
+      }
+    ],
+    "menus": {
+      "app": [
+        "monitor.open",
+        "monitor.island",
+        "monitor.snapshot"
+      ]
+    },
+    "configuration": {
+      "properties": {
+        "poll_interval_sec": {
+          "type": "number",
+          "default": 5,
+          "title": "Refresh interval (seconds)",
+          "description": "How often Agent Monitor refreshes active sessions and processes (3–60 seconds)"
+        },
+        "show_island_on_startup": {
+          "type": "boolean",
+          "default": false,
+          "title": "Show floating status bar on startup",
+          "description": "Keep a compact Dynamic Island pill at the top of the screen"
+        },
+        "project_roots": {
+          "type": "string",
+          "default": "",
+          "title": "Project folders",
+          "description": "One absolute path per line; scanned for git worktrees and build caches (e.g. target, node_modules)"
+        },
+        "check_public_ip": {
+          "type": "boolean",
+          "default": true,
+          "title": "Monitor outbound IPv4/IPv6",
+          "description": "Periodically probe public exit IPv4/IPv6 to detect IPv6 exposure or region drift"
+        },
+        "expected_country": {
+          "type": "string",
+          "default": "",
+          "title": "Expected exit country code",
+          "description": "Optional ISO country code (e.g. US, JP, SG); alert if outbound IP leaves this region"
+        },
+        "warn_ipv6_exposure": {
+          "type": "boolean",
+          "default": true,
+          "title": "Alert on direct IPv6 exposure",
+          "description": "Warn when a public IPv6 exit is reachable alongside an IPv4 proxy"
+        },
+        "cpu_alert_percent": {
+          "type": "number",
+          "default": 180,
+          "title": "High CPU alert threshold (%)",
+          "description": "Flag an Agent process tree when total CPU stays above this percentage"
+        },
+        "memory_alert_mb": {
+          "type": "number",
+          "default": 4096,
+          "title": "High memory alert threshold (MB)",
+          "description": "Flag an Agent process tree when total RSS memory exceeds this limit"
+        },
+        "stall_minutes": {
+          "type": "number",
+          "default": 12,
+          "title": "Stall detection threshold (minutes)",
+          "description": "Flag an active Agent session or shell child that shows no progress for this long"
+        },
+        "disk_alert_gb": {
+          "type": "number",
+          "default": 10,
+          "title": "Agent disk alert threshold (GB)",
+          "description": "Warn when total Agent caches, logs and worktrees exceed this size"
+        },
+        "notify_waiting": {
+          "type": "boolean",
+          "default": true,
+          "title": "Notify when an Agent waits for input",
+          "description": "Show a system notification when a session needs confirmation or an alert fires"
+        }
+      }
+    },
+    "launcher": {
+      "keyword": "mon",
+      "provider": {
+        "types": [
+          "text",
+          "file"
+        ]
+      },
+      "commands": [
+        {
+          "command": "monitor.open",
+          "subtitle": "Live sessions, process trees, network guard, worktrees & crons",
+          "pinnable": true,
+          "keywords": [
+            "agent",
+            "monitor",
+            "dashboard",
+            "swarm",
+            "cpu",
+            "aaa"
+          ]
+        },
+        {
+          "command": "monitor.island",
+          "subtitle": "Show or hide the top floating Agent status pill",
+          "pinnable": true,
+          "keywords": [
+            "island",
+            "pill",
+            "hud",
+            "floating",
+            "status"
+          ]
+        },
+        {
+          "command": "monitor.refresh",
+          "subtitle": "Rescan processes, sessions, network IP, worktrees & crons",
+          "keywords": [
+            "refresh",
+            "scan",
+            "reload"
+          ]
+        },
+        {
+          "command": "monitor.snapshot",
+          "subtitle": "Copy redacted Agent health & network report to clipboard",
+          "pinnable": true,
+          "keywords": [
+            "diagnostic",
+            "report",
+            "snapshot",
+            "copy"
+          ]
+        },
+        {
+          "command": "monitor.inspect",
+          "subtitle": "Locate matching Agent process, session or worktree",
+          "accepts": [
+            "text",
+            "file"
+          ],
+          "keywords": [
+            "inspect",
+            "find",
+            "pid",
+            "trace"
+          ]
+        }
+      ]
+    }
+  },
+  "localization": {
+    "default_locale": "en",
+    "catalogs": {
+      "en": "locales/en.json",
+      "zh-CN": "locales/zh-CN.json",
+      "zh-TW": "locales/zh-TW.json"
+    }
+  }
+}

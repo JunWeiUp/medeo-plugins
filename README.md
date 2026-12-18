@@ -8,6 +8,7 @@ Source for the Medeo desktop plugins. Each plugin lives in `plugins/<name>/` and
 
 | Plugin | ID | Runtime | What it does |
 |---|---|---|---|
+| [Agent Monitor](plugins/agent-monitor) | `app.medeo.agent-monitor` | node | Live AI Agent control plane & floating Dynamic Island: multi-AAA sessions, process trees, IP/IPv6 anti-ban guard, worktrees, crons, SSH/Tailscale nodes, and one-click actions across official plugins |
 | [Clipboard](plugins/clipboard) | `app.medeo.clipboard` | node | Clipboard history for text, rich text, images and files |
 | [Launcher](plugins/launcher) | `app.medeo.launcher` | sandbox | ⌥Space search box: apps, calculator, conversions, plugin commands |
 | [Mac Cleaner](plugins/mac-cleaner) | `app.medeo.mac-cleaner` | node | Finds caches, logs and leftovers; moves only what you choose to the Trash |

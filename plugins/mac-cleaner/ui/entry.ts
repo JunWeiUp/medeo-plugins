@@ -74,7 +74,7 @@ function sideRow(iconName: string, tint: string, label: string, active: boolean,
 }
 function renderSidebar() {
   const dev = inScope('developer'), all = groups(dev);
-  if (category && !all.some(g => g.category === category)) category = '';
+  if (category && !scopeScanning('developer') && all.length > 0 && !all.some(g => g.category === category)) category = '';
   const general = sideRow('sparkles', 'var(--orange)', t('sidebar.generalCleanup'), view === 'general', () => { view = 'general'; render(); }, undefined, 'cleaner.nav.general');
   general.title = t('scope.general.summary');
   get('primary').replaceChildren(sideRow('stack', 'var(--accent)', t('sidebar.allItems'), view === 'items' && !category, () => { view = 'items'; category = ''; render(); },
@@ -691,6 +691,12 @@ channel.onMessage<Reply>(message => {
     render(); return;
   }
   if (message?.type === 'disk-view') { folder = message.view; render(); return; }
+  if (message?.type === 'navigate') {
+    view = message.view;
+    if (message.view === 'items') category = message.category ?? '';
+    render();
+    return;
+  }
   if (message?.type !== 'state') return;
   const first = !state;
   lastStatus = state?.status ?? ''; state = message.state;
