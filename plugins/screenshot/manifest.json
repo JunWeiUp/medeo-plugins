@@ -4,7 +4,7 @@
   "description": "Capture screenshots and 120Hz multi-track screen recordings with system audio, microphone, camera, click highlights, keystrokes, annotations, pin-to-screen, OCR and Issue packaging.",
   "icon": "icon.svg",
   "ui": "ui/hub.html",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "api_version": 1,
   "engines": {
     "medeo": ">=0.1.52"
