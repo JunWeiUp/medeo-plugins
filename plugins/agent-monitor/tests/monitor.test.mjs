@@ -13,10 +13,11 @@ import { buildDiagnosticMarkdown, redactText } from '../src/diagnostics.ts';
 import { collectDiskGovernance, EMPTY_DISK, parseWorktreePorcelain } from '../src/disk.ts';
 import { emptyEcosystem } from '../src/ecosystem.ts';
 import { matchInspectTarget, searchLauncherItems } from '../src/launcher.ts';
-import { EMPTY_NETWORK, parseAgentConnections, parseScutilProxy, parseVpnInterfaces } from '../src/network.ts';
+import { EMPTY_NETWORK, countDirectPublicIpv6Sockets, isPublicIpv6Endpoint, parseAgentConnections, parseScutilProxy, parseVpnInterfaces } from '../src/network.ts';
 import { buildAgentProcessGroups, classifyAgentFamily, flattenGroupPids, parseElapsed, parsePsOutput } from '../src/processes.ts';
 import { extractActiveSsh, parseSshConfig, parseTailscaleStatus } from '../src/remote.ts';
 import { parseCrontab, parseLaunchAgentJson, parseLaunchctlList } from '../src/schedules.ts';
+import { EMPTY_USAGE, aggregateUsage, parseClaudeUsageJsonl, parseCodexUsageJsonl, parseDshUsageJsonl } from '../src/usage.ts';
 
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -34,17 +35,19 @@ test('parsePsOutput and buildAgentProcessGroups group Agent trees and flag stall
     '102 100   99.2  102400    20:00   R   /usr/bin/cargo         cargo build --release',
     '200   1    4.1  262144    15:00   S   /opt/homebrew/bin/codex codex exec fix tests',
     '201 200    0.0    8192    05:00   Z   /bin/sh                sh -c echo done',
+    '250   1    0.1  100000    99:00   S   /usr/local/bin/dsh     dsh web',
+    '251 250    0.0   50000  2000:00   S   /usr/bin/node          node /Users/x/.dsh/profiles/web/dsh-univer-office/gateway.js',
     '300   1    1.0   50000    02:00   S   /usr/bin/node          node /app/medeo-platform-host/worker.js',
   ].join('\n');
 
   const raw = parsePsOutput(ps);
-  assert.equal(raw.length, 6);
+  assert.equal(raw.length, 8);
   assert.equal(classifyAgentFamily('claude', 'claude --help'), 'claude');
   assert.equal(classifyAgentFamily('node', 'medeo-platform-host'), null);
 
   const cwds = new Map([[100, '/tmp/demo-repo'], [200, '/tmp/other-repo']]);
   const groups = buildAgentProcessGroups(raw, { stallMinutes: 10, selfPid: 999999, cwds });
-  assert.equal(groups.length, 2);
+  assert.equal(groups.length, 3);
 
   const claude = groups.find(g => g.family === 'claude');
   assert.ok(claude);
@@ -56,6 +59,12 @@ test('parsePsOutput and buildAgentProcessGroups group Agent trees and flag stall
   const codex = groups.find(g => g.family === 'codex');
   assert.ok(codex);
   assert.equal(codex.stalledCount, 1); // Zombie child
+
+  // Idle background daemon/gateway (0% CPU for 2000m) must NOT false-positive as stalled!
+  const dsh = groups.find(g => g.family === 'deepseek');
+  assert.ok(dsh);
+  assert.equal(dsh.stalledCount, 0);
+  assert.equal(dsh.roots[0].children[0].role, 'daemon');
 
   const pids = flattenGroupPids(groups);
   assert.equal(pids.get(101), 'claude');
@@ -171,12 +180,60 @@ test('network parsers detect macOS proxy, VPN utun interfaces, and Agent IPv6 so
     'COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME',
     'claude    100  mac   21u  IPv4 0x1234      0t0  TCP 192.168.1.10:51234->160.79.104.10:443 (ESTABLISHED)',
     'claude    100  mac   22u  IPv6 0x1235      0t0  TCP [240e::1]:51235->[2606:4700::1]:443 (ESTABLISHED)',
+    'claude    100  mac   24u  IPv6 0x1237      0t0  TCP [fdfe:dcba:9876::1]:54401->[2001:4860::1]:443 (ESTABLISHED)',
+    'claude    100  mac   25u  IPv6 0x1238      0t0  TCP [240e::1]:54402->[2606:4700::1]:443 (CLOSE_WAIT)',
     'claude    100  mac   23u  IPv4 0x1236      0t0  TCP 127.0.0.1:51236->127.0.0.1:7890 (ESTABLISHED)',
     'other     999  mac   10u  IPv4 0x9999      0t0  TCP 192.168.1.10:50000->8.8.8.8:443 (ESTABLISHED)',
   ].join('\n');
   const conns = parseAgentConnections(lsof, new Map([[100, 'claude']]));
-  assert.equal(conns.length, 2); // loopback & non-agent PID filtered out
-  assert.equal(conns.filter(c => c.ipVersion === 'IPv6').length, 1);
+  assert.equal(conns.length, 4); // loopback & non-agent PID filtered out
+  assert.equal(isPublicIpv6Endpoint('[fdfe:dcba:9876::1]:54401'), false); // Clash/Surge TUN ULA is safe!
+  assert.equal(isPublicIpv6Endpoint('[240e::1]:51235'), true);
+  // Only the ESTABLISHED global-unicast IPv6 socket counts as a real leak (not ULA TUN, not CLOSE_WAIT).
+  assert.equal(countDirectPublicIpv6Sockets(conns), 1);
+});
+
+test('usage engine parses Claude (dedup), Codex (delta + rate_limits), and DeepSeek Harness logs accurately', () => {
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const claudeText = [
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-18T10:00:00Z', cwd: '/code/skylark', message: { id: 'm1', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, output_tokens: 50, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0 } } }),
+    // Streaming duplicate of m1 with higher output_tokens — must replace, not double-count!
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-18T10:00:05Z', cwd: '/code/skylark', message: { id: 'm1', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0 } } }),
+  ].join('\n');
+  const cRecs = parseClaudeUsageJsonl(claudeText, 'fallback', now);
+  assert.equal(cRecs.length, 1);
+  assert.equal(cRecs[0].outputTokens, 200);
+  assert.equal(cRecs[0].project, 'skylark');
+
+  const codexText = [
+    JSON.stringify({ type: 'session_meta', payload: { cwd: '/code/bot' } }),
+    JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-5-codex' } }),
+    JSON.stringify({ type: 'event_msg', timestamp: '2026-12-18T11:00:00Z', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 10000, cached_input_tokens: 8000, cache_write_input_tokens: 0, output_tokens: 500 } }, rate_limits: { plan_type: 'pro', primary: { used_percent: 42, window_minutes: 300, resets_at: 1800000000 } } } }),
+    // Duplicate snapshot must yield zero delta
+    JSON.stringify({ type: 'event_msg', timestamp: '2026-12-18T11:00:01Z', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 10000, cached_input_tokens: 8000, cache_write_input_tokens: 0, output_tokens: 500 } } } }),
+    JSON.stringify({ type: 'event_msg', timestamp: '2026-12-18T11:05:00Z', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 15000, cached_input_tokens: 12000, cache_write_input_tokens: 0, output_tokens: 900 } } } }),
+  ].join('\n');
+  const xParsed = parseCodexUsageJsonl(codexText, now);
+  assert.equal(xParsed.records.length, 2);
+  assert.equal(xParsed.records[1].inputTokens, 1000); // (15000-12000) - (10000-8000)
+  assert.equal(xParsed.records[1].outputTokens, 400);
+  assert.equal(xParsed.latestRateLimit?.primary?.usedPercent, 42);
+
+  const dshText = [
+    JSON.stringify({ type: 'session', cwd: '/code/medeo' }),
+    JSON.stringify({ type: 'model/selection', data: { model: 'deepseek-v3' } }),
+    JSON.stringify({ type: 'assistant/message', time: now - 1000, data: { usage: { uncachedInputTokens: 2000, outputTokens: 600, cacheReadTokens: 8000, cacheWriteTokens: 0 } } }),
+  ].join('\n');
+  const dRecs = parseDshUsageJsonl(dshText, 'medeo', now);
+  assert.equal(dRecs.length, 1);
+  assert.equal(dRecs[0].project, 'medeo');
+
+  const summary = aggregateUsage([...cRecs, ...xParsed.records, ...dRecs], now, xParsed.latestRateLimit);
+  assert.equal(summary.daily7d.length, 7);
+  assert.ok(summary.today.costUsd > 0);
+  assert.equal(summary.byFamily7d.length, 3);
+  assert.ok(summary.quotas.some(q => q.id === 'codex-primary' && q.usedPercent === 42));
+  assert.ok(summary.quotas.some(q => q.id === 'claude-5h-local'));
 });
 
 test('disk governance parses worktree porcelain and audits a synthetic git repo + stale worktree', async () => {
@@ -384,7 +441,10 @@ test('alerts, tray title, diagnostic redaction, and Launcher Protocol v1 work en
       stalledCount: 0,
       alertCount: alerts.length,
       dangerCount: 2,
+      todayCostUsd: 12.5,
+      weekCostUsd: 40.0,
     },
+    usage: EMPTY_USAGE,
     sessions,
     processGroups: groups,
     network,
@@ -409,7 +469,7 @@ test('alerts, tray title, diagnostic redaction, and Launcher Protocol v1 work en
     settings: DEFAULT_SETTINGS,
   };
 
-  assert.equal(buildTrayTitle(snapshot.system), '!2·1W');
+  assert.equal(buildTrayTitle(snapshot.system), '!2·1W·$12.50');
   assert.equal(formatBytes(1536), '1.5 KB');
   assert.equal(formatDuration(3660), '1h 1m');
 

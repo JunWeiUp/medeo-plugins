@@ -303,7 +303,7 @@ async function scanDeepSeekSessions(home: string, now: number, groups: AgentProc
   return sessions;
 }
 
-/** Synthesizes live entries for active Agent process groups that didn't emit a JSONL file (e.g. Antigravity, Cursor, Gemini CLI). */
+/** Synthesizes live entries only for genuinely active Agent process groups (CPU >= 2% or stalled) that didn't emit a JSONL file. */
 function synthesizeFromProcesses(existing: AgentSession[], groups: AgentProcessGroup[], now: number): AgentSession[] {
   const familiesPresent = new Set(existing.filter(s => s.state === 'running' || s.state === 'waiting' || s.state === 'stalled').map(s => s.family));
   const extra: AgentSession[] = [];
@@ -311,17 +311,20 @@ function synthesizeFromProcesses(existing: AgentSession[], groups: AgentProcessG
     if (familiesPresent.has(g.family)) continue;
     const primary = g.roots[0];
     if (!primary) continue;
-    const state: SessionState = g.stalledCount > 0 ? 'stalled' : g.totalCpu >= 1.5 ? 'running' : 'idle';
+    // Skip idle background apps/daemons so Overview only highlights real active work.
+    if (g.stalledCount === 0 && g.totalCpu < 2.0) continue;
+    const state: SessionState = g.stalledCount > 0 ? 'stalled' : 'running';
+    const cwdName = primary.cwd && primary.cwd !== '/' ? path.basename(primary.cwd) : null;
     extra.push({
       id: `proc-session:${g.family}:${primary.pid}`,
       family: g.family,
       appLabel: g.label,
       appName: g.appName,
-      title: primary.cwd ? `${g.label} · ${path.basename(primary.cwd)}` : `${g.label} (PID ${primary.pid})`,
-      project: primary.cwd ? path.basename(primary.cwd) : null,
+      title: cwdName ? `${g.label} · ${cwdName}` : `${g.label} (PID ${primary.pid})`,
+      project: cwdName,
       cwd: primary.cwd,
       state,
-      stateReason: g.stalledCount > 0 ? `${g.stalledCount} stalled child process(es)` : `CPU ${g.totalCpu}% · ${g.processCount} proc(s)`,
+      stateReason: g.stalledCount > 0 ? `${g.stalledCount} stalled task(s)` : `CPU ${g.totalCpu}% · ${g.processCount} proc(s)`,
       updatedAt: now,
       idleMinutes: 0,
       sourcePath: primary.cwd ?? '',

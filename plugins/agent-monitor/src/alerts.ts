@@ -1,4 +1,6 @@
-// Pure alert engine + tray & Dynamic Island summary formatters.
+// Pure alert engine (localized + zero false-positive noise) + tray & Dynamic Island summary formatters.
+import { formatBytes, formatDuration, formatUsd } from './format.ts';
+export { formatBytes, formatDuration, formatUsd } from './format.ts';
 import type {
   AgentProcessGroup,
   AgentSession,
@@ -49,28 +51,6 @@ export function normalizeSettings(raw: Record<string, unknown> | null | undefine
   };
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let n = bytes;
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
-}
-
-export function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0s';
-  const s = Math.floor(seconds);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  const remM = m % 60;
-  if (h < 24) return remM ? `${h}h ${remM}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  return `${d}d ${h % 24}h`;
-}
-
 export function evaluateAlerts(
   sessions: AgentSession[],
   groups: AgentProcessGroup[],
@@ -79,6 +59,7 @@ export function evaluateAlerts(
   settings: Settings,
 ): AlertEntry[] {
   const alerts: AlertEntry[] = [];
+  const stalledFamilies = new Set<string>();
 
   for (const s of sessions) {
     if (s.state === 'waiting') {
@@ -88,17 +69,24 @@ export function evaluateAlerts(
         severity: 'warning',
         title: `${s.appLabel}: ${s.title}`,
         detail: s.stateReason,
+        titleKey: 'alert.waiting.title',
+        detailKey: 'alert.waiting.detail',
+        params: { app: s.appLabel, title: s.title },
         tab: 'overview',
         targetId: s.id,
         recommendedPlugin: 'app.medeo.window-ring',
       });
-    } else if (s.state === 'stalled') {
+    } else if (s.state === 'stalled' && !s.id.startsWith('proc-session:')) {
+      stalledFamilies.add(s.family);
       alerts.push({
         id: `stalled-session:${s.id}`,
         kind: 'stalled-agent',
         severity: 'danger',
         title: `${s.appLabel}: ${s.title}`,
         detail: s.stateReason,
+        titleKey: 'alert.stalledSession.title',
+        detailKey: 'alert.stalledSession.detail',
+        params: { app: s.appLabel, title: s.title, mins: Math.max(settings.stallMinutes, s.idleMinutes) },
         tab: 'overview',
         targetId: s.id,
         recommendedPlugin: 'app.medeo.screenshot',
@@ -107,13 +95,16 @@ export function evaluateAlerts(
   }
 
   for (const g of groups) {
-    if (g.stalledCount > 0) {
+    if (g.stalledCount > 0 && !stalledFamilies.has(g.family)) {
       alerts.push({
         id: `stalled-proc:${g.id}`,
         kind: 'stalled-agent',
         severity: 'danger',
         title: `${g.label} (${g.stalledCount} stalled)`,
         detail: `CPU ${Math.round(g.totalCpu)}% · RAM ${formatBytes(g.totalRssKb * 1024)} · ${g.shellChildCount} shells`,
+        titleKey: 'alert.stalledProc.title',
+        detailKey: 'alert.stalledProc.detail',
+        params: { app: g.label, count: g.stalledCount, cpu: Math.round(g.totalCpu), ram: formatBytes(g.totalRssKb * 1024) },
         tab: 'processes',
         targetId: g.id,
         recommendedPlugin: 'app.medeo.screenshot',
@@ -126,6 +117,9 @@ export function evaluateAlerts(
         severity: 'warning',
         title: `${g.label} CPU ${Math.round(g.totalCpu)}%`,
         detail: `${g.processCount} processes · threshold ${settings.cpuAlertPercent}%`,
+        titleKey: 'alert.highCpu.title',
+        detailKey: 'alert.highCpu.detail',
+        params: { app: g.label, cpu: Math.round(g.totalCpu), procs: g.processCount, limit: settings.cpuAlertPercent },
         tab: 'processes',
         targetId: g.id,
       });
@@ -138,6 +132,9 @@ export function evaluateAlerts(
         severity: 'warning',
         title: `${g.label} RAM ${formatBytes(g.totalRssKb * 1024)}`,
         detail: `${g.processCount} processes · threshold ${settings.memoryAlertMb} MB`,
+        titleKey: 'alert.highMem.title',
+        detailKey: 'alert.highMem.detail',
+        params: { app: g.label, ram: formatBytes(g.totalRssKb * 1024), procs: g.processCount, limit: settings.memoryAlertMb },
         tab: 'processes',
         targetId: g.id,
       });
@@ -149,10 +146,11 @@ export function evaluateAlerts(
       id: 'net:ipv6',
       kind: 'ipv6-exposure',
       severity: 'danger',
-      title: network.ipv6 ? `IPv6 exit exposed (${network.ipv6})` : `IPv6 sockets active (${network.agentIpv6Connections})`,
-      detail: network.proxyEnabled
-        ? 'Public IPv6 is reachable alongside proxy — risk of geo leak / account ban'
-        : 'Direct IPv6 traffic detected on Agent processes',
+      title: network.ipv6 ? `IPv6 exit exposed (${network.ipv6})` : `Direct public IPv6 sockets (${network.agentIpv6Connections})`,
+      detail: 'Public IPv6 bypasses IPv4 proxy — disable IPv6 or route IPv6 through VPN to avoid account risk',
+      titleKey: network.ipv6 ? 'alert.ipv6Exit.title' : 'alert.ipv6Socket.title',
+      detailKey: 'alert.ipv6.detail',
+      params: { ipv6: network.ipv6 ?? '', count: network.agentIpv6Connections },
       tab: 'network',
       recommendedPlugin: 'app.medeo.clipboard',
     });
@@ -165,6 +163,9 @@ export function evaluateAlerts(
       severity: 'danger',
       title: `Exit region ${network.country} ≠ ${settings.expectedCountry}`,
       detail: `${network.ipv4 ?? 'unknown'} · ${network.org ?? 'unknown ASN'}`,
+      titleKey: 'alert.country.title',
+      detailKey: 'alert.country.detail',
+      params: { actual: network.country, expected: settings.expectedCountry, ip: network.ipv4 ?? '--' },
       tab: 'network',
       recommendedPlugin: 'app.medeo.clipboard',
     });
@@ -177,6 +178,9 @@ export function evaluateAlerts(
       severity: 'info',
       title: `Outbound IP changed`,
       detail: `${network.previousIpv4} → ${network.ipv4}${network.country ? ` (${network.country})` : ''}`,
+      titleKey: 'alert.ipChanged.title',
+      detailKey: 'alert.ipChanged.detail',
+      params: { prev: network.previousIpv4, next: network.ipv4, country: network.country ?? '' },
       tab: 'network',
     });
   }
@@ -189,6 +193,9 @@ export function evaluateAlerts(
       severity: 'warning',
       title: `Agent data & caches ${formatBytes(totalDiskBytes)}`,
       detail: `Threshold ${settings.diskAlertGb} GB · clean safely with Mac Cleaner`,
+      titleKey: 'alert.diskHigh.title',
+      detailKey: 'alert.diskHigh.detail',
+      params: { size: formatBytes(totalDiskBytes), limit: settings.diskAlertGb },
       tab: 'disk',
       recommendedPlugin: 'app.medeo.mac-cleaner',
     });
@@ -201,6 +208,9 @@ export function evaluateAlerts(
       severity: 'info',
       title: `${disk.staleWorktreeCount} stale git worktree(s)`,
       detail: `Occupying ${formatBytes(disk.totalWorktreeBytes)} with no active Agent`,
+      titleKey: 'alert.staleWt.title',
+      detailKey: 'alert.staleWt.detail',
+      params: { count: disk.staleWorktreeCount, size: formatBytes(disk.totalWorktreeBytes) },
       tab: 'disk',
       recommendedPlugin: 'app.medeo.mac-cleaner',
     });
@@ -214,7 +224,7 @@ export function buildTrayTitle(summary: SystemSummary): string {
   const parts: string[] = [];
   if (summary.dangerCount > 0) parts.push(`!${summary.dangerCount}`);
   if (summary.waitingCount > 0) parts.push(`${summary.waitingCount}W`);
-  if (summary.runningCount > 0) parts.push(`${summary.runningCount}R`);
-  if (!parts.length) return summary.agentProcessCount > 0 ? `${summary.agentProcessCount}A` : '';
+  if (summary.todayCostUsd >= 0.01) parts.push(formatUsd(summary.todayCostUsd));
+  else if (summary.runningCount > 0) parts.push(`${summary.runningCount}R`);
   return parts.join('·');
 }

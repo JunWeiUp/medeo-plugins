@@ -1,7 +1,7 @@
 {
   "id": "app.medeo.agent-monitor",
   "name": "Agent Monitor",
-  "description": "Live dashboard and floating status pill for your AI Agents: sessions, process trees, IP/IPv6 guard, worktrees, crons, SSH nodes, and one-click Medeo plugin actions.",
+  "description": "AI Agent cockpit & floating status pill: real-time Token/USD spend, waiting-approval alerts, disk/worktree audit, IPv6 guard, and Medeo plugin workflows.",
   "icon": "icon.svg",
   "version": "1.0.0",
   "api_version": 1,

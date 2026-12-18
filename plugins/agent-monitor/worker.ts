@@ -39,6 +39,7 @@ import { collectNetworkGuard, EMPTY_NETWORK } from './src/network.ts';
 import { collectProcesses, flattenGroupPids, type RawProcess } from './src/processes.ts';
 import { collectRemoteHosts, probeRemoteHost } from './src/remote.ts';
 import { collectSchedules, toggleLaunchAgent } from './src/schedules.ts';
+import { collectUsage, EMPTY_USAGE, formatUsd } from './src/usage.ts';
 import type { FromWindow, MonitorSnapshot, OfficialPluginId, Settings, SystemSummary, TabId, ToWindow, WindowRingAction } from './src/types.ts';
 
 const DASHBOARD_WIN = 'dashboard';
@@ -82,6 +83,8 @@ const emptySummary = (): SystemSummary => {
     stalledCount: 0,
     alertCount: 0,
     dangerCount: 0,
+    todayCostUsd: 0,
+    weekCostUsd: 0,
   };
 };
 
@@ -93,6 +96,7 @@ let snapshot: MonitorSnapshot = {
   activeTab: 'overview',
   focusFilter: '',
   system: emptySummary(),
+  usage: { ...EMPTY_USAGE },
   sessions: [],
   processGroups: [],
   network: { ...EMPTY_NETWORK },
@@ -272,10 +276,10 @@ async function updateTray(force = false) {
     {
       id: 'tray.open',
       title: await t('tray.summary', {
-        running: s.runningCount,
+        cost: formatUsd(s.todayCostUsd),
         waiting: s.waitingCount,
-        cpu: Math.round(s.agentCpuTotal),
-      }, `Agents: ${s.runningCount} running · ${s.waitingCount} waiting · CPU ${Math.round(s.agentCpuTotal)}%`),
+        running: s.runningCount,
+      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`),
     },
     {
       id: 'tray.island',
@@ -364,7 +368,7 @@ async function runTelemetry(deep = false): Promise<void> {
       lastRawProcesses = raw;
       const pidMap = flattenGroupPids(groups);
 
-      const [sessions, net, eco] = await Promise.all([
+      const [sessions, net, usage, eco] = await Promise.all([
         collectSessions({
           home,
           now,
@@ -378,6 +382,7 @@ async function runTelemetry(deep = false): Promise<void> {
           previous: snapshot.network,
           forceIpProbe: deep,
         }),
+        collectUsage(home, now),
         needEco ? refreshEcosystem() : Promise.resolve(snapshot.ecosystem),
       ]);
 
@@ -432,7 +437,10 @@ async function runTelemetry(deep = false): Promise<void> {
           stalledCount: sessions.filter(s => s.state === 'stalled').length + groups.reduce((n, g) => n + g.stalledCount, 0),
           alertCount: alerts.length,
           dangerCount: alerts.filter(a => a.severity === 'danger').length,
+          todayCostUsd: usage.today.costUsd,
+          weekCostUsd: usage.last7d.costUsd,
         },
+        usage,
         sessions,
         processGroups: groups,
         network: net,

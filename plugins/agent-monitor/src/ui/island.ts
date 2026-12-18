@@ -1,6 +1,6 @@
-// Floating Dynamic Island status pill: ultra-compact live indicator at top of screen that smoothly expands
-// into an actionable quick deck for waiting Agents, Window Ring splitting, and diagnostics.
+// Floating Dynamic Island status pill (Vibe Notch + CodexBar style): shows live Waiting/Active Agents + Today's Spend.
 import { channel, i18n } from '@one2x/medeo-plugin-sdk';
+import { formatTokens, formatUsd } from '../format.ts';
 import type { FromWindow, MonitorSnapshot, ToWindow } from '../types.ts';
 import { el, Translator } from './dom.ts';
 
@@ -26,6 +26,7 @@ export async function startIsland(): Promise<void> {
     root!.innerHTML = '';
     const sys = snap?.system;
     const net = snap?.network;
+    const usage = snap?.usage;
 
     const statusClass = !sys
       ? 'idle'
@@ -37,15 +38,16 @@ export async function startIsland(): Promise<void> {
             ? 'running'
             : 'idle';
 
+    const topAlert = snap?.alerts.find(a => a.severity === 'danger');
     const headline = !sys
       ? tr.t('island.loading', 'Agent Monitor…')
-      : sys.dangerCount > 0
-        ? (snap!.alerts[0]?.title ?? tr.t('island.alert', 'Alert detected'))
+      : topAlert
+        ? (topAlert.titleKey ? tr.t(topAlert.titleKey, topAlert.title, topAlert.params) : topAlert.title)
         : sys.waitingCount > 0
           ? tr.t('island.waiting', '{count} Agent waiting', { count: sys.waitingCount })
           : sys.runningCount > 0
             ? tr.t('island.running', '{count} Agent active', { count: sys.runningCount })
-            : tr.t('island.idle', 'All Agents idle');
+            : tr.t('island.idle', 'All Agents clear');
 
     const pill = el('div', {
       className: 'island-pill',
@@ -57,7 +59,7 @@ export async function startIsland(): Promise<void> {
         el('span', { className: 'island-text' }, headline),
       ),
       el('div', { className: 'island-stats' },
-        sys && el('span', { className: 'island-tag' }, `${Math.round(sys.agentCpuTotal)}%`),
+        usage && el('span', { className: 'island-tag' }, formatUsd(usage.today.costUsd)),
         net?.ipv6Exposed && el('span', { className: 'island-tag danger' }, 'IPv6!'),
         !net?.ipv6Exposed && net?.country && el('span', { className: 'island-tag' }, net.country),
         el('span', { style: 'opacity: 0.65; font-size: 10px' }, expanded ? '▲' : '▼'),
@@ -68,17 +70,27 @@ export async function startIsland(): Promise<void> {
 
     if (expanded && snap) {
       const topSessions = snap.sessions.slice(0, 4);
-      const topAlert = snap.alerts[0];
       const ringReady = snap.ecosystem['app.medeo.window-ring']?.installed;
 
       const drawer = el('div', { className: 'island-drawer' },
+        el('div', { className: 'island-card', style: 'background: rgba(14, 165, 233, 0.14); border: 1px solid rgba(56, 189, 248, 0.25)' },
+          el('div', null,
+            el('div', { className: 'island-card-title' }, `${tr.t('usage.today', 'Today')} ${formatUsd(snap.usage.today.costUsd)} · 7d ${formatUsd(snap.usage.last7d.costUsd)}`),
+            el('div', { className: 'island-card-sub' }, `${formatTokens(snap.usage.today.totalTokens)} tokens · ${tr.t('usage.cacheHit', 'Cache')} ${snap.usage.today.cacheHitRate}%`),
+          ),
+          el('button', {
+            className: 'island-btn',
+            onClick: () => send({ type: 'open-dashboard', tab: 'usage' }),
+          }, tr.t('action.details', 'Bill')),
+        ),
+
         topAlert && el('div', {
           className: 'island-card',
           style: 'background: rgba(239, 68, 68, 0.22); border: 1px solid rgba(248, 113, 113, 0.35)',
         },
           el('div', null,
-            el('div', { className: 'island-card-title' }, topAlert.title),
-            el('div', { className: 'island-card-sub' }, topAlert.detail),
+            el('div', { className: 'island-card-title' }, topAlert.titleKey ? tr.t(topAlert.titleKey, topAlert.title, topAlert.params) : topAlert.title),
+            el('div', { className: 'island-card-sub' }, topAlert.detailKey ? tr.t(topAlert.detailKey, topAlert.detail, topAlert.params) : topAlert.detail),
           ),
           el('button', {
             className: 'island-btn',
@@ -99,7 +111,7 @@ export async function startIsland(): Promise<void> {
                 }, tr.t('action.focus', 'Focus')),
                 ringReady && el('button', {
                   className: 'island-btn',
-                  title: 'Window Ring: Split Left',
+                  title: tr.t('action.splitLeft', 'Split L'),
                   onClick: () => send({ type: 'split-app', appName: sess.appName, layout: 'left-half' }),
                 }, '◧'),
               ),

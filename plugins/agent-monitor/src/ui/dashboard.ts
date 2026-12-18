@@ -1,10 +1,12 @@
-// Agent Monitor main dashboard window: 6 core telemetry views + official plugin ecosystem bar + settings.
+// Agent Monitor main dashboard: AI Cockpit (Token & USD cost bill + Action Queue + Silent Health) + deep-dive tools.
 import { channel, i18n, plugins } from '@one2x/medeo-plugin-sdk';
-import { formatBytes, formatDuration } from '../alerts.ts';
+import { formatBytes, formatDuration, formatTokens, formatUsd } from '../format.ts';
 import {
   OFFICIAL_PLUGIN_IDS,
   type AgentProcessGroup,
   type AgentSession,
+  type AlertEntry,
+  type DailyUsagePoint,
   type FromWindow,
   type MonitorSnapshot,
   type OfficialPluginId,
@@ -26,6 +28,7 @@ export async function startDashboard(): Promise<void> {
 
   let snap: MonitorSnapshot | null = null;
   let activeTab: TabId = 'overview';
+  let usageRange: '7d' | '30d' = '7d';
   let searchQuery = '';
   let showSettings = false;
   let pendingKill: { pid: number; command: string; args: string } | null = null;
@@ -39,6 +42,9 @@ export async function startDashboard(): Promise<void> {
     toastTimer = setTimeout(() => { toastState = null; render(); }, 3400);
     render();
   };
+
+  const alertTitle = (a: AlertEntry) => (a.titleKey ? tr.t(a.titleKey, a.title, a.params) : a.title);
+  const alertDetail = (a: AlertEntry) => (a.detailKey ? tr.t(a.detailKey, a.detail, a.params) : a.detail);
 
   const suggestInstallPlugin = async (id: OfficialPluginId) => {
     if (installingPlugin) return;
@@ -66,44 +72,90 @@ export async function startDashboard(): Promise<void> {
     return q.split(/\s+/).every(tok => hay.includes(tok));
   };
 
-  const tabMeta = (s: MonitorSnapshot): { id: TabId; label: string; badge?: string; tone?: string }[] => [
+  const switchTab = (tab: TabId) => {
+    const changed = activeTab !== tab;
+    activeTab = tab;
+    send({ type: 'set-tab', tab });
+    render();
+    if (changed) {
+      const contentEl = root!.querySelector<HTMLElement>('.content');
+      if (contentEl) contentEl.scrollTop = 0;
+    }
+  };
+
+  type NavItem = { id: TabId; label: string; badge?: string; tone?: string; group: 'core' | 'tools' };
+
+  const navItems = (s: MonitorSnapshot): NavItem[] => [
     {
       id: 'overview',
-      label: tr.t('nav.overview', 'Overview & Swarm'),
-      badge: s.system.waitingCount > 0 ? `${s.system.waitingCount}W` : s.sessions.length ? String(s.sessions.length) : undefined,
+      group: 'core',
+      label: tr.t('nav.overview', 'AI Cockpit'),
+      badge: s.system.waitingCount > 0 ? `${s.system.waitingCount}W` : s.system.runningCount > 0 ? `${s.system.runningCount}R` : undefined,
       tone: s.system.waitingCount > 0 ? 'warning' : s.system.runningCount > 0 ? 'success' : undefined,
     },
     {
-      id: 'processes',
-      label: tr.t('nav.processes', 'Process Tree'),
-      badge: s.system.stalledCount > 0 ? `!${s.system.stalledCount}` : s.system.agentProcessCount ? String(s.system.agentProcessCount) : undefined,
-      tone: s.system.stalledCount > 0 ? 'danger' : undefined,
-    },
-    {
-      id: 'network',
-      label: tr.t('nav.network', 'Network & IP'),
-      badge: s.network.ipv6Exposed || s.network.countryMismatch ? '!' : s.network.country ?? undefined,
-      tone: s.network.ipv6Exposed || s.network.countryMismatch ? 'danger' : undefined,
+      id: 'usage',
+      group: 'core',
+      label: tr.t('nav.usage', 'Token & Cost'),
+      badge: s.usage.today.costUsd >= 0.01 ? formatUsd(s.usage.today.costUsd) : undefined,
+      tone: 'success',
     },
     {
       id: 'disk',
+      group: 'core',
       label: tr.t('nav.disk', 'Disk & Worktrees'),
       badge: s.disk.staleWorktreeCount > 0 ? `${s.disk.staleWorktreeCount}` : undefined,
       tone: s.disk.staleWorktreeCount > 0 ? 'warning' : undefined,
     },
     {
+      id: 'network',
+      group: 'tools',
+      label: tr.t('nav.network', 'Network & IP'),
+      badge: s.network.ipv6Exposed || s.network.countryMismatch ? '!' : s.network.country ?? undefined,
+      tone: s.network.ipv6Exposed || s.network.countryMismatch ? 'danger' : undefined,
+    },
+    {
+      id: 'processes',
+      group: 'tools',
+      label: tr.t('nav.processes', 'Process Tree'),
+      badge: s.system.stalledCount > 0 ? `!${s.system.stalledCount}` : s.system.agentProcessCount ? String(s.system.agentProcessCount) : undefined,
+      tone: s.system.stalledCount > 0 ? 'danger' : undefined,
+    },
+    {
       id: 'schedules',
+      group: 'tools',
       label: tr.t('nav.schedules', 'Cron & Schedules'),
       badge: s.schedules.length ? String(s.schedules.length) : undefined,
     },
     {
       id: 'remotes',
+      group: 'tools',
       label: tr.t('nav.remotes', 'Remote Nodes'),
       badge: s.remotes.length ? String(s.remotes.length) : undefined,
     },
   ];
 
-  // ---------------- Section Renderers
+  // ---------------- Shared Components
+
+  const renderDailyChart = (daily: DailyUsagePoint[]) => {
+    const maxCost = Math.max(0.01, ...daily.map(d => d.costUsd));
+    return el('div', { className: 'bar-chart' },
+      ...daily.map((d, idx) => {
+        const isToday = idx === daily.length - 1;
+        const pct = d.costUsd > 0 ? Math.max(8, Math.round((d.costUsd / maxCost) * 100)) : 2;
+        return el('div', {
+          className: 'bar-col',
+          title: `${d.day}: ${formatUsd(d.costUsd)} · ${formatTokens(d.totalTokens)} tokens · ${d.turns} turns`,
+        },
+          el('div', { className: 'bar-val' }, d.costUsd >= 0.01 ? formatUsd(d.costUsd) : ''),
+          el('div', { className: 'bar-track' },
+            el('div', { className: `bar-fill${isToday ? ' today' : ''}`, style: `height: ${pct}%` }),
+          ),
+          el('div', { className: 'bar-day' }, isToday ? tr.t('usage.todayShort', 'Today') : d.label),
+        );
+      }),
+    );
+  };
 
   const renderEcosystemBar = (s: MonitorSnapshot) => {
     const cleanerReady = s.ecosystem['app.medeo.mac-cleaner']?.installed;
@@ -119,7 +171,7 @@ export async function startDashboard(): Promise<void> {
         el('button', {
           className: 'btn btn-sm',
           onClick: () => send({ type: 'ecosystem-copy-snapshot' }),
-        }, tr.t('action.copySnapshot', 'Copy Snapshot')),
+        }, tr.t('action.copySnapshot', 'Copy Bill & Snapshot')),
         el('button', {
           className: 'btn btn-sm',
           onClick: () => netdiskReady
@@ -163,14 +215,14 @@ export async function startDashboard(): Promise<void> {
         }, tr.t('action.focus', 'Focus')),
         el('button', {
           className: 'btn btn-sm',
-          title: ringReady ? 'Snap left via Window Ring' : 'Install Window Ring',
+          title: ringReady ? tr.t('action.splitLeft', 'Split L') : 'Install Window Ring',
           onClick: () => ringReady
             ? send({ type: 'split-app', appName: sess.appName, layout: 'left-half' })
             : void suggestInstallPlugin('app.medeo.window-ring'),
         }, tr.t('action.splitLeft', 'Split L')),
         el('button', {
           className: 'btn btn-sm',
-          title: ringReady ? 'Snap right via Window Ring' : 'Install Window Ring',
+          title: ringReady ? tr.t('action.splitRight', 'Split R') : 'Install Window Ring',
           onClick: () => ringReady
             ? send({ type: 'split-app', appName: sess.appName, layout: 'right-half' })
             : void suggestInstallPlugin('app.medeo.window-ring'),
@@ -187,49 +239,81 @@ export async function startDashboard(): Promise<void> {
     );
   };
 
+  // ---------------- View 1: AI Cockpit (Overview)
+
   const renderOverview = (s: MonitorSnapshot) => {
     const sys = s.system;
+    const u = s.usage;
     const net = s.network;
+    const diskTotal = s.disk.totalAgentBytes + s.disk.totalArtifactBytes;
+
     const filteredSessions = s.sessions.filter(sess =>
       filterMatch([sess.appLabel, sess.title, sess.project, sess.cwd, sess.state, sess.stateReason]),
     );
 
+    const actionTone = sys.stalledCount > 0 ? 'tone-danger' : sys.waitingCount > 0 ? 'tone-warning' : 'tone-success';
+    const healthHasDanger = sys.dangerCount > 0;
+    const healthHasWarn = s.alerts.some(a => a.severity === 'warning' && a.kind !== 'waiting-session');
+    const healthTone = healthHasDanger ? 'tone-danger' : healthHasWarn ? 'tone-warning' : 'tone-success';
+
+    const maxProjCost = Math.max(0.01, ...u.topProjects7d.map(p => p.costUsd));
+
     return el('div', { className: 'content' },
+      // 3 high-signal Cockpit Hero cards
       el('div', { className: 'metrics-grid' },
-        el('div', { className: 'metric-card' },
-          el('div', { className: 'metric-label' }, tr.t('metric.swarm', 'Multi-AAA Sessions')),
-          el('div', { className: 'metric-value' }, `${sys.waitingCount}W · ${sys.runningCount}R`),
-          el('div', { className: 'metric-sub' }, `${s.sessions.length} ${tr.t('metric.tracked', 'recent')} · ${sys.stalledCount} ${tr.t('state.stalled', 'stalled')}`),
+        el('div', { className: 'metric-card clickable', onClick: () => switchTab('usage') },
+          el('div', { className: 'metric-label' }, tr.t('cockpit.spendTitle', 'Today Spend (API Est.)')),
+          el('div', { className: 'metric-value' }, formatUsd(u.today.costUsd)),
+          el('div', { className: 'metric-sub num' }, tr.t('cockpit.spendSub', '7d {week} · {tokens} · Cache {hit}%', {
+            week: formatUsd(u.last7d.costUsd),
+            tokens: formatTokens(u.today.totalTokens),
+            hit: u.today.cacheHitRate,
+          })),
         ),
-        el('div', { className: 'metric-card' },
-          el('div', { className: 'metric-label' }, tr.t('metric.compute', 'Agent CPU / RAM')),
-          el('div', { className: 'metric-value' }, `${sys.agentCpuTotal.toFixed(0)}%`),
-          el('div', { className: 'metric-sub num' }, `${formatBytes(sys.agentMemBytes)} · ${sys.agentProcessCount} proc · load ${sys.loadAvg1m.toFixed(1)}`),
+        el('div', { className: `metric-card ${actionTone}` },
+          el('div', { className: 'metric-label' }, tr.t('cockpit.actionTitle', 'Action Needed')),
+          el('div', { className: 'metric-value' },
+            sys.waitingCount > 0
+              ? tr.t('cockpit.waitingVal', '{count} Waiting', { count: sys.waitingCount })
+              : sys.runningCount > 0
+                ? tr.t('cockpit.runningVal', '{count} Active', { count: sys.runningCount })
+                : tr.t('cockpit.allClear', 'All Clear'),
+          ),
+          el('div', { className: 'metric-sub' },
+            sys.waitingCount > 0
+              ? tr.t('cockpit.waitingSub', 'Click Focus below to approve or reply')
+              : tr.t('cockpit.calmSub', '{running} running · {recent} recent sessions', { running: sys.runningCount, recent: s.sessions.length }),
+          ),
         ),
-        el('div', { className: 'metric-card' },
-          el('div', { className: 'metric-label' }, tr.t('metric.network', 'Outbound Exit / IPv6')),
-          el('div', { className: 'metric-value' }, net.country ? `${net.country} · ${net.ipv6Exposed ? 'IPv6!' : 'Safe'}` : (net.ipv4 ? 'Online' : '--')),
-          el('div', { className: 'metric-sub mono' }, net.ipv4 ? `${net.ipv4}${net.proxyEnabled ? ' · Proxy/VPN' : ''}` : (net.error ?? tr.t('net.checking', 'Checking…'))),
-        ),
-        el('div', { className: 'metric-card' },
-          el('div', { className: 'metric-label' }, tr.t('metric.disk', 'Agent Disk & Worktrees')),
-          el('div', { className: 'metric-value' }, formatBytes(s.disk.totalAgentBytes + s.disk.totalArtifactBytes)),
-          el('div', { className: 'metric-sub num' }, `${s.disk.staleWorktreeCount} ${tr.t('metric.staleWt', 'stale worktrees')} · ${s.disk.diskFreeBytes !== null ? `${formatBytes(s.disk.diskFreeBytes)} free` : '--'}`),
+        el('div', {
+          className: `metric-card clickable ${healthTone}`,
+          onClick: () => switchTab(healthHasDanger ? (s.alerts[0]?.tab ?? 'network') : 'disk'),
+        },
+          el('div', { className: 'metric-label' }, tr.t('cockpit.healthTitle', 'Environment & Disk Health')),
+          el('div', { className: 'metric-value' },
+            healthHasDanger
+              ? tr.t('cockpit.healthDanger', '{count} Critical', { count: sys.dangerCount })
+              : healthHasWarn
+                ? tr.t('cockpit.healthDisk', '{size} Cache', { size: formatBytes(diskTotal) })
+                : tr.t('cockpit.healthGood', 'Healthy'),
+          ),
+          el('div', { className: 'metric-sub num' },
+            `${net.country ? `${net.country} · ` : ''}${net.ipv6Exposed ? tr.t('net.exposed', 'IPv6 Exposed') : tr.t('net.clean', 'IPv6 Safe')} · ${tr.t('cockpit.diskBrief', 'Disk {size}', { size: formatBytes(diskTotal) })}`,
+          ),
         ),
       ),
 
-      renderEcosystemBar(s),
-
+      // Real actionable alerts only (zero false positives, 100% localized)
       s.alerts.length > 0 && el('div', { className: 'alert-list' },
-        ...s.alerts.slice(0, 6).map(a => el('div', { className: `alert-row ${a.severity}` },
+        ...s.alerts.slice(0, 5).map(a => el('div', { className: `alert-row ${a.severity}` },
           el('div', { className: 'alert-body' },
-            el('div', { className: 'alert-title' }, a.title),
-            el('div', { className: 'alert-detail' }, a.detail),
+            el('div', { className: 'alert-title' }, alertTitle(a)),
+            el('div', { className: 'alert-detail' }, alertDetail(a)),
           ),
           el('div', { className: 'item-ops' },
             el('button', {
               className: 'btn btn-sm',
-              onClick: () => { activeTab = a.tab; send({ type: 'set-tab', tab: a.tab }); render(); },
+              onClick: () => switchTab(a.tab),
             }, tr.t('action.inspect', 'Inspect')),
             a.recommendedPlugin === 'app.medeo.mac-cleaner' && el('button', {
               className: 'btn btn-sm btn-primary',
@@ -247,20 +331,227 @@ export async function startDashboard(): Promise<void> {
         )),
       ),
 
+      // 2-column visual insight: 7-day Spend Chart + Top Projects by Spend
+      el('div', { className: 'cockpit-split' },
+        el('div', { className: 'card' },
+          el('div', { className: 'card-head' },
+            el('div', null,
+              el('div', { className: 'card-title' }, tr.t('usage.trendTitle', '7-Day Spend Trend')),
+              el('div', { className: 'card-sub num' }, tr.t('usage.trendSub', '30d total {month} · {tokens}', {
+                month: formatUsd(u.last30d.costUsd),
+                tokens: formatTokens(u.last30d.totalTokens),
+              })),
+            ),
+            el('button', { className: 'btn btn-sm', onClick: () => switchTab('usage') }, tr.t('action.details', 'Details')),
+          ),
+          u.daily7d.length
+            ? renderDailyChart(u.daily7d)
+            : el('div', { className: 'empty-state' }, tr.t('usage.empty', 'No Claude, Codex, or DeepSeek usage logs found in the last 30 days.')),
+        ),
+
+        el('div', { className: 'card' },
+          el('div', { className: 'card-head' },
+            el('div', null,
+              el('div', { className: 'card-title' }, tr.t('usage.topProjects', 'Top Projects (7d)')),
+              el('div', { className: 'card-sub' }, tr.t('usage.topProjectsSub', 'Which repositories consumed the most tokens')),
+            ),
+            el('span', { className: 'pill num' }, formatUsd(u.last7d.costUsd)),
+          ),
+          u.topProjects7d.length
+            ? el('div', { className: 'rank-list' },
+                ...u.topProjects7d.slice(0, 5).map(p => el('div', { className: 'rank-item' },
+                  el('div', { className: 'rank-head' },
+                    el('div', { className: 'rank-name' },
+                      el('span', null, p.project),
+                      el('span', { className: 'pill' }, p.family),
+                    ),
+                    el('div', { className: 'rank-meta' }, `${formatUsd(p.costUsd)} · ${formatTokens(p.totalTokens)}`),
+                  ),
+                  el('div', { className: 'prog-track' },
+                    el('div', { className: 'prog-fill', style: `width: ${Math.max(4, Math.round((p.costUsd / maxProjCost) * 100))}%` }),
+                  ),
+                )),
+              )
+            : el('div', { className: 'empty-state' }, tr.t('usage.noProjects', 'No project spend recorded in the last 7 days.')),
+        ),
+      ),
+
+      // Multi-AAA Live Sessions Queue
       el('div', { className: 'card' },
         el('div', { className: 'card-head' },
           el('div', null,
             el('div', { className: 'card-title' }, tr.t('sessions.title', 'Live Multi-AAA Sessions')),
-            el('div', { className: 'card-sub' }, tr.t('sessions.sub', 'Sorted by priority: Waiting for Input → Stalled → Running → Recently Done')),
+            el('div', { className: 'card-sub' }, tr.t('sessions.sub', 'Sorted by priority: Waiting for Input → Running → Recently Done')),
           ),
           el('span', { className: 'pill num' }, `${filteredSessions.length}`),
         ),
         filteredSessions.length
           ? el('div', { className: 'row-list' }, ...filteredSessions.map(sess => renderSessionRow(s, sess)))
-          : el('div', { className: 'empty-state' }, tr.t('sessions.empty', 'No recent Claude, Codex, DeepSeek Harness, or Agent sessions detected in the last 24h.')),
+          : el('div', { className: 'empty-state' }, tr.t('sessions.empty', 'No recent Claude, Codex, DeepSeek Harness, or active Agent sessions in the last 24h.')),
+      ),
+
+      renderEcosystemBar(s),
+    );
+  };
+
+  // ---------------- View 2: Dedicated Token & Cost Analytics (ccusage + CodexBar)
+
+  const renderUsage = (s: MonitorSnapshot) => {
+    const u = s.usage;
+    const is30 = usageRange === '30d';
+    const totals = is30 ? u.last30d : u.last7d;
+    const byFamily = is30 ? u.byFamily30d : u.byFamily7d;
+    const topProjects = (is30 ? u.topProjects30d : u.topProjects7d).filter(p => filterMatch([p.project, p.family]));
+    const topModels = (is30 ? u.topModels30d : u.topModels7d).filter(m => filterMatch([m.model, m.family]));
+    const maxProj = Math.max(0.01, ...topProjects.map(p => p.costUsd));
+
+    return el('div', { className: 'content' },
+      el('div', { className: 'metrics-grid' },
+        el('div', { className: 'metric-card' },
+          el('div', { className: 'metric-label' }, tr.t('usage.today', 'Today')),
+          el('div', { className: 'metric-value' }, formatUsd(u.today.costUsd)),
+          el('div', { className: 'metric-sub num' }, `${formatTokens(u.today.totalTokens)} · ${u.today.turns} turns`),
+        ),
+        el('div', { className: 'metric-card' },
+          el('div', { className: 'metric-label' }, tr.t('usage.last7d', 'Last 7 Days')),
+          el('div', { className: 'metric-value' }, formatUsd(u.last7d.costUsd)),
+          el('div', { className: 'metric-sub num' }, `${formatTokens(u.last7d.totalTokens)} · ${u.last7d.turns} turns`),
+        ),
+        el('div', { className: 'metric-card' },
+          el('div', { className: 'metric-label' }, tr.t('usage.last30d', 'Last 30 Days')),
+          el('div', { className: 'metric-value' }, formatUsd(u.last30d.costUsd)),
+          el('div', { className: 'metric-sub num' }, `${formatTokens(u.last30d.totalTokens)} · ${u.last30d.turns} turns`),
+        ),
+        el('div', { className: 'metric-card' },
+          el('div', { className: 'metric-label' }, tr.t('usage.cacheHit', 'Prompt Cache Hit')),
+          el('div', { className: 'metric-value' }, `${totals.cacheHitRate}%`),
+          el('div', { className: 'metric-sub num' }, `Read ${formatTokens(totals.cacheReadTokens)} · Out ${formatTokens(totals.outputTokens)}`),
+        ),
+      ),
+
+      u.quotas.length > 0 && el('div', { className: 'card' },
+        el('div', { className: 'card-head' },
+          el('div', null,
+            el('div', { className: 'card-title' }, tr.t('usage.quotasTitle', 'Rate Limits & Rolling Windows')),
+            el('div', { className: 'card-sub' }, tr.t('usage.quotasSub', 'Extracted locally from Codex rate-limit headers & Claude 5h logs (zero login needed)')),
+          ),
+        ),
+        el('div', { className: 'rank-list' },
+          ...u.quotas.map(q => el('div', { className: 'rank-item' },
+            el('div', { className: 'rank-head' },
+              el('strong', null, q.label),
+              el('span', { className: 'rank-meta' }, q.resetsAt ? `${q.detail} · resets ${shortTime(q.resetsAt)}` : q.detail),
+            ),
+            q.usedPercent !== null && el('div', { className: 'prog-track' },
+              el('div', { className: `prog-fill${q.usedPercent >= 80 ? ' warn' : ''}`, style: `width: ${q.usedPercent}%` }),
+            ),
+          )),
+        ),
+      ),
+
+      el('div', { className: 'card' },
+        el('div', { className: 'card-head' },
+          el('div', null,
+            el('div', { className: 'card-title' }, tr.t('usage.trendTitle', '7-Day Spend Trend')),
+            el('div', { className: 'card-sub' }, tr.t('usage.priceNote', 'Estimated from public API token rates (input / output / cache read & write)')),
+          ),
+          el('div', { className: 'card-actions' },
+            el('div', { className: 'seg-group' },
+              el('button', {
+                className: `seg-btn${usageRange === '7d' ? ' active' : ''}`,
+                onClick: () => { usageRange = '7d'; render(); },
+              }, tr.t('usage.range7d', '7 Days')),
+              el('button', {
+                className: `seg-btn${usageRange === '30d' ? ' active' : ''}`,
+                onClick: () => { usageRange = '30d'; render(); },
+              }, tr.t('usage.range30d', '30 Days')),
+            ),
+            el('button', {
+              className: 'btn btn-sm',
+              onClick: () => send({ type: 'ecosystem-copy-snapshot' }),
+            }, tr.t('action.copySnapshot', 'Copy Bill')),
+          ),
+        ),
+        u.daily7d.length
+          ? renderDailyChart(u.daily7d)
+          : el('div', { className: 'empty-state' }, tr.t('usage.empty', 'No usage logs found.')),
+      ),
+
+      el('div', { className: 'cockpit-split' },
+        el('div', { className: 'card' },
+          el('div', { className: 'card-head' },
+            el('div', { className: 'card-title' }, tr.t('usage.byTool', 'Spend by Tool')),
+            el('span', { className: 'pill num' }, formatUsd(totals.costUsd)),
+          ),
+          byFamily.length
+            ? el('div', { className: 'rank-list' },
+                ...byFamily.map(f => el('div', { className: 'rank-item' },
+                  el('div', { className: 'rank-head' },
+                    el('div', { className: 'rank-name' },
+                      el('span', null, f.label),
+                      el('span', { className: 'pill num' }, `${f.sharePercent}%`),
+                    ),
+                    el('div', { className: 'rank-meta' }, `${formatUsd(f.costUsd)} · ${formatTokens(f.totalTokens)}`),
+                  ),
+                  el('div', { className: 'prog-track' },
+                    el('div', { className: 'prog-fill', style: `width: ${Math.max(4, f.sharePercent)}%` }),
+                  ),
+                )),
+              )
+            : el('div', { className: 'empty-state' }, tr.t('usage.empty', 'No usage data.')),
+        ),
+
+        el('div', { className: 'card' },
+          el('div', { className: 'card-head' },
+            el('div', { className: 'card-title' }, tr.t('usage.byProject', 'Spend by Project')),
+            el('span', { className: 'pill num' }, String(topProjects.length)),
+          ),
+          topProjects.length
+            ? el('div', { className: 'rank-list' },
+                ...topProjects.map(p => el('div', { className: 'rank-item' },
+                  el('div', { className: 'rank-head' },
+                    el('div', { className: 'rank-name' },
+                      el('span', null, p.project),
+                      el('span', { className: 'pill' }, p.family),
+                    ),
+                    el('div', { className: 'rank-meta' }, `${formatUsd(p.costUsd)} · ${formatTokens(p.totalTokens)}`),
+                  ),
+                  el('div', { className: 'prog-track' },
+                    el('div', { className: 'prog-fill', style: `width: ${Math.max(4, Math.round((p.costUsd / maxProj) * 100))}%` }),
+                  ),
+                )),
+              )
+            : el('div', { className: 'empty-state' }, tr.t('usage.noProjects', 'No project spend found.')),
+        ),
+      ),
+
+      topModels.length > 0 && el('div', { className: 'card' },
+        el('div', { className: 'card-head' },
+          el('div', { className: 'card-title' }, tr.t('usage.byModel', 'Breakdown by Model')),
+        ),
+        el('div', { className: 'table-wrap' },
+          el('table', { className: 'data-table' },
+            el('thead', null, el('tr', null,
+              el('th', null, tr.t('usage.colModel', 'Model')),
+              el('th', null, tr.t('usage.colTool', 'Tool')),
+              el('th', null, tr.t('usage.colTurns', 'Turns')),
+              el('th', null, tr.t('usage.colTokens', 'Tokens')),
+              el('th', null, tr.t('usage.colCost', 'Est. Cost')),
+            )),
+            el('tbody', null, ...topModels.map(m => el('tr', null,
+              el('td', { className: 'mono' }, m.model),
+              el('td', null, m.family),
+              el('td', { className: 'num' }, String(m.turns)),
+              el('td', { className: 'num' }, formatTokens(m.totalTokens)),
+              el('td', { className: 'num' }, formatUsd(m.costUsd)),
+            ))),
+          ),
+        ),
       ),
     );
   };
+
+  // ---------------- View 3: Process Tree
 
   const renderProcessTreeNode = (node: ProcessNode, depth: number): HTMLElement[] => {
     const row = el('div', { className: `proc-node${node.stalled ? ' stalled' : ''}` },
@@ -306,7 +597,7 @@ export async function startDashboard(): Promise<void> {
         el('div', { className: 'card-head' },
           el('div', null,
             el('div', { className: 'card-title' }, tr.t('proc.title', 'Agent Process Trees & Stall Detector')),
-            el('div', { className: 'card-sub' }, tr.t('proc.sub', 'Tracks every AI Agent along with its spawned shells, compilers, MCP servers & subagents')),
+            el('div', { className: 'card-sub' }, tr.t('proc.sub', 'Tracks every AI Agent along with its spawned shells, compilers, MCP servers & daemons')),
           ),
           el('div', { className: 'card-actions' },
             el('span', { className: 'pill num' }, `${s.system.agentProcessCount} proc · ${s.system.agentCpuTotal.toFixed(1)}% CPU · ${formatBytes(s.system.agentMemBytes)}`),
@@ -337,6 +628,8 @@ export async function startDashboard(): Promise<void> {
     );
   };
 
+  // ---------------- View 4: Network & IP Guard
+
   const renderNetwork = (s: MonitorSnapshot) => {
     const net = s.network;
     const conns = net.connections.filter(c => filterMatch([c.command, c.family, c.ipVersion, c.protocol, c.remote, c.state, c.pid]));
@@ -362,7 +655,7 @@ export async function startDashboard(): Promise<void> {
         el('div', { className: 'metric-card' },
           el('div', { className: 'metric-label' }, tr.t('net.sockets', 'Agent External Sockets')),
           el('div', { className: 'metric-value' }, String(net.connections.length)),
-          el('div', { className: 'metric-sub' }, `IPv6 sockets: ${net.agentIpv6Connections} · checked ${shortTime(net.checkedAt)}`),
+          el('div', { className: 'metric-sub' }, `${tr.t('net.publicIpv6', 'Public IPv6')}: ${net.agentIpv6Connections} · ${shortTime(net.checkedAt)}`),
         ),
       ),
 
@@ -370,12 +663,12 @@ export async function startDashboard(): Promise<void> {
         el('div', { className: 'card-head' },
           el('div', null,
             el('div', { className: 'card-title' }, tr.t('net.connTitle', 'Active Agent Outbound Connections')),
-            el('div', { className: 'card-sub' }, tr.t('net.connSub', 'Non-loopback TCP/UDP sockets opened by running AI Agents')),
+            el('div', { className: 'card-sub' }, tr.t('net.connSub', 'Non-loopback TCP/UDP sockets opened by running AI Agents (TUN virtual IPv6 is safe)')),
           ),
           el('div', { className: 'card-actions' },
             el('button', {
               className: 'btn btn-sm',
-              onClick: () => send({ type: 'copy-text', text: `IPv4: ${net.ipv4 ?? 'n/a'} (${net.country ?? '?'})\nIPv6: ${net.ipv6 ?? 'none'}${net.ipv6Exposed ? ' [EXPOSED]' : ''}\nProxy: ${net.proxyDetail ?? 'direct'}\nAgent IPv6 sockets: ${net.agentIpv6Connections}`, title: tr.t('toast.copied', 'Copied') }),
+              onClick: () => send({ type: 'copy-text', text: `IPv4: ${net.ipv4 ?? 'n/a'} (${net.country ?? '?'})\nIPv6: ${net.ipv6 ?? 'none'}${net.ipv6Exposed ? ' [EXPOSED]' : ''}\nProxy: ${net.proxyDetail ?? 'direct'}\nDirect Public IPv6 sockets: ${net.agentIpv6Connections}`, title: tr.t('toast.copied', 'Copied') }),
             }, tr.t('action.copySummary', 'Copy IP Guard')),
             el('button', {
               className: 'btn btn-sm btn-primary',
@@ -390,13 +683,15 @@ export async function startDashboard(): Promise<void> {
                   el('th', null, 'Agent'),
                   el('th', null, 'PID'),
                   el('th', null, 'Proto'),
+                  el('th', null, 'Local'),
                   el('th', null, 'Remote Endpoint'),
                   el('th', null, 'State'),
                 )),
                 el('tbody', null, ...conns.map(c => el('tr', null,
                   el('td', null, `${c.family} (${c.command})`),
                   el('td', { className: 'mono' }, String(c.pid)),
-                  el('td', null, el('span', { className: `pill ${c.ipVersion === 'IPv6' ? 'danger' : ''}` }, `${c.protocol}/${c.ipVersion}`)),
+                  el('td', null, el('span', { className: 'pill' }, `${c.protocol}/${c.ipVersion}`)),
+                  el('td', { className: 'mono' }, c.local),
                   el('td', { className: 'mono' }, c.remote),
                   el('td', null, c.state),
                 ))),
@@ -406,6 +701,8 @@ export async function startDashboard(): Promise<void> {
       ),
     );
   };
+
+  // ---------------- View 5: Disk & Worktrees
 
   const renderDisk = (s: MonitorSnapshot) => {
     const d = s.disk;
@@ -511,6 +808,8 @@ export async function startDashboard(): Promise<void> {
     );
   };
 
+  // ---------------- View 6: Schedules & View 7: Remotes
+
   const renderSchedules = (s: MonitorSnapshot) => {
     const list = s.schedules.filter(c => filterMatch([c.name, c.label, c.command, c.schedule, c.source]));
     return el('div', { className: 'content' },
@@ -600,8 +899,10 @@ export async function startDashboard(): Promise<void> {
     );
   };
 
+  // ---------------- Modals
+
   const renderSettingsModal = (s: Settings) => {
-    let draft: Settings = { ...s, projectRoots: [...s.projectRoots] };
+    const draft: Settings = { ...s, projectRoots: [...s.projectRoots] };
     let rootsText = s.projectRoots.join('\n');
 
     return el('div', {
@@ -701,7 +1002,7 @@ export async function startDashboard(): Promise<void> {
     );
   };
 
-  // ---------------- Main Render
+  // ---------------- Main Render (preserving scroll & search focus)
 
   function render() {
     const prevContentScroll = root!.querySelector<HTMLElement>('.content')?.scrollTop ?? 0;
@@ -718,38 +1019,38 @@ export async function startDashboard(): Promise<void> {
     }
 
     const s = snap;
-    const tabs = tabMeta(s);
+    const tabs = navItems(s);
+    const coreTabs = tabs.filter(x => x.group === 'core');
+    const toolTabs = tabs.filter(x => x.group === 'tools');
     const currentTabObj = tabs.find(t => t.id === activeTab) ?? tabs[0];
+
+    const renderNavBtn = (item: NavItem) => el('button', {
+      className: `nav-btn${item.id === activeTab ? ' active' : ''}`,
+      'data-testid': `nav.${item.id}`,
+      onClick: () => switchTab(item.id),
+    },
+      el('span', { className: 'nav-label' },
+        el('span', { className: 'nav-dot' }),
+        item.label,
+      ),
+      item.badge && el('span', { className: `nav-badge${item.tone ? ` ${item.tone}` : ''}` }, item.badge),
+    );
 
     const sidebar = el('aside', { className: 'sidebar' },
       el('div', { className: 'brand' },
         el('div', { className: 'brand-icon' }, 'AM'),
         el('div', null,
           el('div', { className: 'brand-title' }, tr.t('plugin.name', 'Agent Monitor')),
-          el('div', { className: 'brand-sub num' }, tr.t('brand.sub', '{procs} proc · {alerts} alert', { procs: s.system.agentProcessCount, alerts: s.system.alertCount })),
+          el('div', { className: 'brand-sub num' }, tr.t('brand.sub', 'Today {cost} · {running} active', {
+            cost: formatUsd(s.usage.today.costUsd),
+            running: s.system.runningCount,
+          })),
         ),
       ),
       el('nav', { className: 'nav-list' },
-        ...tabs.map(item => el('button', {
-          className: `nav-btn${item.id === activeTab ? ' active' : ''}`,
-          'data-testid': `nav.${item.id}`,
-          onClick: () => {
-            const changed = activeTab !== item.id;
-            activeTab = item.id;
-            send({ type: 'set-tab', tab: item.id });
-            render();
-            if (changed) {
-              const contentEl = root!.querySelector<HTMLElement>('.content');
-              if (contentEl) contentEl.scrollTop = 0;
-            }
-          },
-        },
-          el('span', { className: 'nav-label' },
-            el('span', { className: 'nav-dot' }),
-            item.label,
-          ),
-          item.badge && el('span', { className: `nav-badge${item.tone ? ` ${item.tone}` : ''}` }, item.badge),
-        )),
+        ...coreTabs.map(renderNavBtn),
+        el('div', { className: 'nav-divider' }, tr.t('nav.toolsGroup', 'Advanced Tools')),
+        ...toolTabs.map(renderNavBtn),
       ),
       el('div', { className: 'sidebar-section' },
         el('div', { className: 'sidebar-caption' }, tr.t('eco.sidebar', 'Medeo Ecosystem')),
@@ -784,7 +1085,7 @@ export async function startDashboard(): Promise<void> {
         el('input', {
           className: 'search-input',
           type: 'search',
-          placeholder: tr.t('search.placeholder', 'Filter PID, repo, IP…'),
+          placeholder: tr.t('search.placeholder', 'Filter project, model, PID…'),
           value: searchQuery,
           onInput: (e: Event) => { searchQuery = (e.target as HTMLInputElement).value; render(); },
         }),
@@ -807,6 +1108,7 @@ export async function startDashboard(): Promise<void> {
 
     let viewEl: HTMLElement;
     switch (activeTab) {
+      case 'usage': viewEl = renderUsage(s); break;
       case 'processes': viewEl = renderProcesses(s); break;
       case 'network': viewEl = renderNetwork(s); break;
       case 'disk': viewEl = renderDisk(s); break;

@@ -1,5 +1,6 @@
 // Redacted diagnostic snapshot builder (Markdown + JSON) for sharing via Clipboard or archiving to Medeo Drive.
 import { formatBytes, formatDuration } from './alerts.ts';
+import { formatTokens, formatUsd } from './usage.ts';
 import type { MonitorSnapshot } from './types.ts';
 
 const SECRET_PATTERNS: [RegExp, string][] = [
@@ -34,8 +35,17 @@ export function buildDiagnosticMarkdown(snapshot: MonitorSnapshot, home: string)
     `- Host CPU: ${s.cpuCores} cores · load ${s.loadAvg1m.toFixed(2)} / ${s.loadAvg5m.toFixed(2)} · RAM ${s.memUsedPercent}% (${formatBytes(s.memTotalBytes - s.memFreeBytes)} / ${formatBytes(s.memTotalBytes)})`,
     `- Agent Fleet: ${s.agentProcessCount} proc(s) · CPU ${s.agentCpuTotal.toFixed(1)}% · RAM ${formatBytes(s.agentMemBytes)}`,
     `- Sessions: ${s.waitingCount} waiting · ${s.runningCount} running · ${s.stalledCount} stalled · ${s.alertCount} alert(s) (${s.dangerCount} critical)`,
+    `- Token Usage: Today ${formatUsd(snapshot.usage.today.costUsd)} (${formatTokens(snapshot.usage.today.totalTokens)}) · 7d ${formatUsd(snapshot.usage.last7d.costUsd)} (${formatTokens(snapshot.usage.last7d.totalTokens)}) · 30d ${formatUsd(snapshot.usage.last30d.costUsd)}`,
     '',
   ];
+
+  if (snapshot.usage.topProjects7d.length) {
+    lines.push('## Top Projects by Spend (7d)');
+    for (const p of snapshot.usage.topProjects7d.slice(0, 6)) {
+      lines.push(`- ${p.project} (${p.family}): ${formatUsd(p.costUsd)} · ${formatTokens(p.totalTokens)} (${p.turns} turns)`);
+    }
+    lines.push('');
+  }
 
   if (snapshot.alerts.length) {
     lines.push('## Active Alerts');

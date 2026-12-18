@@ -31,6 +31,74 @@ export interface AgentSession {
   unread: boolean;
 }
 
+export interface UsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  turns: number;
+  cacheHitRate: number;
+}
+
+export interface DailyUsagePoint {
+  day: string; // YYYY-MM-DD
+  label: string; // MM-DD
+  costUsd: number;
+  totalTokens: number;
+  turns: number;
+}
+
+export interface FamilyUsageBreakdown {
+  family: AgentFamily;
+  label: string;
+  costUsd: number;
+  totalTokens: number;
+  turns: number;
+  sharePercent: number;
+}
+
+export interface ProjectUsageBreakdown {
+  project: string;
+  family: AgentFamily;
+  costUsd: number;
+  totalTokens: number;
+  turns: number;
+}
+
+export interface ModelUsageBreakdown {
+  model: string;
+  family: AgentFamily;
+  costUsd: number;
+  totalTokens: number;
+  turns: number;
+}
+
+export interface QuotaWindowInfo {
+  id: string;
+  label: string;
+  usedPercent: number | null;
+  detail: string;
+  resetsAt: number | null;
+}
+
+export interface UsageSummary {
+  scannedAt: number | null;
+  today: UsageTotals;
+  last5h: UsageTotals;
+  last7d: UsageTotals;
+  last30d: UsageTotals;
+  daily7d: DailyUsagePoint[];
+  byFamily7d: FamilyUsageBreakdown[];
+  byFamily30d: FamilyUsageBreakdown[];
+  topProjects7d: ProjectUsageBreakdown[];
+  topProjects30d: ProjectUsageBreakdown[];
+  topModels7d: ModelUsageBreakdown[];
+  topModels30d: ModelUsageBreakdown[];
+  quotas: QuotaWindowInfo[];
+}
+
 export interface ProcessNode {
   pid: number;
   ppid: number;
@@ -41,7 +109,7 @@ export interface ProcessNode {
   elapsedSec: number;
   state: string;
   family: AgentFamily | null;
-  role: 'agent' | 'subagent' | 'shell' | 'build' | 'mcp' | 'child';
+  role: 'agent' | 'subagent' | 'shell' | 'build' | 'mcp' | 'daemon' | 'child';
   cwd: string | null;
   stalled: boolean;
   stallReason: string | null;
@@ -193,6 +261,9 @@ export interface AlertEntry {
   severity: AlertSeverity;
   title: string;
   detail: string;
+  titleKey?: string;
+  detailKey?: string;
+  params?: Record<string, string | number>;
   tab: TabId;
   targetId?: string;
   recommendedPlugin?: OfficialPluginId;
@@ -252,6 +323,8 @@ export interface SystemSummary {
   stalledCount: number;
   alertCount: number;
   dangerCount: number;
+  todayCostUsd: number;
+  weekCostUsd: number;
 }
 
 export interface MonitorSnapshot {
@@ -262,6 +335,7 @@ export interface MonitorSnapshot {
   activeTab: TabId;
   focusFilter: string;
   system: SystemSummary;
+  usage: UsageSummary;
   sessions: AgentSession[];
   processGroups: AgentProcessGroup[];
   network: NetworkGuardState;
@@ -273,7 +347,7 @@ export interface MonitorSnapshot {
   settings: Settings;
 }
 
-export type TabId = 'overview' | 'processes' | 'network' | 'disk' | 'schedules' | 'remotes';
+export type TabId = 'overview' | 'usage' | 'disk' | 'network' | 'processes' | 'schedules' | 'remotes';
 
 export type WindowRingAction =
   | 'left-half'

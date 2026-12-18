@@ -54,6 +54,18 @@ export function parseVpnInterfaces(ifconfigOut: string): string[] {
   return result;
 }
 
+/** Returns true only for global unicast IPv6 addresses (2000::/3), excluding Clash/Surge TUN ULA (fc00::/7), link-local (fe80::), and loopback (::1). */
+export function isPublicIpv6Endpoint(endpoint: string): boolean {
+  const m = /^\[([^\]]+)\]/.exec(endpoint.trim());
+  const raw = (m ? m[1] : endpoint.trim()).toLowerCase();
+  if (!raw.includes(':')) return false;
+  if (raw === '::' || raw === '::1' || raw.startsWith('fe80:') || raw.startsWith('fc') || raw.startsWith('fd') || raw.startsWith('ff')) {
+    return false;
+  }
+  // Global unicast IPv6 is 2000::/3 (leading hex digit 2 or 3).
+  return /^[23][0-9a-f]{0,3}:/.test(raw);
+}
+
 /** Parses `lsof -nP -i` lines for Agent PIDs into structured TCP/UDP connections. */
 export function parseAgentConnections(lsofOut: string, pidToFamily: Map<number, AgentFamily>): AgentConnection[] {
   const out: AgentConnection[] = [];
@@ -72,6 +84,7 @@ export function parseAgentConnections(lsofOut: string, pidToFamily: Map<number, 
     const arrow = rest.match(/^(\S+)->(\S+)(?:\s+\(([^)]+)\))?/);
     if (!arrow) continue;
     const remote = arrow[2];
+    const state = arrow[3] ?? 'OPEN';
     // Skip loopback traffic (local MCP / dev servers) — focus on outbound external traffic.
     if (/^(127\.|\[::1\]|localhost)/i.test(remote)) continue;
     out.push({
@@ -82,10 +95,22 @@ export function parseAgentConnections(lsofOut: string, pidToFamily: Map<number, 
       ipVersion: ipType,
       local: arrow[1],
       remote,
-      state: arrow[3] ?? 'OPEN',
+      state,
     });
   }
   return out;
+}
+
+/** Counts active Agent sockets genuinely exiting via a public IPv6 interface (excludes TUN ULA fc00::/7 and closed/draining sockets). */
+export function countDirectPublicIpv6Sockets(connections: AgentConnection[]): number {
+  return connections.filter(c =>
+    c.ipVersion === 'IPv6'
+    && c.state !== 'CLOSE_WAIT'
+    && c.state !== 'TIME_WAIT'
+    && c.state !== 'CLOSED'
+    && isPublicIpv6Endpoint(c.local)
+    && isPublicIpv6Endpoint(c.remote),
+  ).length;
 }
 
 const runExec = (cmd: string, args: string[], timeout = 5000) =>
@@ -147,7 +172,7 @@ export async function collectNetworkGuard(opts: {
   const proxy = parseScutilProxy(proxyOut);
   const vpnInterfaces = parseVpnInterfaces(ifconfigOut);
   const connections = parseAgentConnections(lsofOut, opts.pidToFamily);
-  const agentIpv6Connections = connections.filter(c => c.ipVersion === 'IPv6').length;
+  const agentIpv6Connections = countDirectPublicIpv6Sockets(connections);
 
   const needIpProbe = opts.checkPublicIp && (
     opts.forceIpProbe || !opts.previous.checkedAt || Date.now() - opts.previous.checkedAt > 90_000

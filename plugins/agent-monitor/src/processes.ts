@@ -84,6 +84,7 @@ export function classifyRole(command: string, args: string, isRoot: boolean): Pr
   if (low.includes('mcp') || low.includes('modelcontextprotocol')) return 'mcp';
   if (/^(zsh|bash|sh|fish|nu|pwsh|dash)$/.test(cmd)) return 'shell';
   if (/^(cargo|rustc|swiftc|xcodebuild|clang|tsc|esbuild|vite|webpack|gradle|go|pytest|vitest|jest|npm|pnpm|yarn)$/.test(cmd)) return 'build';
+  if (!isRoot && /(gateway|daemon|helper|language[-_]?server|\blsp\b|renderer|gpu-process|crashpad|utility|extensionhost)/i.test(low)) return 'daemon';
   if (isRoot) return 'agent';
   if (classifyAgentFamily(command, args) !== null) return 'subagent';
   return 'child';
@@ -103,8 +104,8 @@ function detectStall(node: ProcessNode, stallSec: number): { stalled: boolean; r
   if ((node.state.includes('U') || node.state.includes('D')) && node.elapsedSec > 180) {
     return { stalled: true, reason: 'Uninterruptible I/O wait' };
   }
-  // Shell or build child spun up by an agent running past stall threshold with either 0% CPU (hung prompt/pipe) or pegged CPU (>95%).
-  if ((node.role === 'shell' || node.role === 'build' || node.role === 'subagent') && node.elapsedSec >= stallSec) {
+  // Only flag spawned shell or build tasks — never idle background daemons/gateways/LSPs.
+  if ((node.role === 'shell' || node.role === 'build') && node.elapsedSec >= stallSec) {
     const hasActiveChild = node.children.some(c => c.cpu >= 1.0);
     if (node.cpu < 0.05 && !hasActiveChild) {
       return { stalled: true, reason: `Silent ${node.role} for ${Math.round(node.elapsedSec / 60)}m (0% CPU)` };
