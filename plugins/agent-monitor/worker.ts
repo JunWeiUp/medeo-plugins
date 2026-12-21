@@ -262,9 +262,32 @@ async function toggleIsland(explicit?: boolean) {
 
 // ------------------------------------------------------------------ Menu-Bar Tray
 
+/** Truncates a string to fit within `maxBytes` UTF-8 bytes (platform-host validates byte length). */
+function clampUtf8(input: string, maxBytes: number): string {
+  const clean = input.replace(/\0/g, '');
+  if (Buffer.byteLength(clean, 'utf8') <= maxBytes) return clean;
+  const suffix = '…';
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix, 'utf8'));
+  let out = '';
+  let used = 0;
+  for (const ch of clean) {
+    const b = Buffer.byteLength(ch, 'utf8');
+    if (used + b > budget) break;
+    out += ch;
+    used += b;
+  }
+  return out + suffix;
+}
+
+/** Sanitizes an id to satisfy platform-host `[a-zA-Z0-9._-]{1,80}` constraint. */
+function safeHostId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_+/g, '_').slice(0, 72);
+  return cleaned || 'alert';
+}
+
 async function updateTray(force = false) {
   if (exited) return;
-  const title = buildTrayTitle(snapshot.system);
+  const title = clampUtf8(buildTrayTitle(snapshot.system), 40);
   const topAlerts = snapshot.alerts.slice(0, 3);
   const signature = `${title}|${snapshot.islandVisible}|${topAlerts.map(a => a.id).join(',')}|${snapshot.network.country ?? ''}|${snapshot.network.ipv6Exposed}`;
   if (!force && signature === lastTraySignature) return;
@@ -274,15 +297,15 @@ async function updateTray(force = false) {
   const items: TrayItem[] = [
     {
       id: 'tray.open',
-      title: await t('tray.summary', {
+      title: clampUtf8(await t('tray.summary', {
         cost: formatUsd(s.todayCostUsd),
         waiting: s.waitingCount,
         running: s.runningCount,
-      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`),
+      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`), 80),
     },
     {
       id: 'tray.island',
-      title: await t('tray.island', {}, 'Floating Status Bar'),
+      title: clampUtf8(await t('tray.island', {}, 'Floating Status Bar'), 80),
       checked: snapshot.islandVisible,
     },
     { separator: true },
@@ -293,18 +316,18 @@ async function updateTray(force = false) {
       const a = topAlerts[i];
       items.push({
         id: `tray.alert.${i}`,
-        title: `${a.severity === 'danger' ? '● ' : '○ '}${a.title.slice(0, 48)}`,
+        title: clampUtf8(`${a.severity === 'danger' ? '● ' : '○ '}${a.title}`, 80),
       });
     }
     items.push({ separator: true });
   }
 
   items.push(
-    { id: 'tray.refresh', title: await t('tray.refresh', {}, 'Refresh Telemetry') },
-    { id: 'tray.snapshot', title: await t('tray.snapshot', {}, 'Copy Diagnostic Snapshot') },
+    { id: 'tray.refresh', title: clampUtf8(await t('tray.refresh', {}, 'Refresh Telemetry'), 80) },
+    { id: 'tray.snapshot', title: clampUtf8(await t('tray.snapshot', {}, 'Copy Diagnostic Snapshot'), 80) },
     { separator: true },
-    { id: 'tray.clean', title: await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)') },
-    { id: 'tray.record', title: await t('tray.record', {}, 'Record Issue (Screenshot)') },
+    { id: 'tray.clean', title: clampUtf8(await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)'), 80) },
+    { id: 'tray.record', title: clampUtf8(await t('tray.record', {}, 'Record Issue (Screenshot)'), 80) },
   );
 
   await tray.set(title, items).catch(() => {});
@@ -318,7 +341,10 @@ async function handleTrayEvents() {
     else if (id === 'tray.island') await toggleIsland();
     else if (id === 'tray.refresh') void runTelemetry(true);
     else if (id === 'tray.snapshot') await copyDiagnosticSnapshot(true);
-    else if (id === 'tray.clean') await runEcosystemResult(await invokeMacCleaner(snapshot.ecosystem, { category: 'claude' }));
+    else if (id === 'tray.clean') {
+      const cat = snapshot.disk.agents.find(a => a.cleanerCategory)?.cleanerCategory ?? 'antigravity';
+      await runEcosystemResult(await invokeMacCleaner(snapshot.ecosystem, { category: cat }));
+    }
     else if (id === 'tray.record') await runEcosystemResult(await invokeScreenshotRecordIssue(snapshot.ecosystem));
     else if (id.startsWith('tray.alert.')) {
       const idx = Number(id.slice('tray.alert.'.length));
@@ -343,7 +369,11 @@ function maybeNotifyAlerts() {
     const prev = notifiedAt.get(alert.id) ?? 0;
     if (now - prev < NOTIFY_COOLDOWN_MS) continue;
     notifiedAt.set(alert.id, now);
-    void notifications.show(alert.id, alert.title, alert.detail).catch(() => {});
+    void notifications.show(
+      safeHostId(alert.id),
+      clampUtf8(alert.title, 156),
+      clampUtf8(alert.detail, 2000),
+    ).catch(() => {});
   }
 }
 
