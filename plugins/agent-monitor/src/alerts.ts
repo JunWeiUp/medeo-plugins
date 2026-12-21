@@ -226,5 +226,5 @@ export function buildTrayTitle(summary: SystemSummary): string {
   if (summary.waitingCount > 0) parts.push(`${summary.waitingCount}W`);
   if (summary.todayCostUsd >= 0.01) parts.push(formatUsd(summary.todayCostUsd));
   else if (summary.runningCount > 0) parts.push(`${summary.runningCount}R`);
-  return parts.join('·');
+  return parts.join('·') || 'AM';
 }
