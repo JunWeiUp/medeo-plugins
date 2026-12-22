@@ -17,8 +17,6 @@ Agent Monitor acts as the observability hub connecting the official plugins:
 
 - **Mac Cleaner (`app.medeo.mac-cleaner`)**: Jump directly from high Agent disk/worktree alerts into Mac Cleaner's Claude/Codex/Projects views or Disk Analysis.
 - **Window Ring (`app.medeo.window-ring`)**: Focus a waiting Agent session and snap it left/right in one click.
-- **Clipboard (`app.medeo.clipboard`)**: Copy redacted diagnostic snapshots, SSH commands, or prune commands into your Clipboard history.
-- **Netdisk (`app.medeo.netdisk`)**: Archive redacted Markdown diagnostic reports directly into Medeo Drive.
 - **Screenshot & Recorder (`app.medeo.screenshot`)**: Trigger 120Hz Issue Recording immediately when an Agent stalls or misbehaves.
 - **Launcher (`app.medeo.launcher`)**: Type `mon` to search live alerts, sessions, process groups, worktrees, and remotes, or use **Send to › Inspect in Agent Monitor** with any PID, path, or IP.
 
@@ -27,5 +25,4 @@ Agent Monitor acts as the observability hub connecting the official plugins:
 - `⌥⇧M` (`monitor.open`): Open Agent Monitor dashboard
 - `⌥⇧I` (`monitor.island`): Toggle the top floating Dynamic Island status pill
 - `monitor.refresh`: Rescan all telemetry
-- `monitor.snapshot`: Copy redacted diagnostic report
 - `monitor.inspect`: Jump directly to a matching PID, path, IP, or session

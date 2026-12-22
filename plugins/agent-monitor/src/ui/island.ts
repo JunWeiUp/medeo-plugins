@@ -124,10 +124,6 @@ export async function startIsland(): Promise<void> {
           el('div', { style: 'display: flex; gap: 5px' },
             el('button', {
               className: 'island-btn',
-              onClick: () => send({ type: 'ecosystem-copy-snapshot' }),
-            }, tr.t('action.copySnapshot', 'Snapshot')),
-            el('button', {
-              className: 'island-btn',
               onClick: () => send({ type: 'ecosystem-clean', category: 'claude' }),
             }, tr.t('action.clean', 'Clean')),
           ),

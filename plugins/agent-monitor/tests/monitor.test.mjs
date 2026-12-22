@@ -9,7 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, formatDuration, normalizeSettings } from '../src/alerts.ts';
 import { classifyClaudeTail, classifyCodexTail, collectSessions } from '../src/agents.ts';
-import { buildDiagnosticMarkdown, redactText } from '../src/diagnostics.ts';
 import { collectDiskGovernance, EMPTY_DISK, parseWorktreePorcelain } from '../src/disk.ts';
 import { emptyEcosystem } from '../src/ecosystem.ts';
 import { matchInspectTarget, searchLauncherItems } from '../src/launcher.ts';
@@ -514,12 +513,6 @@ test('alerts, tray title, diagnostic redaction, and Launcher Protocol v1 work en
   assert.equal(buildTrayTitle(snapshot.system), '!2·1W·$12.50');
   assert.equal(formatBytes(1536), '1.5 KB');
   assert.equal(formatDuration(3660), '1h 1m');
-
-  const md = buildDiagnosticMarkdown(snapshot, '/Users/alice');
-  assert.ok(!md.includes('/Users/alice'), 'home directory must be redacted');
-  assert.ok(!md.includes('sk-ant-secret1234567890'), 'API key must be redacted');
-  assert.ok(md.includes('[REDACTED_KEY]'));
-  assert.equal(redactText('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc', '/Users/alice'), 'Authorization: Bearer [REDACTED]');
 
   // Launcher v1 provider + inspect matcher
   const launcherItems = searchLauncherItems(snapshot, '', true, 12);

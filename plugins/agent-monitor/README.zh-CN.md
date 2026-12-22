@@ -17,8 +17,6 @@ Agent 监控发现问题后，可直接调度已安装的官方插件形成闭�
 
 - **联动 Mac 清理（`app.medeo.mac-cleaner`）**：从磁盘告警或构建产物一键跳转至 Mac 清理的 Claude / Codex / 磁盘分析视图。
 - **联动窗口环（`app.medeo.window-ring`）**：对等待输入的 Agent 会话一键「聚焦 + 左半屏 / 右半屏」分屏对比。
-- **联动剪贴板（`app.medeo.clipboard`）**：一键生成脱敏诊断快照（自动剔除用户名与 API Key/Token），进入剪贴板历史。
-- **联动网盘（`app.medeo.netdisk`）**：一键将脱敏 Markdown 体检报告归档至 Medeo 云盘。
 - **联动截图录屏（`app.medeo.screenshot`）**：Agent 卡死或异常时一键唤起 120Hz 问题录屏保留现场。
 - **联动启动器（`app.medeo.launcher`）**：输入 `mon` 搜索实时告警、会话、进程组、worktree 与远程节点；也支持把任意 PID、路径或 IP「发送到 › 在 Agent 监控中定位」。
 
@@ -27,5 +25,4 @@ Agent 监控发现问题后，可直接调度已安装的官方插件形成闭�
 - `⌥⇧M`（`monitor.open`）：打开 Agent 监控主面板
 - `⌥⇧I`（`monitor.island`）：显示/隐藏顶部悬浮灵动状态岛
 - `monitor.refresh`：立即刷新全部监控数据
-- `monitor.snapshot`：复制脱敏诊断快照
 - `monitor.inspect`：按 PID、会话、路径或 IP 快速定位

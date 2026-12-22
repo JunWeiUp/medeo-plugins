@@ -1,8 +1,5 @@
 // Official Medeo Plugin Ecosystem bridge: discovers sibling official plugins and orchestrates safe cross-plugin actions.
 // Note: `plugins.suggestInstall` is UI-only in Medeo Host; worker calls return `{ ok: false, missingPlugin }` so UI prompts install.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { plugins } from '@one2x/medeo-plugin-sdk';
 import {
   OFFICIAL_PLUGIN_IDS,
@@ -102,54 +99,6 @@ export async function invokeWindowRingLayout(
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-/** Sends text into Clipboard plugin history (`clipboard.add`) when installed; caller falls back to `pbcopy` if absent. */
-export async function invokeClipboardAdd(
-  eco: Record<OfficialPluginId, EcosystemPluginInfo>,
-  text: string,
-): Promise<EcosystemResult> {
-  const id: OfficialPluginId = 'app.medeo.clipboard';
-  const info = eco[id];
-  if (!info?.installed || !info.commands.includes('clipboard.add')) {
-    return { ok: false, missingPlugin: id };
-  }
-  try {
-    await plugins.run(id, 'clipboard.add', { text });
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-/** Archives a redacted Markdown diagnostic report straight into Medeo Drive via Netdisk (`netdisk.store` / `netdisk.store-to`). */
-export async function invokeNetdiskStore(
-  eco: Record<OfficialPluginId, EcosystemPluginInfo>,
-  markdown: string,
-  storageDir: string,
-  choose: boolean,
-): Promise<EcosystemResult> {
-  const id: OfficialPluginId = 'app.medeo.netdisk';
-  const info = eco[id];
-  if (!info?.installed) return { ok: false, missingPlugin: id };
-  const cmd = choose && info.commands.includes('netdisk.store-to') ? 'netdisk.store-to' : 'netdisk.store';
-  const stamp = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
-  const tempRoot = storageDir || os.tmpdir();
-  const tempDir = await mkdtemp(path.join(tempRoot, 'monitor-report-'));
-  const filePath = path.join(tempDir, `agent-monitor-${stamp}.md`);
-  try {
-    await writeFile(filePath, markdown, 'utf8');
-    const res = await plugins.run<{ ok?: boolean; cancelled?: boolean; error?: string }>(id, cmd, {
-      input: { type: 'file', value: filePath, title: `Agent Monitor ${stamp}` },
-    });
-    if (res?.cancelled) return { ok: false, cancelled: true };
-    if (res?.ok === false) return { ok: false, error: res.error ?? 'store_failed' };
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  } finally {
-    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

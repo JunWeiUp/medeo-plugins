@@ -9,7 +9,6 @@ export interface LauncherLabels {
   copyPath: string;
   copySsh: string;
   revealFinder: string;
-  copyReport: string;
   stalled: string;
   waiting: string;
   running: string;
@@ -23,7 +22,6 @@ export const DEFAULT_LAUNCHER_LABELS: LauncherLabels = {
   copyPath: 'Copy Path',
   copySsh: 'Copy SSH Command',
   revealFinder: 'Reveal in Finder',
-  copyReport: 'Copy Diagnostic Report',
   stalled: 'Stalled',
   waiting: 'Waiting',
   running: 'Running',
@@ -80,7 +78,6 @@ export function searchLauncherItems(
       },
       actions: [
         { id: 'open-tab', title: labels.openDashboard },
-        { id: 'copy-report', title: labels.copyReport },
       ],
     });
   }

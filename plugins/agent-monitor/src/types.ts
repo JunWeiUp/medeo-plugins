@@ -388,8 +388,6 @@ export type FromWindow =
   | { type: 'toggle-launchd'; label: string; filePath: string; enable: boolean }
   | { type: 'probe-remote'; id: string }
   | { type: 'ecosystem-clean'; category?: CleanerCategory; path?: string }
-  | { type: 'ecosystem-store-snapshot'; choose?: boolean }
-  | { type: 'ecosystem-copy-snapshot' }
   | { type: 'ecosystem-record-issue' }
   | { type: 'ecosystem-open-plugin'; pluginId: OfficialPluginId }
   | { type: 'ecosystem-installed'; pluginId: OfficialPluginId }

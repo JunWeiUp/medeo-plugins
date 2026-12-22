@@ -160,25 +160,14 @@ export async function startDashboard(): Promise<void> {
 
   const renderEcosystemBar = (s: MonitorSnapshot) => {
     const cleanerReady = s.ecosystem['app.medeo.mac-cleaner']?.installed;
-    const netdiskReady = s.ecosystem['app.medeo.netdisk']?.installed;
     const screenshotReady = s.ecosystem['app.medeo.screenshot']?.installed;
 
     return el('div', { className: 'eco-banner' },
       el('div', null,
         el('div', { className: 'card-title' }, tr.t('eco.workflows', 'Ecosystem Quick Workflows')),
-        el('div', { className: 'card-sub' }, tr.t('eco.workflowsSub', 'Act on live Agent findings with Mac Cleaner, Window Ring, Clipboard, Netdisk & Screenshot')),
+        el('div', { className: 'card-sub' }, tr.t('eco.workflowsSub', 'Act on live Agent findings with Mac Cleaner, Window Ring & 120Hz Screenshot')),
       ),
       el('div', { className: 'eco-banner-actions' },
-        el('button', {
-          className: 'btn btn-sm',
-          onClick: () => send({ type: 'ecosystem-copy-snapshot' }),
-        }, tr.t('action.copySnapshot', 'Copy Bill & Snapshot')),
-        el('button', {
-          className: 'btn btn-sm',
-          onClick: () => netdiskReady
-            ? send({ type: 'ecosystem-store-snapshot', choose: false })
-            : void suggestInstallPlugin('app.medeo.netdisk'),
-        }, netdiskReady ? tr.t('action.storeDrive', 'Save to Medeo Drive') : tr.t('action.installDrive', '+ Netdisk')),
         el('button', {
           className: 'btn btn-sm',
           onClick: () => cleanerReady
@@ -467,10 +456,6 @@ export async function startDashboard(): Promise<void> {
                 onClick: () => { usageRange = '30d'; render(); },
               }, tr.t('usage.range30d', '30 Days')),
             ),
-            el('button', {
-              className: 'btn btn-sm',
-              onClick: () => send({ type: 'ecosystem-copy-snapshot' }),
-            }, tr.t('action.copySnapshot', 'Copy Bill')),
           ),
         ),
         u.daily7d.length

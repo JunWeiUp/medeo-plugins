@@ -41,10 +41,6 @@
       "title": "Refresh All Telemetry"
     },
     {
-      "id": "monitor.snapshot",
-      "title": "Copy Diagnostic Snapshot"
-    },
-    {
       "id": "monitor.inspect",
       "title": "Inspect in Agent Monitor"
     }
@@ -63,8 +59,7 @@
     "menus": {
       "app": [
         "monitor.open",
-        "monitor.island",
-        "monitor.snapshot"
+        "monitor.island"
       ]
     },
     "configuration": {
@@ -178,17 +173,6 @@
             "refresh",
             "scan",
             "reload"
-          ]
-        },
-        {
-          "command": "monitor.snapshot",
-          "subtitle": "Copy redacted Agent health & network report to clipboard",
-          "pinnable": true,
-          "keywords": [
-            "diagnostic",
-            "report",
-            "snapshot",
-            "copy"
           ]
         },
         {

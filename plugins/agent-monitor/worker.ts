@@ -21,12 +21,10 @@ import {
 } from '@one2x/medeo-plugin-sdk';
 import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, normalizeSettings } from './src/alerts.ts';
 import { collectSessions } from './src/agents.ts';
-import { buildDiagnosticMarkdown } from './src/diagnostics.ts';
 import { collectDiskGovernance, EMPTY_DISK } from './src/disk.ts';
 import {
   emptyEcosystem,
   invokeMacCleaner,
-  invokeNetdiskStore,
   invokeOpenPlugin,
   invokeScreenshotRecordIssue,
   invokeWindowRingLayout,
@@ -52,7 +50,6 @@ const ECO_REFRESH_INTERVAL_MS = 45_000;
 const NOTIFY_COOLDOWN_MS = 10 * 60_000;
 
 const home = os.homedir();
-let storageDir = '';
 let exited = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let refreshInFlight: Promise<void> | null = null;
@@ -324,7 +321,6 @@ async function updateTray(force = false) {
 
   items.push(
     { id: 'tray.refresh', title: clampUtf8(await t('tray.refresh', {}, 'Refresh Telemetry'), 80) },
-    { id: 'tray.snapshot', title: clampUtf8(await t('tray.snapshot', {}, 'Copy Diagnostic Snapshot'), 80) },
     { separator: true },
     { id: 'tray.clean', title: clampUtf8(await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)'), 80) },
     { id: 'tray.record', title: clampUtf8(await t('tray.record', {}, 'Record Issue (Screenshot)'), 80) },
@@ -340,7 +336,6 @@ async function handleTrayEvents() {
     if (id === 'tray.open') await openDashboard();
     else if (id === 'tray.island') await toggleIsland();
     else if (id === 'tray.refresh') void runTelemetry(true);
-    else if (id === 'tray.snapshot') await copyDiagnosticSnapshot(true);
     else if (id === 'tray.clean') {
       const cat = snapshot.disk.agents.find(a => a.cleanerCategory)?.cleanerCategory ?? 'antigravity';
       await runEcosystemResult(await invokeMacCleaner(snapshot.ecosystem, { category: cat }));
@@ -502,15 +497,6 @@ function restartPolling() {
 
 // ------------------------------------------------------------------ Cross-Plugin & Action Helpers
 
-async function copyDiagnosticSnapshot(_allowClipboardPlugin: boolean): Promise<{ ok: boolean; bytes: number }> {
-  const md = buildDiagnosticMarkdown(snapshot, home);
-  // Always write via pbcopy so we never wake up a stopped Clipboard plugin; if Clipboard IS running, its pasteboard watcher records it automatically.
-  const ok = await pbcopy(md);
-  if (ok) toast(await t('toast.snapshotCopied', {}, 'Diagnostic snapshot copied to clipboard'), 'success');
-  else toast(await t('toast.copyFailed', {}, 'Failed to copy to clipboard'), 'danger');
-  return { ok, bytes: Buffer.byteLength(md, 'utf8') };
-}
-
 async function runEcosystemResult(res: EcosystemResult, successKey?: string) {
   if (res.ok) {
     if (successKey) toast(await t(successKey, {}, 'Done'), 'success');
@@ -579,7 +565,6 @@ async function launcherLabels(): Promise<LauncherLabels> {
     copyPath: c['launcher.action.copyPath'] ?? DEFAULT_LAUNCHER_LABELS.copyPath,
     copySsh: c['launcher.action.copySsh'] ?? DEFAULT_LAUNCHER_LABELS.copySsh,
     revealFinder: c['launcher.action.reveal'] ?? DEFAULT_LAUNCHER_LABELS.revealFinder,
-    copyReport: c['launcher.action.copyReport'] ?? DEFAULT_LAUNCHER_LABELS.copyReport,
     stalled: c['state.stalled'] ?? DEFAULT_LAUNCHER_LABELS.stalled,
     waiting: c['state.waiting'] ?? DEFAULT_LAUNCHER_LABELS.waiting,
     running: c['state.running'] ?? DEFAULT_LAUNCHER_LABELS.running,
@@ -589,11 +574,6 @@ async function launcherLabels(): Promise<LauncherLabels> {
 }
 
 async function handleLauncherAction(itemId: string, action: string): Promise<LauncherActionResult> {
-  if (action === 'copy-report') {
-    // Launcher context must NOT invoke `plugins.run` (recursive_command), so use pbcopy directly.
-    const res = await copyDiagnosticSnapshot(false);
-    return { close: true, toast: res.ok ? await t('toast.snapshotCopied', {}, 'Diagnostic snapshot copied') : 'Copy failed' };
-  }
   if (itemId.startsWith('alert:')) {
     const alertId = itemId.slice('alert:'.length);
     const alert = snapshot.alerts.find(a => a.id === alertId);
@@ -726,15 +706,6 @@ async function handleWindowMessage(msg: FromWindow) {
       await runEcosystemResult(res, 'toast.openedCleaner');
       break;
     }
-    case 'ecosystem-copy-snapshot':
-      await copyDiagnosticSnapshot(true);
-      break;
-    case 'ecosystem-store-snapshot': {
-      const md = buildDiagnosticMarkdown(snapshot, home);
-      const res = await invokeNetdiskStore(snapshot.ecosystem, md, storageDir, msg.choose === true);
-      await runEcosystemResult(res, 'toast.storedDrive');
-      break;
-    }
     case 'ecosystem-record-issue': {
       const res = await invokeScreenshotRecordIssue(snapshot.ecosystem);
       await runEcosystemResult(res);
@@ -777,7 +748,6 @@ async function registerShortcutsWithRetry() {
 export const { activate, deactivate } = definePlugin({
   activate(context) {
     exited = false;
-    storageDir = context.storagePath ?? '';
 
     context.commands.register('monitor.open', async () => {
       await openDashboard();
@@ -803,20 +773,6 @@ export const { activate, deactivate } = definePlugin({
         }).catch(() => {});
       }
       return { ok: true, summary };
-    });
-
-    context.commands.register('monitor.snapshot', async (args) => {
-      const session = launcher.session(args);
-      if (!snapshot.updatedAt) await runTelemetry(true);
-      const res = await copyDiagnosticSnapshot(!session);
-      if (session) {
-        await session.result({
-          tone: res.ok ? 'success' : 'error',
-          title: await t(res.ok ? 'toast.snapshotCopied' : 'toast.copyFailed', {}, res.ok ? 'Diagnostic snapshot copied' : 'Copy failed'),
-          message: `${formatBytes(res.bytes)} redacted Markdown`,
-        }).catch(() => {});
-      }
-      return res;
     });
 
     context.commands.register('monitor.inspect', async (args) => {
