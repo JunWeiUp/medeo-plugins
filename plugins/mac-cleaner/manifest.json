@@ -3,7 +3,7 @@
   "name": "Mac Cleaner",
   "description": "Finds caches, logs and leftovers on your Mac, shows what fills your disk, and moves what you choose to the Trash.",
   "icon": "icon.svg",
-  "version": "1.7.5",
+  "version": "1.8.0",
   "api_version": 1,
   "runtime": "node",
   "platforms": [
@@ -23,6 +23,10 @@
     {
       "id": "cleaner.scope",
       "title": "Clean"
+    },
+    {
+      "id": "cleaner.inspect",
+      "title": "Inspect Category or Path"
     }
   ],
   "contributes": {
@@ -102,6 +106,21 @@
                     "xcode",
                     "npm",
                     "homebrew"
+                  ]
+                },
+                {
+                  "value": "agent",
+                  "title": "Clean AI Agent caches",
+                  "subtitle": "Codex, Claude, Antigravity, T3 Code, DeepSeek, Paseo & Orca caches, logs & worktrees",
+                  "keywords": [
+                    "agent",
+                    "claude",
+                    "codex",
+                    "antigravity",
+                    "t3",
+                    "paseo",
+                    "orca",
+                    "worktree"
                   ]
                 }
               ]

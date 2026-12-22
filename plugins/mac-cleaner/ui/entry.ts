@@ -40,7 +40,15 @@ function origin(item: Item) {
   if (item.category === 'downloads') return t(`${item.rule}.detail`);
   return abbreviate(item.path, state?.home ?? '');
 }
-const APP_NAMES: Record<string, string> = { 'codex-app': 'Codex', codex: 'Codex', 'claude-app': 'Claude' };
+const APP_NAMES: Record<string, string> = {
+  'codex-app': 'Codex',
+  codex: 'Codex',
+  'claude-app': 'Claude',
+  'antigravity-app': 'Antigravity',
+  't3-app': 'T3 Code',
+  'orca-app': 'Orca',
+  'paseo-app': 'Paseo',
+};
 function subtitle(item: Item) {
   if (item.running && item.guard) return t('agent.running', { app: APP_NAMES[item.guard] });
   if (item.kind === 'command') return t(`rule.${item.rule}.note`);
@@ -74,7 +82,7 @@ function sideRow(iconName: string, tint: string, label: string, active: boolean,
 }
 function renderSidebar() {
   const dev = inScope('developer'), all = groups(dev);
-  if (category && !all.some(g => g.category === category)) category = '';
+  if (category && !scopeScanning('developer') && all.length > 0 && !all.some(g => g.category === category)) category = '';
   const general = sideRow('sparkles', 'var(--orange)', t('sidebar.generalCleanup'), view === 'general', () => { view = 'general'; render(); }, undefined, 'cleaner.nav.general');
   general.title = t('scope.general.summary');
   get('primary').replaceChildren(sideRow('stack', 'var(--accent)', t('sidebar.allItems'), view === 'items' && !category, () => { view = 'items'; category = ''; render(); },
@@ -691,6 +699,12 @@ channel.onMessage<Reply>(message => {
     render(); return;
   }
   if (message?.type === 'disk-view') { folder = message.view; render(); return; }
+  if (message?.type === 'navigate') {
+    view = message.view;
+    if (message.view === 'items') category = message.category ?? '';
+    render();
+    return;
+  }
   if (message?.type !== 'state') return;
   const first = !state;
   lastStatus = state?.status ?? ''; state = message.state;

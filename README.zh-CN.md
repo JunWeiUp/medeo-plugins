@@ -8,6 +8,7 @@ Medeo 桌面端插件源码。每个插件位于 `plugins/<名称>/`，依赖公
 
 | 插件 | ID | 运行时 | 功能 |
 |---|---|---|---|
+| [Agent 监控](plugins/agent-monitor) | `app.medeo.agent-monitor` | node | AI Agent 实时监控仪表盘与顶部悬浮状态岛：多端 AAA 会话、进程树与卡死告警、IP/IPv6 防封卫士、Worktree、定时任务、SSH/Tailscale 节点，并串联官方插件生态 |
 | [剪贴板](plugins/clipboard) | `app.medeo.clipboard` | node | 文本、富文本、图片与文件的剪贴板历史 |
 | [启动器](plugins/launcher) | `app.medeo.launcher` | sandbox | ⌥Space 搜索框：应用、计算、换算、插件命令 |
 | [Mac 清理](plugins/mac-cleaner) | `app.medeo.mac-cleaner` | node | 找出缓存、日志与残留，只把你选中的移到废纸篓 |

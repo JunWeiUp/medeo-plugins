@@ -20,6 +20,7 @@ const CHUNK_BUDGET = 800_000;
 let state: State = { status: 'idle', home, scope: 'developer', scanned: { developer: null, general: null }, roots: [], suggestions: [], picking: false, method: 'trash', commands: true, sessionDays: 90, progress: { done: 0, total: 0 }, outcomes: [], free: null, capacity: null };
 let items: Item[] = [], unsent: Item[] = [], reset: Scope | 'all' | null = null;
 let cancelled = false, timer: ReturnType<typeof setTimeout> | null = null, queue = Promise.resolve();
+let pendingNavigate: { view: 'items' | 'disk'; category?: string } | null = null;
 
 /** Messages go out one after another so the window sees them in order. */
 const post = (message: Reply) => { queue = queue.then(() => channel.post(message)).catch(() => {}); };
@@ -177,7 +178,15 @@ async function diskAction(action: 'reveal' | 'terminal' | 'copy' | 'trash', targ
 }
 
 const toast = (tone: 'success' | 'info' | 'error', key: string, params?: Record<string, string>) => post({ type: 'toast', tone, key, params });
-const APP: Record<string, string> = { 'codex-app': 'Codex', codex: 'Codex', 'claude-app': 'Claude' };
+const APP: Record<string, string> = {
+  'codex-app': 'Codex',
+  codex: 'Codex',
+  'claude-app': 'Claude',
+  'antigravity-app': 'Antigravity',
+  't3-app': 'T3 Code',
+  'orca-app': 'Orca',
+  'paseo-app': 'Paseo',
+};
 /** One item from the context menu. Moving to the Trash asks nothing (as in Mackit and Finder), so it refuses what needs the clean flow. */
 async function itemAction(action: 'reveal' | 'terminal' | 'copy' | 'trash', id: string) {
   const item = items.find(i => i.id === id);
@@ -251,7 +260,8 @@ function diskFailed(error: unknown) {
 // the Trash with progress, then show what was freed. The window's state follows along.
 const QUICK: Scope[] = ['general', 'developer'];
 const RECENT_SCAN_MS = 30 * 60_000;
-async function launcherClean(args: unknown, scopes: Scope[]): Promise<unknown> {
+const AGENT_CATEGORIES = new Set(['codex', 'claude', 'antigravity', 't3code', 'agents']);
+async function launcherClean(args: unknown, scopes: Scope[], categories?: Set<string>): Promise<unknown> {
   const session = launcher.session(args);
   // Deleting needs the user's eyes: without a launcher to ask in, the window is the place.
   if (!session) return { ok: false, error: 'launcher_only' };
@@ -268,7 +278,7 @@ async function launcherClean(args: unknown, scopes: Scope[]): Promise<unknown> {
   const beat = setInterval(() => {
     if (confirming) return;
     if (state.status === 'scanning') {
-      const found = items.filter(i => scopes.includes(scopeOf(i.category)));
+      const found = items.filter(i => scopes.includes(scopeOf(i.category)) && (!categories || categories.has(i.category)));
       void t('launcher.found', { count: found.length, size: size(found.reduce((n, i) => n + i.bytes, 0), locale) }).then(m => {
         if (!confirming && state.status === 'scanning') { phase.message = m; void show(); }
       });
@@ -283,7 +293,7 @@ async function launcherClean(args: unknown, scopes: Scope[]): Promise<unknown> {
       if ((state.scanned[scope] ?? 0) > Date.now() - RECENT_SCAN_MS) continue;
       phase.message = await t(`scope.${scope}.title`); await show(); await runScan(scope);
     }
-    const chosen = items.filter(i => scopes.includes(scopeOf(i.category)) && i.risk === 'safe' && i.kind === 'path' && !i.running && i.bytes > 0);
+    const chosen = items.filter(i => scopes.includes(scopeOf(i.category)) && (!categories || categories.has(i.category)) && i.risk === 'safe' && i.kind === 'path' && !i.running && i.bytes > 0);
     if (!chosen.length) { await session.result({ tone: 'info', title: await t('launcher.nothing') }); return { ok: true, freed: 0 }; }
     const groups = new Map<string, { bytes: number; count: number }>();
     for (const item of chosen) { const g = groups.get(item.category) ?? { bytes: 0, count: 0 }; g.bytes += item.bytes; g.count++; groups.set(item.category, g); }
@@ -329,11 +339,31 @@ export const { activate, deactivate } = definePlugin({
     context.commands.register('cleaner.quick', args => launcherClean(args, QUICK));
     context.commands.register('cleaner.scope', args => {
       const scope = (args as { scope?: unknown } | undefined)?.scope;
+      if (scope === 'agent') return launcherClean(args, ['developer'], AGENT_CATEGORIES);
       return launcherClean(args, scope === 'general' || scope === 'developer' ? [scope] : QUICK);
+    });
+    context.commands.register('cleaner.inspect', args => {
+      const payload = (args && typeof args === 'object' ? args : {}) as { category?: unknown; path?: unknown; rescan?: unknown };
+      if (typeof payload.path === 'string' && path.isAbsolute(payload.path)) {
+        pendingNavigate = { view: 'disk' };
+        post({ type: 'navigate', view: 'disk' });
+        void runAnalyze(payload.path, false).catch(diskFailed);
+        return { ok: true, view: 'disk', path: payload.path };
+      }
+      const category = typeof payload.category === 'string' && payload.category.trim() ? payload.category.trim() : undefined;
+      pendingNavigate = { view: 'items', category };
+      post({ type: 'navigate', view: 'items', category });
+      const needScan = payload.rescan !== false && ((state.scanned.developer ?? 0) < Date.now() - RECENT_SCAN_MS || !items.some(i => scopeOf(i.category) === 'developer'));
+      if (needScan) void runScan('developer').catch(failed);
+      return { ok: true, view: 'items', category: category ?? null };
     });
     context.subscriptions.push({ dispose: channel.onMessage<Request>(message => {
       switch (message?.type) {
-        case 'hello': resend(); postDisk(); if (tree) showFolder(at); void loadSettings().then(async s => set({ roots: s.roots, suggestions: s.suggestions, method: s.method, commands: s.commands, sessionDays: s.sessionDays, ...(await volume()) })); break;
+        case 'hello':
+          resend(); postDisk(); if (tree) showFolder(at);
+          if (pendingNavigate) { post({ type: 'navigate', ...pendingNavigate }); pendingNavigate = null; }
+          void loadSettings().then(async s => set({ roots: s.roots, suggestions: s.suggestions, method: s.method, commands: s.commands, sessionDays: s.sessionDays, ...(await volume()) }));
+          break;
         case 'scan': void runScan(message.scope === 'general' ? 'general' : 'developer').catch(failed); break;
         case 'cancel': cancelled = true; break;
         case 'item': if (['reveal', 'terminal', 'copy', 'trash'].includes(message.action)) void itemAction(message.action, String(message.id)).catch(failed); break;

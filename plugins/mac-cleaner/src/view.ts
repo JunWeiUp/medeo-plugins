@@ -2,8 +2,9 @@
 import type { Risk } from './catalog.ts';
 import type { Item } from './scan.ts';
 
-export const CATEGORY_ORDER = ['projects', 'xcode', 'simulator', 'android', 'node', 'flutter', 'go', 'rust', 'python', 'pods',
-  'ide', 'codex', 'claude', 'browser', 'homebrew', 'system', 'trash'];
+export const CATEGORY_ORDER = ['projects', 'codex', 'claude', 'antigravity', 't3code', 'agents',
+  'xcode', 'simulator', 'android', 'node', 'flutter', 'go', 'rust', 'python', 'pods',
+  'ide', 'browser', 'homebrew', 'system', 'trash'];
 export const RISKS: Risk[] = ['safe', 'review', 'caution'];
 /** Category marks (ui/icons) and tints, after Mackit: the toolchain's logo when it has one. */
 export const CATEGORY_STYLE: Record<string, { icon: string; tint: string }> = {
@@ -13,6 +14,7 @@ export const CATEGORY_STYLE: Record<string, { icon: string; tint: string }> = {
   pods: { icon: 'cocoapods', tint: '#ac8e68' }, ide: { icon: 'puzzle', tint: '#ff375f' }, browser: { icon: 'globe', tint: '#0a84ff' },
   homebrew: { icon: 'homebrew', tint: '#ff453a' }, system: { icon: 'drive', tint: '#98989d' }, trash: { icon: 'trash', tint: '#8e8e93' },
   codex: { icon: 'codex', tint: '#10a37f' }, claude: { icon: 'claude', tint: '#d97757' },
+  antigravity: { icon: 'antigravity', tint: '#38bdf8' }, t3code: { icon: 't3code', tint: '#a78bfa' }, agents: { icon: 'agents', tint: '#34d399' },
   appJunk: { icon: 'stack', tint: '#bf5af2' }, language: { icon: 'book', tint: '#63e6e2' }, downloads: { icon: 'download', tint: '#ff9f0a' },
 };
 
