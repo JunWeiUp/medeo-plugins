@@ -1,5 +1,4 @@
 import {
-  createDecipheriv,
   createHash,
   createPrivateKey,
   createPublicKey,
@@ -8,6 +7,7 @@ import {
 } from 'node:crypto';
 import { open as fsOpen, type FileHandle } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
+import { openChaCha20Poly1305 } from './chacha20poly1305.ts';
 
 const MAGIC = Buffer.from('PPBN', 'ascii');
 const FORMAT_VERSION = 1;
@@ -155,13 +155,7 @@ function chunkAad(headerPrefix: Buffer, recordId: number, chunkIndex: number): B
 }
 
 function decryptChunk(archiveKey: Buffer, nonce: Buffer, aad: Buffer, ciphertext: Buffer): Buffer {
-  if (ciphertext.length < TAG_LEN) throw new Error('Archive chunk truncated');
-  const payload = ciphertext.subarray(0, ciphertext.length - TAG_LEN);
-  const tag = ciphertext.subarray(ciphertext.length - TAG_LEN);
-  const decipher = createDecipheriv('chacha20-poly1305', archiveKey, nonce, { authTagLength: TAG_LEN });
-  decipher.setAAD(aad, { plaintextLength: payload.length });
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(payload), decipher.final()]);
+  return openChaCha20Poly1305(archiveKey, nonce, aad, ciphertext);
 }
 
 export function parseArchiveHeader(buf: Buffer): ArchiveHeader {

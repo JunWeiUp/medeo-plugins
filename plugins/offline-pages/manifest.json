@@ -3,7 +3,7 @@
   "name": "Offline Pages",
   "description": "Save complete web pages from Chrome into Medeo and replay .medeoweb archives offline.",
   "icon": "icon.svg",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "api_version": 1,
   "engines": {
     "medeo": ">=0.1.76"
