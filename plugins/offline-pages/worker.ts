@@ -77,7 +77,6 @@ async function openPreviewHostWindow(visible: boolean): Promise<void> {
     width: 48,
     height: 24,
     panel: true,
-    overlay: true,
   });
   await appWindows.hide('preview-host').catch(() => {});
 }
