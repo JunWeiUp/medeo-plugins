@@ -1,0 +1,58 @@
+{
+  "id": "app.medeo.offline-pages",
+  "name": "Offline Pages",
+  "description": "Save complete web pages from Chrome into Medeo and replay .medeoweb archives offline.",
+  "icon": "icon.svg",
+  "version": "0.1.8",
+  "api_version": 1,
+  "engines": {
+    "medeo": ">=0.1.76"
+  },
+  "runtime": "node",
+  "worker": "worker.mjs",
+  "ui": "ui/index.html",
+  "activation_events": ["onStartup"],
+  "localization": {
+    "default_locale": "en",
+    "catalogs": {
+      "en": "locales/en.json",
+      "zh-CN": "locales/zh-CN.json",
+      "zh-TW": "locales/zh-TW.json"
+    }
+  },
+  "permissions": [
+    "node",
+    "app_windows",
+    "notifications",
+    "plugin_commands",
+    "drive_read",
+    {
+      "file_access": []
+    },
+    {
+      "browser_view": [
+        "http://127.0.0.1:47321",
+        "http://127.0.0.1:47322",
+        "http://127.0.0.1:47323",
+        "http://127.0.0.1:47324"
+      ]
+    }
+  ],
+  "commands": [
+    { "id": "offline-pages.open-file", "title": "Open Offline Web Archive" },
+    { "id": "offline-pages.status", "title": "Receiver Status" },
+    { "id": "offline-pages.prepare-replay", "title": "Preview Offline Web Archive" },
+    { "id": "offline-pages.delete", "title": "Delete Cached Archive" }
+  ],
+  "contributes": {
+    "file_associations": [
+      {
+        "extensions": ["medeoweb"],
+        "name": "Medeo Offline Web Page",
+        "mime_type": "application/vnd.medeo.web",
+        "command": "offline-pages.open-file",
+        "preview_command": "offline-pages.prepare-replay"
+      }
+    ]
+  }
+}
