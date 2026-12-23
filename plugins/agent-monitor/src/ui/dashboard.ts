@@ -1167,6 +1167,9 @@ export async function startDashboard(): Promise<void> {
       activeTab = msg.tab;
       if (msg.query !== undefined) searchQuery = msg.query;
       render();
+    } else if (msg.type === 'open-settings') {
+      showSettings = true;
+      render();
     } else if (msg.type === 'toast') {
       showToast(msg.message, msg.tone ?? 'info');
     }

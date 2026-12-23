@@ -511,6 +511,16 @@ test('alerts, tray title, diagnostic redaction, and Launcher Protocol v1 work en
   };
 
   assert.equal(buildTrayTitle(snapshot.system), '!2·1W·$12.50');
+  assert.equal(buildTrayTitle(snapshot.system, { hasIcon: true }), '!2·1W·$12.50');
+  const idleSummary = {
+    ...snapshot.system,
+    dangerCount: 0,
+    waitingCount: 0,
+    runningCount: 0,
+    todayCostUsd: 0,
+  };
+  assert.equal(buildTrayTitle(idleSummary), 'AM');
+  assert.equal(buildTrayTitle(idleSummary, { hasIcon: true }), '');
   assert.equal(formatBytes(1536), '1.5 KB');
   assert.equal(formatDuration(3660), '1h 1m');
 

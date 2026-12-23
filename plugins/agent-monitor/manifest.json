@@ -3,7 +3,7 @@
   "name": "Agent Monitor",
   "description": "AI Agent cockpit & floating status pill: real-time Token/USD spend, waiting-approval alerts, disk/worktree audit, IPv6 guard, and Medeo plugin workflows.",
   "icon": "icon.svg",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api_version": 1,
   "engines": {
     "medeo": ">=0.1.52"

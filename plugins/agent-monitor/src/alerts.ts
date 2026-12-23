@@ -220,11 +220,11 @@ export function evaluateAlerts(
   return alerts.sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
 
-export function buildTrayTitle(summary: SystemSummary): string {
+export function buildTrayTitle(summary: SystemSummary, options?: { hasIcon?: boolean }): string {
   const parts: string[] = [];
   if (summary.dangerCount > 0) parts.push(`!${summary.dangerCount}`);
   if (summary.waitingCount > 0) parts.push(`${summary.waitingCount}W`);
   if (summary.todayCostUsd >= 0.01) parts.push(formatUsd(summary.todayCostUsd));
   else if (summary.runningCount > 0) parts.push(`${summary.runningCount}R`);
-  return parts.join('·') || 'AM';
+  return parts.join('·') || (options?.hasIcon ? '' : 'AM');
 }

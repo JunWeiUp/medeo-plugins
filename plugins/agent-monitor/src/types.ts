@@ -370,6 +370,7 @@ export type ToWindow =
   | { type: 'snapshot'; snapshot: MonitorSnapshot }
   | { type: 'toast'; message: string; tone?: 'info' | 'success' | 'warning' | 'danger' }
   | { type: 'focus-tab'; tab: TabId; query?: string }
+  | { type: 'open-settings' }
   | { type: 'island-state'; expanded: boolean };
 
 export type FromWindow =
