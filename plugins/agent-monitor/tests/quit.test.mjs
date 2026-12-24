@@ -186,14 +186,16 @@ test('agent-monitor mounts menu bar with retry, opens settings, and quits cleanl
         assert.ok(lastTrayArgs.items.some(i => i.id === 'tray.settings'), 'includes Settings entry');
         assert.equal(lastTrayArgs.items.at(-1).id, 'tray.quit', 'ends with Quit Agent Monitor');
 
-        // Left-clicking menu bar opens Popover panel placed at cursor with hide_on_blur.
+        // Left-clicking menu bar opens Popover panel centered horizontally under the menu-bar icon with hide_on_blur.
         pendingTray.push({ id: 'tray.popover' });
         host.emitEvent({ type: 'signal', channel: 'tray' });
         await waitFor(() => openedWindows.some(w => w.id === 'island'), 'popover open');
         const popoverWin = openedWindows.find(w => w.id === 'island');
         assert.equal(popoverWin.panel, true);
         assert.equal(popoverWin.hide_on_blur, true);
-        assert.equal(popoverWin.bounds, undefined, 'lets Host place panel under menu-bar icon');
+        if (process.platform === 'darwin') {
+          assert.ok(popoverWin.bounds && typeof popoverWin.bounds.x === 'number', 'centers panel via AppKit bounds on macOS');
+        }
 
         // Clicking tray.settings opens dashboard and delivers open-settings.
         pendingTray.push({ id: 'tray.settings' });

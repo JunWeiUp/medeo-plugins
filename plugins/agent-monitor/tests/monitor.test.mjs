@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, formatDuration, normalizeSettings } from '../src/alerts.ts';
 import { classifyAntigravityRow, classifyClaudeTail, classifyCodexTail, collectSessions } from '../src/agents.ts';
+import { computePopoverBounds } from '../src/popover-bounds.ts';
 import { buildPlatformChips, buildSessionTree, countPopoverTabs } from '../src/ui/session-tree.ts';
 import { collectDiskGovernance, EMPTY_DISK, parseWorktreePorcelain } from '../src/disk.ts';
 import { emptyEcosystem } from '../src/ecosystem.ts';
@@ -230,6 +231,29 @@ test('Antigravity row classifier and session tree builder handle parent/child ne
   assert.equal(agNode.children.length, 1);
   assert.equal(agNode.children[0].id, 'antigravity:conv-child-1');
   assert.equal(agNode.hasActiveChild, true);
+});
+
+test('computePopoverBounds centers panel horizontally under menu-bar icon across multi-monitor setups', () => {
+  const screens = [
+    { x: 0, y: 0, width: 1512, height: 982, vx: 0, vy: 33, vw: 1512, vh: 949 },
+    { x: -2560, y: -99, width: 2560, height: 1440, vx: -2560, vy: -99, vw: 2560, vh: 1440 },
+  ];
+
+  // Primary display: icon clicked at x=900 -> centered at 900 - 468/2 = 666, right below 33px menu bar.
+  const b1 = computePopoverBounds({ x: 900, y: 16, screens }, 468, 544);
+  assert.deepEqual(b1, { x: 666, y: 33, width: 468, height: 544 });
+
+  // Secondary display with negative coordinates: icon clicked at x=-803, y=-84 -> centered at -1037, y=-69.
+  const b2 = computePopoverBounds({ x: -803, y: -84, screens }, 468, 544);
+  assert.deepEqual(b2, { x: -1037, y: -69, width: 468, height: 544 });
+
+  // Right-edge clamping when icon is near the far right corner of primary display.
+  const bRight = computePopoverBounds({ x: 1495, y: 12, screens }, 468, 544);
+  assert.equal(bRight.x, 1512 - 468 - 8);
+
+  // Left-edge clamping when icon is near the far left edge of secondary display.
+  const bLeft = computePopoverBounds({ x: -2540, y: -84, screens }, 468, 544);
+  assert.equal(bLeft.x, -2560 + 8);
 });
 
 test('network parsers detect macOS proxy, VPN utun interfaces, and Agent IPv6 sockets', () => {

@@ -33,6 +33,7 @@ import {
 import { DEFAULT_LAUNCHER_LABELS, matchInspectTarget, searchLauncherItems, type LauncherLabels } from './src/launcher.ts';
 import { collectNetworkGuard, EMPTY_NETWORK } from './src/network.ts';
 import { collectProcesses, flattenGroupPids, type RawProcess } from './src/processes.ts';
+import { computePopoverBounds, type PointerSnapshot } from './src/popover-bounds.ts';
 import { collectRemoteHosts, probeRemoteHost } from './src/remote.ts';
 import { collectSchedules, toggleLaunchAgent } from './src/schedules.ts';
 import { collectUsage, EMPTY_USAGE, formatUsd } from './src/usage.ts';
@@ -59,6 +60,7 @@ let lastTraySignature = '';
 let lastRawProcesses: RawProcess[] = [];
 let pendingOpenSettings = false;
 let lastPopoverBlurAt = 0;
+let lastTrayPointer: PointerSnapshot | null = null;
 let postQueue = Promise.resolve();
 let trayQueue = Promise.resolve();
 const notifiedAt = new Map<string, number>();
@@ -189,6 +191,40 @@ async function openInTerminal(cwd: string, command?: string): Promise<boolean> {
 
 // ------------------------------------------------------------------ Windows & Menu-Bar Popover
 
+const JXA_POINTER_SCRIPT = [
+  'ObjC.import("AppKit");',
+  'const pt = $.NSEvent.mouseLocation;',
+  'const screens = $.NSScreen.screens;',
+  'const primaryH = screens.count > 0 ? screens.objectAtIndex(0).frame.size.height : 900;',
+  'const out = [];',
+  'for (let i = 0; i < screens.count; i++) {',
+  '  const s = screens.objectAtIndex(i);',
+  '  const f = s.frame; const v = s.visibleFrame;',
+  '  out.push({',
+  '    x: f.origin.x, y: primaryH - (f.origin.y + f.size.height), width: f.size.width, height: f.size.height,',
+  '    vx: v.origin.x, vy: primaryH - (v.origin.y + v.size.height), vw: v.size.width, vh: v.size.height,',
+  '  });',
+  '}',
+  'JSON.stringify({ x: pt.x, y: primaryH - pt.y, screens: out });',
+].join('\n');
+
+/** Reads macOS pointer + display frames via AppKit (zero TCC permissions required). */
+function queryMacPointerAndScreens(): Promise<PointerSnapshot | null> {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  return new Promise(resolve => {
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', JXA_POINTER_SCRIPT], { timeout: 1200 }, (err, stdout) => {
+      if (err || !stdout.trim()) return resolve(null);
+      try {
+        const parsed = JSON.parse(stdout.trim()) as PointerSnapshot;
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number' && Array.isArray(parsed.screens)) {
+          return resolve(parsed);
+        }
+      } catch { /* fall back to default placement */ }
+      resolve(null);
+    });
+  });
+}
+
 async function computePopoverHeight(): Promise<number> {
   const info = await system.info().catch(() => null);
   const display = info?.displays?.[0]?.bounds;
@@ -220,21 +256,38 @@ async function openDashboard(tab?: TabId, query?: string, openSettings = false) 
   }
 }
 
-async function openIsland() {
+async function openIsland(fromTrayClick = false) {
   if (exited) return;
   snapshot.islandVisible = true;
   snapshot.islandExpanded = true;
-  const height = await computePopoverHeight();
-  const title = await t('island.title', {}, 'Agent Monitor');
+
+  const [pointer, title] = await Promise.all([
+    queryMacPointerAndScreens(),
+    t('island.title', {}, 'Agent Monitor'),
+  ]);
   if (exited) return;
-  // Omit `bounds` so the Host places this panel directly under the clicked menu-bar icon
-  // (or cursor when summoned via shortcut) and hides it cleanly on blur.
+
+  if (fromTrayClick && pointer) {
+    lastTrayPointer = pointer;
+  }
+
+  // Center the popover horizontally underneath the clicked menu-bar icon.
+  // When summoned via global shortcut, reuse the last menu-bar icon anchor if known,
+  // or center beneath the active screen's menu bar.
+  const anchor = fromTrayClick ? pointer : (lastTrayPointer ?? pointer);
+  const bounds = computePopoverBounds(anchor, POPOVER_SIZE.width, POPOVER_SIZE.height, {
+    centerOnScreen: !fromTrayClick && !lastTrayPointer,
+  });
+  const height = bounds?.height ?? (await computePopoverHeight());
+  if (exited) return;
+
   await globalThis.medeoPlugin.invoke('windows.open', {
     id: ISLAND_WIN,
     entry: 'ui/island.html',
     title,
-    width: POPOVER_SIZE.width,
+    width: bounds?.width ?? POPOVER_SIZE.width,
     height,
+    ...(bounds ? { bounds } : {}),
     panel: true,
     hide_on_blur: true,
     focusable: true,
@@ -266,7 +319,7 @@ async function toggleIsland(explicit?: boolean, fromTrayClick = false) {
     return;
   }
   const next = explicit !== undefined ? explicit : !currentlyVisible;
-  if (next) await openIsland();
+  if (next) await openIsland(fromTrayClick);
   else await hideIsland();
 }
 
@@ -898,6 +951,7 @@ export const { activate, deactivate } = definePlugin({
     lastTraySignature = '';
     pendingOpenSettings = false;
     lastPopoverBlurAt = 0;
+    lastTrayPointer = null;
     readMarks.clear();
     if (pollTimer) {
       clearInterval(pollTimer);
