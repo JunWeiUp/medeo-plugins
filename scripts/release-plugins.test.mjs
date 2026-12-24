@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateKeyPairSync, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { noteRelease, releaseNotes, changes, catalogCard, build, compare, plan, PUBLISHER, prepare, packageMetadata, registryPackage, releaseOne, needsLatest, verifyPublished, describe } from './release-plugins.mjs';
+import { noteRelease, releaseNotes, changes, catalogCard, build, compare, plan, PUBLISHER, prepare, packageMetadata, assertMetadata, registryPackage, releaseOne, needsLatest, verifyPublished, describe } from './release-plugins.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -23,6 +23,8 @@ test('plan, build and the release guards', async () => {
     const shot = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('shot')]);
     await mkdir(path.join(root, 'plugins/hello/media'), { recursive: true });
     await writeFile(path.join(root, 'plugins/hello/media/shot.png'), shot);
+    const about = JSON.stringify({ license: 'MIT', repository: 'https://github.com/JunWeiUp/medeo-plugins/tree/main/plugins/hello' });
+    await writeFile(path.join(root, 'plugins/hello/about.json'), about);
     const key = path.join(root, 'key.pem'), out = path.join(root, 'out');
     await writeFile(key, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
     const { version } = JSON.parse(await readFile(path.join(root, 'plugins/hello/manifest.json'), 'utf8'));
@@ -58,6 +60,8 @@ test('plan, build and the release guards', async () => {
     assert.equal(Buffer.from(card.files['README.md'], 'base64').toString(), '# Hello\n\nSays hello.\n\n![shot](media/shot.png)\n');
     // Screenshots ride beside `files`, so Medeo that predates them still accepts the card.
     assert.deepEqual(card.media, { 'media/shot.png': shot.toString('base64') });
+    // So does the signed about.json, which says whose plugin it is.
+    assert.equal(Buffer.from(card.about, 'base64').toString(), about);
     assert.ok((await readFile(path.join(migrated.dir, 'README.md'), 'utf8')).startsWith('# Hello\n\nSays hello.\n\n![shot](media/shot.png)\n\n---'));
     await assert.rejects(prepare({ ...fresh, migrate: true }, key, out, {
       download: async () => { throw Error('original unavailable'); },
@@ -345,4 +349,17 @@ test('GitHub releases are notes only: once per published version, never a packag
   assert.ok(seen[1].includes(`${item.name}-v0.0.1..HEAD`) && seen[1].at(-1) === `plugins/${item.name}`);
   const notes = releaseNotes({ manifest: { id: 'a.b', name: 'A', version: '1.0.0', permissions: ['storage'] }, item: { name: 'a' }, zh: { 'plugin.name': '甲' }, en: {}, history, publisher: 'p', digest: 'd' });
   assert.ok(notes.includes('插件中心') && notes.includes('- fix: one') && notes.includes('@medeo-plugin/plugin-a@1.0.0') && !/medeoplugin/.test(notes));
+});
+
+test('npm lists a plugin as Medeo\'s own only when its signed about.json says so; cards without about still match', () => {
+  const card = about => ({ signed: 's', files: {}, ...(about ? { about: Buffer.from(JSON.stringify(about)).toString('base64') } : {}) });
+  assert.equal(packageMetadata(item, card({ repository: 'https://github.com/a/b' })).description, 'hello plugin for Medeo (signed package)');
+  assert.equal(packageMetadata(item, card({ official: true })).description, 'Official Medeo hello plugin (signed package)');
+  assert.equal(packageMetadata(item, card()).description, 'hello plugin for Medeo (signed package)');
+  // Every released Medeo still finds both kinds.
+  assert.deepEqual(packageMetadata(item, card({ official: true })).keywords, ['medeo-plugin', 'medeo-official-plugin']);
+  const expected = packageMetadata(item, card({ license: 'MIT' }));
+  assertMetadata(packageMetadata(item, card()), expected);
+  assertMetadata(expected, expected);
+  assert.throws(() => assertMetadata(packageMetadata(item, card({ license: 'GPL' })), expected), /metadata conflict/);
 });
