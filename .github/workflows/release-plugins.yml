@@ -29,7 +29,7 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     outputs:
       # name@version npm accepted but is still processing (it can take up to an hour).
       pending: ${{ steps.publish.outputs.pending }}
@@ -114,7 +114,7 @@ jobs:
   # bytes against the signed build, moves latest, writes the GitHub release notes.
   finalize:
     needs: [release, await-npm]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
