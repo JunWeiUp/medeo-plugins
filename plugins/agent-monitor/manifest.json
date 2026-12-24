@@ -34,7 +34,7 @@
     },
     {
       "id": "monitor.island",
-      "title": "Toggle Floating Status Bar"
+      "title": "Toggle Menu-Bar Quick Panel"
     },
     {
       "id": "monitor.refresh",
@@ -73,8 +73,8 @@
         "show_island_on_startup": {
           "type": "boolean",
           "default": false,
-          "title": "Show floating status bar on startup",
-          "description": "Keep a compact Dynamic Island pill at the top of the screen"
+          "title": "Show quick panel on startup",
+          "description": "Open the Agent Monitor menu-bar quick panel automatically when Medeo starts"
         },
         "project_roots": {
           "type": "string",
@@ -156,13 +156,13 @@
         },
         {
           "command": "monitor.island",
-          "subtitle": "Show or hide the top floating Agent status pill",
+          "subtitle": "Show or hide the Agent Monitor menu-bar quick panel",
           "pinnable": true,
           "keywords": [
+            "panel",
+            "popover",
+            "menubar",
             "island",
-            "pill",
-            "hud",
-            "floating",
             "status"
           ]
         },

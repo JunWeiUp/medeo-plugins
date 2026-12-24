@@ -118,6 +118,7 @@ test('agent-monitor mounts menu bar with retry, opens settings, and quits cleanl
     const closedWindows = [];
     const unregistered = [];
     const postedMessages = [];
+    const openedWindows = [];
     let removed = 0;
     let opened = 0;
     const exits = [];
@@ -160,10 +161,12 @@ test('agent-monitor mounts menu bar with retry, opens settings, and quits cleanl
         },
         'tray.events': () => pendingTray.splice(0),
         'tray.remove': () => { removed++; return null; },
-        'windows.open': () => { opened++; return null; },
+        'windows.open': args => { opened++; openedWindows.push(args); return null; },
         'windows.focus': () => null,
+        'windows.hide': () => null,
         'windows.close': args => { closedWindows.push(args.id); return null; },
         'windows.list': () => [],
+        'system.info': () => ({ displays: [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }] }),
       },
     }, async host => {
       host.context.storagePath = path.join(dir, 'data');
@@ -177,15 +180,25 @@ test('agent-monitor mounts menu bar with retry, opens settings, and quits cleanl
         await waitFor(() => traySuccessCount >= 1, 'menu bar mount after transient retry');
         assert.ok(trayAttempts >= 2, 'retries tray.set after initial transient error');
         assert.equal(lastTrayArgs.icon, 'resources/trayTemplate.png', 'uses macOS template icon');
+        assert.equal(lastTrayArgs.click, 'tray.popover', 'left-clicking menu bar toggles quick panel');
         assert.ok(lastTrayArgs.items.length <= 16, 'respects host 16-item tray limit');
-        assert.equal(lastTrayArgs.items[0].id, 'tray.open');
+        assert.equal(lastTrayArgs.items[0].id, 'tray.popover');
         assert.ok(lastTrayArgs.items.some(i => i.id === 'tray.settings'), 'includes Settings entry');
         assert.equal(lastTrayArgs.items.at(-1).id, 'tray.quit', 'ends with Quit Agent Monitor');
+
+        // Left-clicking menu bar opens Popover panel placed at cursor with hide_on_blur.
+        pendingTray.push({ id: 'tray.popover' });
+        host.emitEvent({ type: 'signal', channel: 'tray' });
+        await waitFor(() => openedWindows.some(w => w.id === 'island'), 'popover open');
+        const popoverWin = openedWindows.find(w => w.id === 'island');
+        assert.equal(popoverWin.panel, true);
+        assert.equal(popoverWin.hide_on_blur, true);
+        assert.equal(popoverWin.bounds, undefined, 'lets Host place panel under menu-bar icon');
 
         // Clicking tray.settings opens dashboard and delivers open-settings.
         pendingTray.push({ id: 'tray.settings' });
         host.emitEvent({ type: 'signal', channel: 'tray' });
-        await waitFor(() => opened === 1 && postedMessages.some(m => m?.type === 'open-settings'), 'settings open');
+        await waitFor(() => openedWindows.some(w => w.id === 'dashboard') && postedMessages.some(m => m?.type === 'open-settings'), 'settings open');
 
         // Queue tray.quit followed by tray.open — queued open after quit must be discarded.
         const trayCountBeforeQuit = traySuccessCount;
@@ -268,10 +281,17 @@ test('menu bar mounts before slow telemetry finishes, fits 3 alerts within 16 it
         assert.ok(withAlerts.items.length <= 16, `expected <= 16 tray items with 3 alerts, got ${withAlerts.items.length}`);
         assert.equal(withAlerts.items.at(-1).id, 'tray.quit');
 
-        // Trigger a slow refresh and immediately quit while telemetry is in flight.
-        pendingTray.push({ id: 'tray.refresh' }, { id: 'tray.quit' });
+        // Mark all read clears unread flags in pushed snapshot.
+        const snapshots = [];
+        host.api.onMessage(msg => { if (msg?.type === 'snapshot') snapshots.push(msg.snapshot); });
+        host.emitMessage({ type: 'mark-all-read' });
+        await waitFor(() => snapshots.some(s => s.sessions.length === 3 && s.sessions.every(x => !x.unread)), 'mark-all-read snapshot');
+
+        // Quitting directly from the Popover panel via quit-plugin also exits cleanly during in-flight refresh.
+        pendingTray.push({ id: 'tray.refresh' });
         host.emitEvent({ type: 'signal', channel: 'tray' });
-        await waitFor(() => exits.length === 1, 'quit during in-flight telemetry');
+        host.emitMessage({ type: 'quit-plugin' });
+        await waitFor(() => exits.length === 1, 'quit via popover quit-plugin message');
         const countAtQuit = trayCalls.length;
 
         // Wait past the 220ms slow scan duration: in-flight telemetry must not resurrect tray.

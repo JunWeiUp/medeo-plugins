@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   appWindows,
-  capabilities,
   channel,
   config,
   definePlugin,
@@ -44,11 +43,11 @@ const ISLAND_WIN = 'island';
 const SHORTCUT_OPEN = 'monitor.open';
 const SHORTCUT_ISLAND = 'monitor.island';
 const TRAY_ICON = 'resources/trayTemplate.png';
-const ISLAND_COMPACT = { width: 336, height: 42 };
-const ISLAND_EXPANDED = { width: 410, height: 396 };
+const POPOVER_SIZE = { width: 468, height: 544 };
 const DEEP_SCAN_INTERVAL_MS = 75_000;
 const ECO_REFRESH_INTERVAL_MS = 45_000;
 const NOTIFY_COOLDOWN_MS = 10 * 60_000;
+const BLUR_TOGGLE_DEBOUNCE_MS = 280;
 
 const home = os.homedir();
 let exited = false;
@@ -59,9 +58,12 @@ let lastEcoRefresh = 0;
 let lastTraySignature = '';
 let lastRawProcesses: RawProcess[] = [];
 let pendingOpenSettings = false;
+let lastPopoverBlurAt = 0;
 let postQueue = Promise.resolve();
 let trayQueue = Promise.resolve();
 const notifiedAt = new Map<string, number>();
+/** Tracks the latest `updatedAt` timestamp the user has read for each session id. */
+const readMarks = new Map<string, number>();
 
 const emptySummary = (): SystemSummary => {
   const total = os.totalmem();
@@ -185,16 +187,13 @@ async function openInTerminal(cwd: string, command?: string): Promise<boolean> {
   return execOk('/usr/bin/osascript', ['-e', script], 5000);
 }
 
-// ------------------------------------------------------------------ Windows & Dynamic Island
+// ------------------------------------------------------------------ Windows & Menu-Bar Popover
 
-async function computeIslandBounds(expanded: boolean): Promise<{ x: number; y: number; width: number; height: number }> {
-  const size = expanded ? ISLAND_EXPANDED : ISLAND_COMPACT;
+async function computePopoverHeight(): Promise<number> {
   const info = await system.info().catch(() => null);
-  const display = info?.displays?.[0]?.bounds ?? { x: 0, y: 0, width: 1440, height: 900 };
-  const x = Math.round(display.x + (display.width - size.width) / 2);
-  // Sit right below macOS menu bar / notch so it remains unobstructed and draggable.
-  const y = Math.round(display.y + 34);
-  return { x, y, width: size.width, height: size.height };
+  const display = info?.displays?.[0]?.bounds;
+  if (!display) return POPOVER_SIZE.height;
+  return Math.max(360, Math.min(POPOVER_SIZE.height, Math.round(display.height - 96)));
 }
 
 async function openDashboard(tab?: TabId, query?: string, openSettings = false) {
@@ -221,41 +220,30 @@ async function openDashboard(tab?: TabId, query?: string, openSettings = false) 
   }
 }
 
-async function setIslandExpanded(expanded: boolean) {
-  if (exited) return;
-  snapshot.islandExpanded = expanded;
-  if (snapshot.islandVisible) {
-    const bounds = await computeIslandBounds(expanded);
-    if (exited) return;
-    await capabilities.invoke('windows.setBounds', { id: ISLAND_WIN, bounds }).catch(() => {});
-  }
-  post({ type: 'island-state', expanded });
-  post({ type: 'snapshot', snapshot });
-}
-
-async function openIsland(expanded = false) {
+async function openIsland() {
   if (exited) return;
   snapshot.islandVisible = true;
-  snapshot.islandExpanded = expanded;
-  const bounds = await computeIslandBounds(expanded);
-  const title = await t('island.title', {}, 'Agent Monitor Status');
+  snapshot.islandExpanded = true;
+  const height = await computePopoverHeight();
+  const title = await t('island.title', {}, 'Agent Monitor');
   if (exited) return;
+  // Omit `bounds` so the Host places this panel directly under the clicked menu-bar icon
+  // (or cursor when summoned via shortcut) and hides it cleanly on blur.
   await globalThis.medeoPlugin.invoke('windows.open', {
     id: ISLAND_WIN,
     entry: 'ui/island.html',
     title,
-    width: bounds.width,
-    height: bounds.height,
+    width: POPOVER_SIZE.width,
+    height,
     panel: true,
-    bounds,
-    hide_on_blur: false,
-    focusable: false,
+    hide_on_blur: true,
+    focusable: true,
     transparent: true,
     movable: true,
     resizable: false,
   });
   post({ type: 'snapshot', snapshot });
-  void updateTray(true);
+  if (!snapshot.updatedAt) void runTelemetry(true);
 }
 
 async function hideIsland() {
@@ -264,16 +252,21 @@ async function hideIsland() {
   snapshot.islandExpanded = false;
   await appWindows.hide(ISLAND_WIN).catch(() => {});
   post({ type: 'snapshot', snapshot });
-  void updateTray(true);
 }
 
-async function toggleIsland(explicit?: boolean) {
+async function toggleIsland(explicit?: boolean, fromTrayClick = false) {
   if (exited) return;
   const list = await appWindows.list().catch(() => []);
   if (exited) return;
   const currentlyVisible = list.some(w => w.id === ISLAND_WIN && w.visible);
+  // On macOS, clicking the menu-bar icon while the panel is open triggers blur-hide a moment
+  // before the tray click arrives. Suppress immediate reopen so the click acts as a clean toggle.
+  if (explicit === undefined && fromTrayClick && !currentlyVisible && Date.now() - lastPopoverBlurAt < BLUR_TOGGLE_DEBOUNCE_MS) {
+    snapshot.islandVisible = false;
+    return;
+  }
   const next = explicit !== undefined ? explicit : !currentlyVisible;
-  if (next) await openIsland(false);
+  if (next) await openIsland();
   else await hideIsland();
 }
 
@@ -296,6 +289,11 @@ function clampUtf8(input: string, maxBytes: number): string {
   return out + suffix;
 }
 
+/** Escape `&` in Electron menu item labels so it is never swallowed as an accelerator mnemonic. */
+function menuLabel(text: string): string {
+  return clampUtf8(text.replace(/&/g, '&&'), 80);
+}
+
 /** Sanitizes an id to satisfy platform-host `[a-zA-Z0-9._-]{1,80}` constraint. */
 function safeHostId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_+/g, '_').slice(0, 72);
@@ -312,30 +310,30 @@ async function updateTray(force = false, options?: { throwOnError?: boolean }): 
     formatUsd(s.todayCostUsd),
     s.waitingCount,
     s.runningCount,
-    snapshot.islandVisible ? '1' : '0',
     topAlerts.map(a => a.id).join(','),
     snapshot.network.country ?? '',
     snapshot.network.ipv6Exposed ? '1' : '0',
   ].join('|');
   if (!force && signature === lastTraySignature) return true;
 
+  // Left click on the menu-bar icon toggles the unified Popover panel;
+  // right click opens this concise native context menu (including Quit).
   const items: TrayItem[] = [
     {
+      id: 'tray.popover',
+      title: menuLabel(await t('tray.popover', {}, 'Show / Hide Quick Panel')),
+    },
+    {
       id: 'tray.open',
-      title: clampUtf8(await t('tray.open', {}, 'Open Agent Monitor'), 80),
+      title: menuLabel(await t('tray.open', {}, 'Open Agent Monitor')),
     },
     {
       id: 'tray.summary',
-      title: clampUtf8(await t('tray.summary', {
+      title: menuLabel(await t('tray.summary', {
         cost: formatUsd(s.todayCostUsd),
         waiting: s.waitingCount,
         running: s.runningCount,
-      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`), 80),
-    },
-    {
-      id: 'tray.island',
-      title: clampUtf8(await t('tray.island', {}, 'Floating Status Bar'), 80),
-      checked: snapshot.islandVisible,
+      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`)),
     },
     { separator: true },
   ];
@@ -346,25 +344,25 @@ async function updateTray(force = false, options?: { throwOnError?: boolean }): 
       const alertText = a.titleKey ? await t(a.titleKey, a.params ?? {}, a.title) : a.title;
       items.push({
         id: `tray.alert.${i}`,
-        title: clampUtf8(`${a.severity === 'danger' ? '● ' : '○ '}${alertText}`, 80),
+        title: menuLabel(`${a.severity === 'danger' ? '● ' : '○ '}${alertText}`),
       });
     }
     items.push({ separator: true });
   }
 
   items.push(
-    { id: 'tray.refresh', title: clampUtf8(await t('tray.refresh', {}, 'Refresh Telemetry'), 80) },
-    { id: 'tray.clean', title: clampUtf8(await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)'), 80) },
-    { id: 'tray.record', title: clampUtf8(await t('tray.record', {}, 'Record Issue (Screenshot)'), 80) },
+    { id: 'tray.refresh', title: menuLabel(await t('tray.refresh', {}, 'Refresh Telemetry')) },
+    { id: 'tray.clean', title: menuLabel(await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)')) },
+    { id: 'tray.record', title: menuLabel(await t('tray.record', {}, 'Record Issue (Screenshot)')) },
     { separator: true },
-    { id: 'tray.settings', title: clampUtf8(await t('tray.settings', {}, 'Settings…'), 80) },
+    { id: 'tray.settings', title: menuLabel(await t('tray.settings', {}, 'Settings…')) },
     { separator: true },
-    { id: 'tray.quit', title: clampUtf8(await t('tray.quit', {}, 'Quit Agent Monitor'), 80) },
+    { id: 'tray.quit', title: menuLabel(await t('tray.quit', {}, 'Quit Agent Monitor')) },
   );
 
   if (exited) return false;
   try {
-    await tray.set(title, items, { icon: TRAY_ICON });
+    await tray.set(title, items, { icon: TRAY_ICON, click: 'tray.popover' });
     if (!exited) lastTraySignature = signature;
     return true;
   } catch (err) {
@@ -423,9 +421,9 @@ async function processTrayEvents() {
     if (exited) return;
     const id = ev?.id ?? '';
     if (id === 'tray.quit') { await quitAgentMonitor(); return; }
-    if (id === 'tray.open' || id === 'tray.summary') await openDashboard();
+    if (id === 'tray.popover') await toggleIsland(undefined, true);
+    else if (id === 'tray.open' || id === 'tray.summary') await openDashboard();
     else if (id === 'tray.settings') await openDashboard(undefined, undefined, true);
-    else if (id === 'tray.island') await toggleIsland();
     else if (id === 'tray.refresh') void runTelemetry(true);
     else if (id === 'tray.clean') {
       const cat = snapshot.disk.agents.find(a => a.cleanerCategory)?.cleanerCategory ?? 'antigravity';
@@ -488,7 +486,7 @@ async function runTelemetry(deep = false): Promise<void> {
       lastRawProcesses = raw;
       const pidMap = flattenGroupPids(groups);
 
-      const [sessions, net, usage, eco] = await Promise.all([
+      const [rawSessions, net, usage, eco] = await Promise.all([
         collectSessions({
           home,
           now,
@@ -514,7 +512,7 @@ async function runTelemetry(deep = false): Promise<void> {
 
       if (needDeep) {
         const activeCwds = [
-          ...sessions.map(s => s.cwd).filter((c): c is string => Boolean(c)),
+          ...rawSessions.map(s => s.cwd).filter((c): c is string => Boolean(c)),
           ...groups.flatMap(g => g.roots.map(r => r.cwd)).filter((c): c is string => Boolean(c)),
         ];
         [disk, schedules, remotes] = await Promise.all([
@@ -530,6 +528,10 @@ async function runTelemetry(deep = false): Promise<void> {
         lastDeepScan = now;
       }
 
+      const sessions = rawSessions.map(s => {
+        const markedAt = readMarks.get(s.id);
+        return markedAt !== undefined && s.updatedAt <= markedAt ? { ...s, unread: false } : s;
+      });
       const alerts = evaluateAlerts(sessions, groups, net, disk, snapshot.settings);
       const totalMem = os.totalmem();
       const freeMem = os.freemem();
@@ -753,9 +755,46 @@ async function handleWindowMessage(msg: FromWindow) {
       await toggleIsland(msg.visible);
       break;
     case 'island-expand':
-      await setIslandExpanded(msg.expanded);
+      break;
+    case 'popover-blur':
+      lastPopoverBlurAt = Date.now();
+      snapshot.islandVisible = false;
+      break;
+    case 'hide-popover':
+      await hideIsland();
+      break;
+    case 'mark-read': {
+      const target = snapshot.sessions.find(s => s.id === msg.id);
+      if (target) {
+        readMarks.set(target.id, target.updatedAt);
+        snapshot = {
+          ...snapshot,
+          sessions: snapshot.sessions.map(s => (s.id === target.id ? { ...s, unread: false } : s)),
+        };
+        post({ type: 'snapshot', snapshot });
+      }
+      break;
+    }
+    case 'mark-all-read': {
+      for (const s of snapshot.sessions) {
+        if (s.unread) readMarks.set(s.id, s.updatedAt);
+      }
+      snapshot = {
+        ...snapshot,
+        sessions: snapshot.sessions.map(s => (s.unread ? { ...s, unread: false } : s)),
+      };
+      post({ type: 'snapshot', snapshot });
+      break;
+    }
+    case 'open-settings-panel':
+      await hideIsland();
+      await openDashboard(undefined, undefined, true);
+      break;
+    case 'quit-plugin':
+      await quitAgentMonitor();
       break;
     case 'open-dashboard':
+      await hideIsland();
       await openDashboard(msg.tab, msg.query);
       break;
     case 'focus-app':
@@ -858,6 +897,8 @@ export const { activate, deactivate } = definePlugin({
     exited = false;
     lastTraySignature = '';
     pendingOpenSettings = false;
+    lastPopoverBlurAt = 0;
+    readMarks.clear();
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -962,7 +1003,7 @@ export const { activate, deactivate } = definePlugin({
       restartPolling();
       await runTelemetry(true);
       if (!exited && snapshot.settings.showIslandOnStartup) {
-        await openIsland(false).catch(() => {});
+        await openIsland().catch(() => {});
       }
       // Keep lastRawProcesses referenced for active SSH reconciliation.
       void lastRawProcesses;

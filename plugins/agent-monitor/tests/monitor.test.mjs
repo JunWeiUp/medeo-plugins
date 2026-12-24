@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, formatDuration, normalizeSettings } from '../src/alerts.ts';
-import { classifyClaudeTail, classifyCodexTail, collectSessions } from '../src/agents.ts';
+import { classifyAntigravityRow, classifyClaudeTail, classifyCodexTail, collectSessions } from '../src/agents.ts';
+import { buildPlatformChips, buildSessionTree, countPopoverTabs } from '../src/ui/session-tree.ts';
 import { collectDiskGovernance, EMPTY_DISK, parseWorktreePorcelain } from '../src/disk.ts';
 import { emptyEcosystem } from '../src/ecosystem.ts';
 import { matchInspectTarget, searchLauncherItems } from '../src/launcher.ts';
@@ -118,6 +119,14 @@ test('collectSessions discovers synthetic Claude, Codex, and DeepSeek Harness se
       `${JSON.stringify({ type: 'user', cwd: '/tmp/myrepo', message: { content: 'Fix payment webhook' } })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'AskUserQuestion' }] } })}\n`,
     );
 
+    // Synthetic Claude subagent under sess-1
+    const subDir = path.join(claudeDir, 'sess-1', 'subagents');
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(
+      path.join(subDir, 'agent-child1.jsonl'),
+      `${JSON.stringify({ type: 'user', cwd: '/tmp/myrepo', isSidechain: true, message: { content: 'Verify webhook signature' } })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Checking HMAC headers' }] } })}\n`,
+    );
+
     // Synthetic Codex completed session
     const codexDir = path.join(root, '.codex', 'sessions', '2026', '12', '18');
     mkdirSync(codexDir, { recursive: true });
@@ -140,14 +149,87 @@ test('collectSessions discovers synthetic Claude, Codex, and DeepSeek Harness se
     );
 
     const sessions = await collectSessions({ home: root, now, stallMinutes: 12, processGroups: [] });
-    assert.equal(sessions.length, 3);
+    assert.equal(sessions.length, 4);
     assert.equal(sessions[0].family, 'claude');
     assert.equal(sessions[0].state, 'waiting');
+    const sub = sessions.find(s => s.id === 'claude:sess-1:agent-child1');
+    assert.ok(sub, 'discovers Claude subagent');
+    assert.equal(sub.parentId, 'claude:sess-1');
+    assert.equal(sub.summary, 'Checking HMAC headers');
     assert.ok(sessions.some(s => s.family === 'codex' && s.state === 'done'));
     assert.ok(sessions.some(s => s.family === 'deepseek' && s.title === 'Audit Rust crate'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Antigravity row classifier and session tree builder handle parent/child nesting and filters', () => {
+  const now = Date.parse('2026-12-24T03:00:00Z');
+  const parent = classifyAntigravityRow({
+    conversation_id: 'conv-root',
+    title: '[修复中] #166 全站换成 A 版立体猫',
+    preview: '补猫头升起动画、修闪旧猫',
+    step_count: 42,
+    last_modified_time: '2026-12-24T02:59:00Z',
+    workspace_uris: '["file:///Users/demo/memesticker"]',
+    status: 'IDLE',
+    parent_conversation_id: '',
+    not_fully_idle: 0,
+    killed: 0,
+  }, now, 5001, '/tmp/conversation_summaries.db');
+  assert.ok(parent);
+  assert.equal(parent.family, 'antigravity');
+  assert.equal(parent.project, 'memesticker');
+  assert.equal(parent.stepCount, 42);
+  assert.equal(parent.state, 'running'); // within 2m active window
+
+  const child = classifyAntigravityRow({
+    conversation_id: 'conv-child-1',
+    title: 'T188 答对答错页换 A 版猫',
+    preview: '正在验证样式',
+    step_count: 120,
+    last_modified_time: '2026-12-24T02:59:10Z',
+    workspace_uris: '["file:///Users/demo/memesticker"]',
+    status: 'RUNNING',
+    parent_conversation_id: 'conv-root',
+    not_fully_idle: 1,
+    killed: 0,
+  }, now, 5001, '/tmp/conversation_summaries.db');
+  assert.ok(child);
+  assert.equal(child.parentId, 'antigravity:conv-root');
+  assert.equal(child.state, 'running');
+
+  const waitingClaude = {
+    ...parent,
+    id: 'claude:main',
+    family: 'claude',
+    appLabel: 'Claude',
+    appName: 'Claude',
+    state: 'waiting',
+    unread: true,
+    parentId: null,
+  };
+
+  const all = [parent, child, waitingClaude];
+  const counts = countPopoverTabs(all);
+  assert.equal(counts.reminders, 3);
+  assert.equal(counts.running, 2);
+  assert.equal(counts.action, 1);
+  assert.equal(counts.recent, 3);
+  assert.equal(counts.unread, 1);
+
+  const chips = buildPlatformChips(all, 'reminders');
+  assert.equal(chips[0].family, 'antigravity');
+  assert.equal(chips[0].count, 2);
+  assert.equal(chips[1].family, 'claude');
+
+  const tree = buildSessionTree(all, 'reminders', 'all');
+  assert.equal(tree.length, 2, 'child is nested under parent instead of duplicated at top level');
+  const agNode = tree.find(n => n.session.id === 'antigravity:conv-root');
+  assert.ok(agNode);
+  assert.equal(agNode.children.length, 1);
+  assert.equal(agNode.children[0].id, 'antigravity:conv-child-1');
+  assert.equal(agNode.hasActiveChild, true);
 });
 
 test('network parsers detect macOS proxy, VPN utun interfaces, and Agent IPv6 sockets', () => {

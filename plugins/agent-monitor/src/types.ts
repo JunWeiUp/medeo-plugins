@@ -29,6 +29,12 @@ export interface AgentSession {
   /** Associated running PID if matched by process tree or cwd. */
   pid: number | null;
   unread: boolean;
+  /** Optional parent session id for subagent / spawned thread tree rendering. */
+  parentId?: string | null;
+  /** Optional step / turn count (e.g. Antigravity step_count or Claude/Codex tool steps). */
+  stepCount?: number | null;
+  /** Optional short latest-progress preview shown beneath the session title. */
+  summary?: string | null;
 }
 
 export interface UsageTotals {
@@ -392,4 +398,10 @@ export type FromWindow =
   | { type: 'ecosystem-record-issue' }
   | { type: 'ecosystem-open-plugin'; pluginId: OfficialPluginId }
   | { type: 'ecosystem-installed'; pluginId: OfficialPluginId }
+  | { type: 'mark-read'; id: string }
+  | { type: 'mark-all-read' }
+  | { type: 'popover-blur' }
+  | { type: 'hide-popover' }
+  | { type: 'open-settings-panel' }
+  | { type: 'quit-plugin' }
   | { type: 'save-settings'; patch: Partial<Settings> };

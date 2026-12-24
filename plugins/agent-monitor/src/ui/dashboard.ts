@@ -15,7 +15,9 @@ import {
   type TabId,
   type ToWindow,
 } from '../types.ts';
+import { BRAND_COLOR, createAvatarWithStatus } from './brand-icons.ts';
 import { el, relativeMinutes, shortTime, Translator } from './dom.ts';
+import { familyDisplayName } from './session-tree.ts';
 
 const send = (msg: FromWindow) => { void channel.post(msg).catch(() => {}); };
 
@@ -186,22 +188,42 @@ export async function startDashboard(): Promise<void> {
 
   const renderSessionRow = (s: MonitorSnapshot, sess: AgentSession) => {
     const ringReady = s.ecosystem['app.medeo.window-ring']?.installed;
-    const stateLabel = tr.t(`state.${sess.state}`, sess.state);
-    return el('div', { className: 'item-row', 'data-testid': `session.${sess.id}` },
+    const stateLabel = sess.state === 'done' && sess.unread
+      ? tr.t('popover.badge.unread', 'Unread')
+      : tr.t(`state.${sess.state}`, sess.state);
+    const brandName = familyDisplayName(sess.family, sess.appLabel);
+    const brandColor = BRAND_COLOR[sess.family] ?? BRAND_COLOR.other;
+    const meta = [
+      sess.project,
+      sess.stepCount ? tr.t('popover.steps', '{count} steps', { count: sess.stepCount }) : null,
+      sess.summary || sess.stateReason,
+      relativeMinutes(sess.idleMinutes),
+      sess.pid ? `PID ${sess.pid}` : null,
+    ].filter(Boolean).join(' · ');
+
+    return el('div', {
+      className: 'item-row',
+      style: sess.parentId ? 'padding-left: 36px' : undefined,
+      'data-testid': `session.${sess.id}`,
+    },
+      createAvatarWithStatus(sess.family, sess.state, sess.unread, 34),
       el('div', { className: 'item-main' },
         el('div', { className: 'item-head' },
           el('span', { className: `pill ${sess.state}` }, stateLabel),
-          el('span', { className: 'pill' }, sess.appLabel),
           el('span', { className: 'item-title', title: sess.title }, sess.title),
         ),
         el('div', { className: 'item-sub' },
-          `${sess.project ? `${sess.project} · ` : ''}${sess.stateReason} · ${relativeMinutes(sess.idleMinutes)}${sess.pid ? ` · PID ${sess.pid}` : ''}`,
+          el('span', { style: `color: ${brandColor}; font-weight: 600` }, brandName),
+          meta ? ` · ${meta}` : '',
         ),
       ),
       el('div', { className: 'item-ops' },
         el('button', {
           className: 'btn btn-sm btn-primary',
-          onClick: () => send({ type: 'focus-app', appName: sess.appName, path: sess.cwd ?? undefined }),
+          onClick: () => {
+            if (sess.unread) send({ type: 'mark-read', id: sess.id });
+            send({ type: 'focus-app', appName: sess.appName, path: sess.cwd ?? undefined });
+          },
         }, tr.t('action.focus', 'Focus')),
         el('button', {
           className: 'btn btn-sm',
@@ -373,7 +395,13 @@ export async function startDashboard(): Promise<void> {
             el('div', { className: 'card-title' }, tr.t('sessions.title', 'Live Multi-AAA Sessions')),
             el('div', { className: 'card-sub' }, tr.t('sessions.sub', 'Sorted by priority: Waiting for Input → Running → Recently Done')),
           ),
-          el('span', { className: 'pill num' }, `${filteredSessions.length}`),
+          el('div', { className: 'card-actions' },
+            s.sessions.some(x => x.unread) && el('button', {
+              className: 'btn btn-sm',
+              onClick: () => send({ type: 'mark-all-read' }),
+            }, tr.t('popover.markAllReadCount', 'Mark all read ({count})', { count: s.sessions.filter(x => x.unread).length })),
+            el('span', { className: 'pill num' }, `${filteredSessions.length}`),
+          ),
         ),
         filteredSessions.length
           ? el('div', { className: 'row-list' }, ...filteredSessions.map(sess => renderSessionRow(s, sess)))
