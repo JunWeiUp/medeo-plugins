@@ -17,6 +17,8 @@ One search box for your Mac, inspired by [Sol](https://github.com/ospfranco/sol)
 
 With an empty search the panel shows what you opened last.
 
+Launcher starts with Medeo and stays ready. Stop it in the plugin center and `⌥Space` does nothing, and is free for other apps, until you choose **Open Launcher** there.
+
 ## Permissions
 
 Applications (find, show and open apps), plugin commands (list and run your other plugins' commands), its own window, clipboard write (for results) and storage (what you use most). Requires Medeo 0.1.33 or later.
