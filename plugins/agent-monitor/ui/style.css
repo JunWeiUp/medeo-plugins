@@ -70,7 +70,10 @@ body.dashboard-page {
   height: 100vh;
   overflow: hidden;
 }
+html:has(body.island-page),
 body.island-page {
+  width: 100%;
+  height: 100%;
   background: transparent;
   overflow: hidden;
   user-select: none;
@@ -846,10 +849,15 @@ table.data-table th {
   width: 100%;
   height: 100%;
   padding: 3px 6px 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .pop-shell {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
   height: 100%;
   border-radius: 18px;
@@ -1078,7 +1086,7 @@ table.data-table th {
 
 /* Session Feed & Tree Branches */
 .pop-feed {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;

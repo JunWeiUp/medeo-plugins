@@ -178,6 +178,8 @@
   "popover.markAllRead": "All read",
   "popover.markAllReadCount": "Mark all read ({count})",
   "popover.more": "More",
+  "popover.reason.stalled": "No progress recently",
+  "popover.reason.waiting": "Waiting for approval or reply",
   "popover.steps": "{count} steps",
   "popover.tab.action": "Action",
   "popover.tab.recent": "Recent",

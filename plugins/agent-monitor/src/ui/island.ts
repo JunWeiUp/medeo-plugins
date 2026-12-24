@@ -139,7 +139,12 @@ export async function startIsland(): Promise<void> {
       if (sess.stepCount && sess.stepCount > 0) {
         metaParts.push(tr.t('popover.steps', '{count} steps', { count: sess.stepCount }));
       }
-      const preview = sess.summary || (sess.state !== 'idle' ? sess.stateReason : null);
+      const fallbackReason = sess.state === 'waiting'
+        ? tr.t('popover.reason.waiting', 'Waiting for approval or reply')
+        : sess.state === 'stalled'
+          ? tr.t('popover.reason.stalled', 'No progress recently')
+          : null;
+      const preview = sess.summary || fallbackReason;
       if (preview) metaParts.push(preview);
     }
 

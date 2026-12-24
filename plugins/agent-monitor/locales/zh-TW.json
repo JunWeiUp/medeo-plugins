@@ -178,6 +178,8 @@
   "popover.markAllRead": "全部已讀",
   "popover.markAllReadCount": "一鍵已讀 ({count})",
   "popover.more": "更多",
+  "popover.reason.stalled": "長時間無進展",
+  "popover.reason.waiting": "等待你的確認或回覆",
   "popover.steps": "{count} 步",
   "popover.tab.action": "待處理",
   "popover.tab.recent": "最近",

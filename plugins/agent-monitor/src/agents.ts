@@ -386,7 +386,7 @@ async function scanClaudeSessions(home: string, now: number, stallMinutes: numbe
         family: 'claude',
         appLabel: 'Claude',
         appName: 'Claude',
-        title: cleanTitle(subInfo.title, subId),
+        title: cleanTitle(subInfo.title || subInfo.summary, subId),
         project,
         cwd: subInfo.cwd ?? info.cwd,
         state: subInfo.state,
@@ -398,7 +398,7 @@ async function scanClaudeSessions(home: string, now: number, stallMinutes: numbe
         unread: subInfo.unread,
         parentId: sessionId,
         stepCount: subInfo.stepCount > 0 ? subInfo.stepCount : null,
-        summary: subInfo.summary,
+        summary: subInfo.summary && subInfo.summary !== subInfo.title ? subInfo.summary : null,
       });
     }
   }
