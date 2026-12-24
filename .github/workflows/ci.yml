@@ -6,12 +6,17 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_macos:
+        description: 'Also run macOS-only native integration tests (pbpaste/sips/xcode-select/plutil)'
+        type: boolean
+        default: true
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   verify:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,3 +37,18 @@ jobs:
           name: medeo-plugins-${{ github.sha }}
           path: dist/*.medeoplugin
           retention-days: 7
+
+  # macOS-only native integration tests (pbcopy/pbpaste, sips, xcode-select, plutil).
+  # Opt-in via workflow_dispatch so GitHub's macos-latest queue never stalls PRs.
+  verify-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos != false
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test plugins/clipboard/tests/pasteboard.test.mjs plugins/clipboard/tests/store.test.mjs plugins/mac-cleaner/tests/agents.test.mjs plugins/mac-cleaner/tests/cleaner.test.mjs

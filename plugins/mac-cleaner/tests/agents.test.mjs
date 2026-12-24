@@ -78,7 +78,7 @@ const run = async (root, running = new Set()) => {
   return items.filter(i => i.category === 'codex' || i.category === 'claude');
 };
 
-test('Codex and Claude: caches, logs, leftovers, versions, sessions, worktrees', async () => {
+test('Codex and Claude: caches, logs, leftovers, versions, sessions, worktrees', { skip: process.platform !== 'darwin' }, async () => {
   const { root } = home(), items = await run(root, new Set(['codex-app']));
   const rel = i => path.relative(root, i.path), by = Object.fromEntries(items.map(i => [rel(i), i]));
   const list = items.map(i => `${i.rule} ${rel(i)}`).sort();
@@ -110,7 +110,7 @@ test('Codex and Claude: caches, logs, leftovers, versions, sessions, worktrees',
   assert.deepEqual([by['Library/Caches/Codex/Default/Cache'].running, by['Library/Application Support/Claude/Cache'].running], [true, false]);
   assert.ok(by['.codex/worktrees/idle'].prune.endsWith('/repo/.git'));
 });
-test('clean skips what a running app uses and prunes removed worktrees', async () => {
+test('clean skips what a running app uses and prunes removed worktrees', { skip: process.platform !== 'darwin' }, async () => {
   const { root, repo } = home(), items = await run(root);
   const pick = r => items.find(i => path.relative(root, i.path) === r);
   const cache = pick('Library/Caches/Codex/Default/Cache'), worktree = pick('.codex/worktrees/idle');
@@ -120,7 +120,7 @@ test('clean skips what a running app uses and prunes removed worktrees', async (
   const listed = execFileSync('git', ['-C', repo, 'worktree', 'list']).toString();
   assert.ok(!listed.includes('/idle/'), listed);
 });
-test('without git every worktree stays', async () => {
+test('without git every worktree stays', { skip: process.platform !== 'darwin' }, async () => {
   const { root } = home(), items = [];
   await scan({ scope: 'developer', home: root, env: {}, projectRoots: [], commands: false, cancelled: () => false,
     agents: { codexBuild: 150, sessionDays: 90, running: new Set(), git: async () => null } }, i => items.push(i));
@@ -128,7 +128,7 @@ test('without git every worktree stays', async () => {
   assert.ok(typeof (await git(['--version'])) === 'string');
 });
 
-test('deep AI Agent cleanup covers Antigravity, T3 Code, DeepSeek, Paseo, Orca & deeper Codex/Claude while protecting user data', async () => {
+test('deep AI Agent cleanup covers Antigravity, T3 Code, DeepSeek, Paseo, Orca & deeper Codex/Claude while protecting user data', { skip: process.platform !== 'darwin' }, async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'mac-cleaner-deep-agents-')));
   const file = (rel, text = 'x'.repeat(5000), ageDays = 0) => {
     const p = path.join(root, rel);

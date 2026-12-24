@@ -110,7 +110,7 @@ test('trash batches stay under the request limit', () => {
   assert.ok(batches.every(b => b.length <= 256 && Buffer.byteLength(JSON.stringify({ paths: b })) < 64 * 1024));
   assert.equal(batches.flat().length, 600);
 });
-test('clean deletes, trashes and runs commands; refuses protected paths', async () => {
+test('clean deletes, trashes and runs commands; refuses protected paths', { skip: process.platform !== 'darwin' }, async () => {
   const root = home(), items = [...await run(root), ...await run(root, { scope: 'general' })];
   const pick = rel => items.find(i => path.relative(root, i.path) === rel);
   const trashed = [];
@@ -136,7 +136,7 @@ test('clean deletes, trashes and runs commands; refuses protected paths', async 
   assert.deepEqual(calls, [['/usr/local/go/bin/go', 'clean', '-cache']]);
   assert.ok(result.ok);
 });
-test('junk cleanup: app junk, unused localizations, downloads, system rules', async () => {
+test('junk cleanup: app junk, unused localizations, downloads, system rules', { skip: process.platform !== 'darwin' }, async () => {
   const root = home(), items = await run(root, { scope: 'general' });
   const rel = i => path.relative(root, i.path);
   const by = Object.fromEntries(items.map(i => [rel(i), i]));

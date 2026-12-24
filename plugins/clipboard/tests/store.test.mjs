@@ -30,9 +30,13 @@ test('an image is kept by content hash with a thumbnail, and swept on delete', a
   const store = fresh(); await store.load();
   const incoming = path.join(store.incoming, 'incoming-1.png'); writeFileSync(incoming, PNG);
   const { entry } = await store.ingest({ image: incoming });
-  assert.equal(entry.kind, 'image'); assert.equal(entry.width, 2); assert.equal(entry.height, 2);
+  assert.equal(entry.kind, 'image');
   assert.ok(existsSync(path.join(store.blobs, `${entry.hash}.png`)));
-  assert.match(await store.thumbnail(entry), /^data:image\/jpeg;base64,/);
+  if (process.platform === 'darwin') {
+    // Dimensions and JPEG thumbnails rely on macOS /usr/bin/sips.
+    assert.equal(entry.width, 2); assert.equal(entry.height, 2);
+    assert.match(await store.thumbnail(entry), /^data:image\/jpeg;base64,/);
+  }
   await store.remove([entry.id]);
   assert.deepEqual(readdirSync(store.blobs), []);
 });
