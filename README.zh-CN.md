@@ -31,6 +31,13 @@ npm run pack -- --key /仓库外/key.pem
 npx medeo-plugin dev plugins/launcher   # 改动即重建并加载进运行中的 Medeo
 ```
 
+### 插件算谁的
+
+Medeo 按 `about.json` 里 `repository` 所属的 GitHub 账号显示开发者
+（`https://github.com/JunWeiUp/medeo-plugins/…` 显示 `JunWeiUp`）。Medeo 自己的插件在 `about.json` 里加
+`"official": true`，改为显示「Medeo 官方」；只有用官方密钥签名的包才认这个标记。两种插件都发布在
+同一个 npm 组织 `@medeo-plugin`。
+
 签名密钥不要提交进仓库。与已安装版本签名密钥不同的包会被视为另一个发布者。
 
 官方签名发布由本仓库（`JunWeiUp/medeo-plugins`）通过
