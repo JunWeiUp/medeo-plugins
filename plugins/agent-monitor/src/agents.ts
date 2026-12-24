@@ -381,12 +381,14 @@ async function scanClaudeSessions(home: string, now: number, stallMinutes: numbe
       const subTail = await readTail(sc.file, 16 * 1024);
       const subInfo = classifyClaudeTail(subTail, sc.mtimeMs, now, live, stallMinutes);
       const subId = path.basename(sc.file, '.jsonl');
+      const subTitle = cleanTitle(subInfo.title || subInfo.summary, subId);
+      const subSummary = subInfo.summary && cleanTitle(subInfo.summary, '') !== subTitle ? subInfo.summary : null;
       sessions.push({
         id: `claude:${id}:${subId}`,
         family: 'claude',
         appLabel: 'Claude',
         appName: 'Claude',
-        title: cleanTitle(subInfo.title || subInfo.summary, subId),
+        title: subTitle,
         project,
         cwd: subInfo.cwd ?? info.cwd,
         state: subInfo.state,
@@ -398,7 +400,7 @@ async function scanClaudeSessions(home: string, now: number, stallMinutes: numbe
         unread: subInfo.unread,
         parentId: sessionId,
         stepCount: subInfo.stepCount > 0 ? subInfo.stepCount : null,
-        summary: subInfo.summary && subInfo.summary !== subInfo.title ? subInfo.summary : null,
+        summary: subSummary,
       });
     }
   }

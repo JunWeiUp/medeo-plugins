@@ -239,13 +239,13 @@ test('computePopoverBounds centers panel horizontally under menu-bar icon across
     { x: -2560, y: -99, width: 2560, height: 1440, vx: -2560, vy: -99, vw: 2560, vh: 1440 },
   ];
 
-  // Primary display: icon clicked at x=900 -> centered at 900 - 468/2 = 666, right below 33px menu bar.
+  // Primary display: icon clicked at x=900 -> centered at 900 - 468/2 = 666, 4px below 33px menu bar.
   const b1 = computePopoverBounds({ x: 900, y: 16, screens }, 468, 544);
-  assert.deepEqual(b1, { x: 666, y: 33, width: 468, height: 544 });
+  assert.deepEqual(b1, { x: 666, y: 37, width: 468, height: 544 });
 
-  // Secondary display with negative coordinates: icon clicked at x=-803, y=-84 -> centered at -1037, y=-69.
+  // Secondary display with negative coordinates: icon clicked at x=-803, y=-84 -> centered at -1037, y=-65.
   const b2 = computePopoverBounds({ x: -803, y: -84, screens }, 468, 544);
-  assert.deepEqual(b2, { x: -1037, y: -69, width: 468, height: 544 });
+  assert.deepEqual(b2, { x: -1037, y: -65, width: 468, height: 544 });
 
   // Right-edge clamping when icon is near the far right corner of primary display.
   const bRight = computePopoverBounds({ x: 1495, y: 12, screens }, 468, 544);

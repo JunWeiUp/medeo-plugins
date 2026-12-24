@@ -26,6 +26,7 @@ export interface PopoverBounds {
 }
 
 const EDGE_MARGIN = 8;
+const MENU_BAR_GAP = 4;
 const DEFAULT_MENU_BAR_HEIGHT = 30;
 
 /** Finds the display containing `(x, y)`, falling back to nearest horizontal screen or primary. */
@@ -76,7 +77,7 @@ export function computePopoverBounds(
   const minX = screen.vx + EDGE_MARGIN;
   const maxX = screen.vx + screen.vw - width - EDGE_MARGIN;
   const x = Math.round(Math.min(Math.max(rawX, minX), Math.max(minX, maxX)));
-  const y = Math.round(menuBarBottom);
+  const y = Math.round(menuBarBottom + MENU_BAR_GAP);
 
   return { x, y, width: Math.round(width), height: Math.round(height) };
 }
