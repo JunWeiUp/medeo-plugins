@@ -621,7 +621,7 @@ const runSqliteJson = (dbPath: string, sql: string, timeout = 3000) =>
     });
   });
 
-function projectFromWorkspaceUris(raw: unknown): string | null {
+export function projectFromWorkspaceUris(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   let first = raw.trim();
   if (first.startsWith('[')) {
@@ -636,7 +636,21 @@ function projectFromWorkspaceUris(raw: unknown): string | null {
   return base && base !== '.' && base !== '/' ? base : null;
 }
 
-async function discoverAntigravityRoots(home: string): Promise<string[]> {
+export function cwdFromWorkspaceUris(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let first = raw.trim();
+  if (first.startsWith('[')) {
+    try {
+      const arr = JSON.parse(first);
+      if (Array.isArray(arr) && typeof arr[0] === 'string') first = arr[0];
+    } catch { /* use raw */ }
+  }
+  first = first.replace(/^file:\/\//i, '').replace(/\/+$/, '');
+  try { first = decodeURIComponent(first); } catch { /* ignore */ }
+  return path.isAbsolute(first) ? first : null;
+}
+
+export async function discoverAntigravityRoots(home: string): Promise<string[]> {
   const roots: string[] = [
     path.join(home, '.gemini', 'antigravity-cli'),
     path.join(home, '.gemini', 'antigravity'),
