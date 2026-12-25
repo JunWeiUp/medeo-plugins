@@ -32,6 +32,13 @@ npm run pack -- --key /path/outside/repo/key.pem
 npx medeo-plugin dev plugins/launcher   # rebuild on change and load into a running Medeo
 ```
 
+### Whose plugin it is
+
+Medeo shows a plugin under the GitHub account that owns `repository` in its `about.json`
+(`https://github.com/JunWeiUp/medeo-plugins/…` → `JunWeiUp`). One of Medeo's own adds `"official": true`
+there and is shown as "Medeo official" instead; the mark counts only in a package signed with the
+official key. Both kinds are published in the same npm organization, `@medeo-plugin`.
+
 Never commit signing keys. Packages signed with a different key than the installed copy are
 treated as a different publisher.
 

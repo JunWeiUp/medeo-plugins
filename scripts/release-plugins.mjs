@@ -114,6 +114,8 @@ function notes({ manifest, publisher, digest, item, sha256, size, zh }) {
   ].join('\n');
 }
 
+/** Medeo finds plugins by `medeo-plugin`; versions before that rule look for `medeo-official-plugin`, so both stay,
+ * whoever the plugin belongs to. What marks one of Medeo's own is `official` in its signed about.json. */
 export const KEYWORDS = ['medeo-plugin', 'medeo-official-plugin'];
 export const REGISTRY = 'https://registry.npmjs.org';
 export function npmName(slug) {
@@ -137,37 +139,40 @@ export const MAX_CARD = 1024 * 1024;
  * well under the 8 MiB Medeo reads, or every Medeo would fall back to downloading the package. */
 export const MAX_CARD_MEDIA = 4 * 1024 * 1024;
 /** What Medeo's plugin center shows without downloading the package: the signed
- * `_package.json` and, as base64, the files a card uses (icon, catalogs, README*.md) and, under
- * `media`, the README's screenshots so a detail page downloads nothing either.
+ * `_package.json` and, as base64, the files a card uses (icon, catalogs, README*.md), `about.json`
+ * (whose plugin it is) under `about` and, under `media`, the README's screenshots so a detail page
+ * downloads nothing either.
  * Medeo checks every file against the signed index, so npm cannot alter them. */
 export async function catalogCard(file) {
   const entries = unzip(await readFile(file));
   const signed = entries.get(INDEX_ENTRY)?.toString('utf8');
   if (!signed) throw Error('Package has no signed index');
   const { manifest } = JSON.parse(JSON.parse(signed).index);
-  // about.json stays out of the card: older Medeo reject a card with files they do not know.
   const shown = new Set([manifest.icon, ...Object.values(manifest.localization?.catalogs ?? {})].filter(Boolean));
   const files = {}, media = {};
   let mediaBytes = 0;
+  // `about` and `media` are fields of their own: Medeo before them reject a card whose `files` hold anything else, and ignore them.
+  const about = entries.get('about.json')?.toString('base64');
   for (const [name, data] of [...entries].sort(([a], [b]) => a.localeCompare(b))) {
     if (shown.has(name) || README.test(name)) files[name] = data.toString('base64');
-    // A separate field: Medeo before it reject a card whose `files` hold anything else, and ignore `media`.
     else if (MEDIA.test(name)) { media[name] = data.toString('base64'); mediaBytes += data.length; }
   }
   if (Buffer.byteLength(JSON.stringify({ signed, files })) > MAX_CARD) throw Error(`${manifest.id}: catalog card exceeds 1 MiB; shrink the README or icon`);
-  if (!mediaBytes) return { signed, files };
+  const card = { signed, files, ...(about ? { about } : {}) };
+  if (!mediaBytes) return card;
   if (mediaBytes > MAX_CARD_MEDIA) {
     console.warn(`${manifest.id}: screenshots exceed ${MAX_CARD_MEDIA >> 20} MiB; the detail page will download the package to show them`);
-    return { signed, files };
+    return card;
   }
-  return { signed, files, media };
+  return { ...card, media };
 }
 
 export function packageMetadata(item, catalog) {
   if (!parse(item.version)) throw Error('Release version must be x.y.z');
+  const official = catalog?.about ? JSON.parse(Buffer.from(catalog.about, 'base64').toString('utf8')).official === true : false;
   return {
     name: npmName(item.name), version: item.version,
-    description: `Official Medeo ${item.name} plugin (signed package)`,
+    description: official ? `Official Medeo ${item.name} plugin (signed package)` : `${item.name} plugin for Medeo (signed package)`,
     keywords: KEYWORDS, files: ['plugin.medeoplugin', 'src'],
     // `medeo.source` names the plugin project sources inside this package, so a
     // Medeo can pull them for its AI edit workspace; `repository.directory` is
@@ -179,7 +184,8 @@ export function packageMetadata(item, catalog) {
 }
 
 const sorted = value => JSON.stringify(Object.entries(value ?? {}).sort());
-const sameCard = (a, b) => a.signed === b?.signed && sorted(a.files) === sorted(b?.files) && sorted(a.media) === sorted(b?.media);
+// Cards published before `about` existed have none.
+const sameCard = (a, b) => a.signed === b?.signed && sorted(a.files) === sorted(b?.files) && sorted(a.media) === sorted(b?.media) && (a.about === undefined || a.about === b?.about);
 export function assertMetadata(actual, expected) {
   // Versions published before cards existed have none; a card that is present must be this package's.
   if (actual.medeo?.catalog !== undefined && expected.medeo.catalog && !sameCard(actual.medeo.catalog, expected.medeo.catalog))

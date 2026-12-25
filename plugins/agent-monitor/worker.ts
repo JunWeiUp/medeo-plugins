@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   appWindows,
-  capabilities,
   channel,
   config,
   definePlugin,
@@ -34,6 +33,7 @@ import {
 import { DEFAULT_LAUNCHER_LABELS, matchInspectTarget, searchLauncherItems, type LauncherLabels } from './src/launcher.ts';
 import { collectNetworkGuard, EMPTY_NETWORK } from './src/network.ts';
 import { collectProcesses, flattenGroupPids, type RawProcess } from './src/processes.ts';
+import { computePopoverBounds, type PointerSnapshot } from './src/popover-bounds.ts';
 import { collectRemoteHosts, probeRemoteHost } from './src/remote.ts';
 import { collectSchedules, toggleLaunchAgent } from './src/schedules.ts';
 import { collectUsage, EMPTY_USAGE, formatUsd } from './src/usage.ts';
@@ -43,11 +43,12 @@ const DASHBOARD_WIN = 'dashboard';
 const ISLAND_WIN = 'island';
 const SHORTCUT_OPEN = 'monitor.open';
 const SHORTCUT_ISLAND = 'monitor.island';
-const ISLAND_COMPACT = { width: 336, height: 42 };
-const ISLAND_EXPANDED = { width: 410, height: 396 };
+const TRAY_ICON = 'resources/trayTemplate.png';
+const POPOVER_SIZE = { width: 468, height: 544 };
 const DEEP_SCAN_INTERVAL_MS = 75_000;
 const ECO_REFRESH_INTERVAL_MS = 45_000;
 const NOTIFY_COOLDOWN_MS = 10 * 60_000;
+const BLUR_TOGGLE_DEBOUNCE_MS = 280;
 
 const home = os.homedir();
 let exited = false;
@@ -57,8 +58,14 @@ let lastDeepScan = 0;
 let lastEcoRefresh = 0;
 let lastTraySignature = '';
 let lastRawProcesses: RawProcess[] = [];
+let pendingOpenSettings = false;
+let lastPopoverBlurAt = 0;
+let lastTrayPointer: PointerSnapshot | null = null;
 let postQueue = Promise.resolve();
+let trayQueue = Promise.resolve();
 const notifiedAt = new Map<string, number>();
+/** Tracks the latest `updatedAt` timestamp the user has read for each session id. */
+const readMarks = new Map<string, number>();
 
 const emptySummary = (): SystemSummary => {
   const total = os.totalmem();
@@ -105,7 +112,11 @@ let snapshot: MonitorSnapshot = {
 };
 
 const post = (msg: ToWindow) => {
-  postQueue = postQueue.then(() => channel.post(msg)).catch(() => {});
+  if (exited) return;
+  postQueue = postQueue.then(() => {
+    if (exited) return;
+    return channel.post(msg);
+  }).catch(() => {});
 };
 
 const toast = (message: string, tone: 'info' | 'success' | 'warning' | 'danger' = 'info') => {
@@ -178,22 +189,56 @@ async function openInTerminal(cwd: string, command?: string): Promise<boolean> {
   return execOk('/usr/bin/osascript', ['-e', script], 5000);
 }
 
-// ------------------------------------------------------------------ Windows & Dynamic Island
+// ------------------------------------------------------------------ Windows & Menu-Bar Popover
 
-async function computeIslandBounds(expanded: boolean): Promise<{ x: number; y: number; width: number; height: number }> {
-  const size = expanded ? ISLAND_EXPANDED : ISLAND_COMPACT;
-  const info = await system.info().catch(() => null);
-  const display = info?.displays?.[0]?.bounds ?? { x: 0, y: 0, width: 1440, height: 900 };
-  const x = Math.round(display.x + (display.width - size.width) / 2);
-  // Sit right below macOS menu bar / notch so it remains unobstructed and draggable.
-  const y = Math.round(display.y + 34);
-  return { x, y, width: size.width, height: size.height };
+const JXA_POINTER_SCRIPT = [
+  'ObjC.import("AppKit");',
+  'const pt = $.NSEvent.mouseLocation;',
+  'const screens = $.NSScreen.screens;',
+  'const primaryH = screens.count > 0 ? screens.objectAtIndex(0).frame.size.height : 900;',
+  'const out = [];',
+  'for (let i = 0; i < screens.count; i++) {',
+  '  const s = screens.objectAtIndex(i);',
+  '  const f = s.frame; const v = s.visibleFrame;',
+  '  out.push({',
+  '    x: f.origin.x, y: primaryH - (f.origin.y + f.size.height), width: f.size.width, height: f.size.height,',
+  '    vx: v.origin.x, vy: primaryH - (v.origin.y + v.size.height), vw: v.size.width, vh: v.size.height,',
+  '  });',
+  '}',
+  'JSON.stringify({ x: pt.x, y: primaryH - pt.y, screens: out });',
+].join('\n');
+
+/** Reads macOS pointer + display frames via AppKit (zero TCC permissions required). */
+function queryMacPointerAndScreens(): Promise<PointerSnapshot | null> {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  return new Promise(resolve => {
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', JXA_POINTER_SCRIPT], { timeout: 1200 }, (err, stdout) => {
+      if (err || !stdout.trim()) return resolve(null);
+      try {
+        const parsed = JSON.parse(stdout.trim()) as PointerSnapshot;
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number' && Array.isArray(parsed.screens)) {
+          return resolve(parsed);
+        }
+      } catch { /* fall back to default placement */ }
+      resolve(null);
+    });
+  });
 }
 
-async function openDashboard(tab?: TabId, query?: string) {
+async function computePopoverHeight(): Promise<number> {
+  const info = await system.info().catch(() => null);
+  const display = info?.displays?.[0]?.bounds;
+  if (!display) return POPOVER_SIZE.height;
+  return Math.max(360, Math.min(POPOVER_SIZE.height, Math.round(display.height - 96)));
+}
+
+async function openDashboard(tab?: TabId, query?: string, openSettings = false) {
+  if (exited) return;
   if (tab) snapshot.activeTab = tab;
   if (query !== undefined) snapshot.focusFilter = query;
+  pendingOpenSettings = openSettings;
   const title = await t('plugin.name', {}, 'Agent Monitor');
+  if (exited) return;
   await appWindows.open({
     id: DASHBOARD_WIN,
     entry: 'ui/index.html',
@@ -206,54 +251,75 @@ async function openDashboard(tab?: TabId, query?: string) {
     post({ type: 'focus-tab', tab: snapshot.activeTab, query: snapshot.focusFilter });
   }
   post({ type: 'snapshot', snapshot });
-}
-
-async function setIslandExpanded(expanded: boolean) {
-  snapshot.islandExpanded = expanded;
-  if (snapshot.islandVisible) {
-    const bounds = await computeIslandBounds(expanded);
-    await capabilities.invoke('windows.setBounds', { id: ISLAND_WIN, bounds }).catch(() => {});
+  if (openSettings) {
+    post({ type: 'open-settings' });
   }
-  post({ type: 'island-state', expanded });
-  post({ type: 'snapshot', snapshot });
 }
 
-async function openIsland(expanded = false) {
+async function openIsland(fromTrayClick = false) {
+  if (exited) return;
   snapshot.islandVisible = true;
-  snapshot.islandExpanded = expanded;
-  const bounds = await computeIslandBounds(expanded);
-  const title = await t('island.title', {}, 'Agent Monitor Status');
+  snapshot.islandExpanded = true;
+
+  const [pointer, title] = await Promise.all([
+    queryMacPointerAndScreens(),
+    t('island.title', {}, 'Agent Monitor'),
+  ]);
+  if (exited) return;
+
+  if (fromTrayClick && pointer) {
+    lastTrayPointer = pointer;
+  }
+
+  // Center the popover horizontally underneath the clicked menu-bar icon.
+  // When summoned via global shortcut, reuse the last menu-bar icon anchor if known,
+  // or center beneath the active screen's menu bar.
+  const anchor = fromTrayClick ? pointer : (lastTrayPointer ?? pointer);
+  const bounds = computePopoverBounds(anchor, POPOVER_SIZE.width, POPOVER_SIZE.height, {
+    centerOnScreen: !fromTrayClick && !lastTrayPointer,
+  });
+  const height = bounds?.height ?? (await computePopoverHeight());
+  if (exited) return;
+
   await globalThis.medeoPlugin.invoke('windows.open', {
     id: ISLAND_WIN,
     entry: 'ui/island.html',
     title,
-    width: bounds.width,
-    height: bounds.height,
+    width: bounds?.width ?? POPOVER_SIZE.width,
+    height,
+    ...(bounds ? { bounds } : {}),
     panel: true,
-    bounds,
-    hide_on_blur: false,
-    focusable: false,
+    hide_on_blur: true,
+    focusable: true,
     transparent: true,
     movable: true,
     resizable: false,
   });
   post({ type: 'snapshot', snapshot });
-  void updateTray(true);
+  if (!snapshot.updatedAt) void runTelemetry(true);
 }
 
 async function hideIsland() {
+  if (exited) return;
   snapshot.islandVisible = false;
   snapshot.islandExpanded = false;
   await appWindows.hide(ISLAND_WIN).catch(() => {});
   post({ type: 'snapshot', snapshot });
-  void updateTray(true);
 }
 
-async function toggleIsland(explicit?: boolean) {
+async function toggleIsland(explicit?: boolean, fromTrayClick = false) {
+  if (exited) return;
   const list = await appWindows.list().catch(() => []);
+  if (exited) return;
   const currentlyVisible = list.some(w => w.id === ISLAND_WIN && w.visible);
+  // On macOS, clicking the menu-bar icon while the panel is open triggers blur-hide a moment
+  // before the tray click arrives. Suppress immediate reopen so the click acts as a clean toggle.
+  if (explicit === undefined && fromTrayClick && !currentlyVisible && Date.now() - lastPopoverBlurAt < BLUR_TOGGLE_DEBOUNCE_MS) {
+    snapshot.islandVisible = false;
+    return;
+  }
   const next = explicit !== undefined ? explicit : !currentlyVisible;
-  if (next) await openIsland(false);
+  if (next) await openIsland(fromTrayClick);
   else await hideIsland();
 }
 
@@ -276,34 +342,51 @@ function clampUtf8(input: string, maxBytes: number): string {
   return out + suffix;
 }
 
+/** Escape `&` in Electron menu item labels so it is never swallowed as an accelerator mnemonic. */
+function menuLabel(text: string): string {
+  return clampUtf8(text.replace(/&/g, '&&'), 80);
+}
+
 /** Sanitizes an id to satisfy platform-host `[a-zA-Z0-9._-]{1,80}` constraint. */
 function safeHostId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_+/g, '_').slice(0, 72);
   return cleaned || 'alert';
 }
 
-async function updateTray(force = false) {
-  if (exited) return;
-  const title = clampUtf8(buildTrayTitle(snapshot.system), 40);
-  const topAlerts = snapshot.alerts.slice(0, 3);
-  const signature = `${title}|${snapshot.islandVisible}|${topAlerts.map(a => a.id).join(',')}|${snapshot.network.country ?? ''}|${snapshot.network.ipv6Exposed}`;
-  if (!force && signature === lastTraySignature) return;
-  lastTraySignature = signature;
-
+async function updateTray(force = false, options?: { throwOnError?: boolean }): Promise<boolean> {
+  if (exited) return false;
+  const title = clampUtf8(buildTrayTitle(snapshot.system, { hasIcon: true }), 40);
   const s = snapshot.system;
+  const topAlerts = snapshot.alerts.slice(0, 3);
+  const signature = [
+    title,
+    formatUsd(s.todayCostUsd),
+    s.waitingCount,
+    s.runningCount,
+    topAlerts.map(a => a.id).join(','),
+    snapshot.network.country ?? '',
+    snapshot.network.ipv6Exposed ? '1' : '0',
+  ].join('|');
+  if (!force && signature === lastTraySignature) return true;
+
+  // Left click on the menu-bar icon toggles the unified Popover panel;
+  // right click opens this concise native context menu (including Quit).
   const items: TrayItem[] = [
     {
+      id: 'tray.popover',
+      title: menuLabel(await t('tray.popover', {}, 'Show / Hide Quick Panel')),
+    },
+    {
       id: 'tray.open',
-      title: clampUtf8(await t('tray.summary', {
+      title: menuLabel(await t('tray.open', {}, 'Open Agent Monitor')),
+    },
+    {
+      id: 'tray.summary',
+      title: menuLabel(await t('tray.summary', {
         cost: formatUsd(s.todayCostUsd),
         waiting: s.waitingCount,
         running: s.runningCount,
-      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`), 80),
-    },
-    {
-      id: 'tray.island',
-      title: clampUtf8(await t('tray.island', {}, 'Floating Status Bar'), 80),
-      checked: snapshot.islandVisible,
+      }, `Today ${formatUsd(s.todayCostUsd)} · ${s.waitingCount} waiting · ${s.runningCount} active`)),
     },
     { separator: true },
   ];
@@ -311,30 +394,89 @@ async function updateTray(force = false) {
   if (topAlerts.length > 0) {
     for (let i = 0; i < topAlerts.length; i++) {
       const a = topAlerts[i];
+      const alertText = a.titleKey ? await t(a.titleKey, a.params ?? {}, a.title) : a.title;
       items.push({
         id: `tray.alert.${i}`,
-        title: clampUtf8(`${a.severity === 'danger' ? '● ' : '○ '}${a.title}`, 80),
+        title: menuLabel(`${a.severity === 'danger' ? '● ' : '○ '}${alertText}`),
       });
     }
     items.push({ separator: true });
   }
 
   items.push(
-    { id: 'tray.refresh', title: clampUtf8(await t('tray.refresh', {}, 'Refresh Telemetry'), 80) },
+    { id: 'tray.refresh', title: menuLabel(await t('tray.refresh', {}, 'Refresh Telemetry')) },
+    { id: 'tray.clean', title: menuLabel(await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)')) },
+    { id: 'tray.record', title: menuLabel(await t('tray.record', {}, 'Record Issue (Screenshot)')) },
     { separator: true },
-    { id: 'tray.clean', title: clampUtf8(await t('tray.clean', {}, 'Clean Agent Caches (Mac Cleaner)'), 80) },
-    { id: 'tray.record', title: clampUtf8(await t('tray.record', {}, 'Record Issue (Screenshot)'), 80) },
+    { id: 'tray.settings', title: menuLabel(await t('tray.settings', {}, 'Settings…')) },
+    { separator: true },
+    { id: 'tray.quit', title: menuLabel(await t('tray.quit', {}, 'Quit Agent Monitor')) },
   );
 
-  await tray.set(title, items).catch(() => {});
+  if (exited) return false;
+  try {
+    await tray.set(title, items, { icon: TRAY_ICON, click: 'tray.popover' });
+    if (!exited) lastTraySignature = signature;
+    return true;
+  } catch (err) {
+    if (options?.throwOnError) throw err;
+    return false;
+  }
 }
 
-async function handleTrayEvents() {
+async function mountTrayWithRetry() {
+  for (let attempt = 0; attempt < 20 && !exited; attempt++) {
+    await pause(attempt ? 1000 : 50);
+    if (exited) return;
+    try {
+      if (await updateTray(true, { throwOnError: true })) return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/denied|invalid|unsupported/.test(msg)) return;
+    }
+  }
+}
+
+/** Stop polling, close windows, release shortcuts and tray, then exit cleanly. */
+async function quitAgentMonitor() {
+  if (exited) return;
+  exited = true;
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  pendingOpenSettings = false;
+  snapshot.islandVisible = false;
+  snapshot.islandExpanded = false;
+  // Attempt every cleanup even if one platform permission has been revoked.
+  const results = await Promise.allSettled([
+    appWindows.close(DASHBOARD_WIN),
+    appWindows.close(ISLAND_WIN),
+    shortcuts.unregister(SHORTCUT_OPEN),
+    shortcuts.unregister(SHORTCUT_ISLAND),
+    tray.remove(),
+  ]);
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      const msg = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      if (!/resource_missing/.test(msg)) console.error('agent-monitor quit cleanup failed:', result.reason);
+    }
+  }
+  // Host observes a normal exit, stops this instance via instance_quit, keeps user preferences,
+  // and refreshes the Plugin Center. Reopening starts a fresh worker.
+  process.exit(0);
+}
+
+async function processTrayEvents() {
+  if (exited) return;
   const pressed = (await tray.events().catch(() => [])) as { id?: string }[];
   for (const ev of pressed) {
+    if (exited) return;
     const id = ev?.id ?? '';
-    if (id === 'tray.open') await openDashboard();
-    else if (id === 'tray.island') await toggleIsland();
+    if (id === 'tray.quit') { await quitAgentMonitor(); return; }
+    if (id === 'tray.popover') await toggleIsland(undefined, true);
+    else if (id === 'tray.open' || id === 'tray.summary') await openDashboard();
+    else if (id === 'tray.settings') await openDashboard(undefined, undefined, true);
     else if (id === 'tray.refresh') void runTelemetry(true);
     else if (id === 'tray.clean') {
       const cat = snapshot.disk.agents.find(a => a.cleanerCategory)?.cleanerCategory ?? 'antigravity';
@@ -349,6 +491,11 @@ async function handleTrayEvents() {
   }
 }
 
+function handleTrayEvents() {
+  if (exited) return;
+  trayQueue = trayQueue.then(processTrayEvents).catch(() => {});
+}
+
 // ------------------------------------------------------------------ Telemetry Loop
 
 async function loadSettings(): Promise<Settings> {
@@ -357,7 +504,7 @@ async function loadSettings(): Promise<Settings> {
 }
 
 function maybeNotifyAlerts() {
-  if (!snapshot.settings.notifyWaiting) return;
+  if (exited || !snapshot.settings.notifyWaiting) return;
   const now = Date.now();
   for (const alert of snapshot.alerts) {
     if (alert.severity !== 'danger' && alert.kind !== 'waiting-session') continue;
@@ -392,7 +539,7 @@ async function runTelemetry(deep = false): Promise<void> {
       lastRawProcesses = raw;
       const pidMap = flattenGroupPids(groups);
 
-      const [sessions, net, usage, eco] = await Promise.all([
+      const [rawSessions, net, usage, eco] = await Promise.all([
         collectSessions({
           home,
           now,
@@ -418,7 +565,7 @@ async function runTelemetry(deep = false): Promise<void> {
 
       if (needDeep) {
         const activeCwds = [
-          ...sessions.map(s => s.cwd).filter((c): c is string => Boolean(c)),
+          ...rawSessions.map(s => s.cwd).filter((c): c is string => Boolean(c)),
           ...groups.flatMap(g => g.roots.map(r => r.cwd)).filter((c): c is string => Boolean(c)),
         ];
         [disk, schedules, remotes] = await Promise.all([
@@ -434,6 +581,10 @@ async function runTelemetry(deep = false): Promise<void> {
         lastDeepScan = now;
       }
 
+      const sessions = rawSessions.map(s => {
+        const markedAt = readMarks.get(s.id);
+        return markedAt !== undefined && s.updatedAt <= markedAt ? { ...s, unread: false } : s;
+      });
       const alerts = evaluateAlerts(sessions, groups, net, disk, snapshot.settings);
       const totalMem = os.totalmem();
       const freeMem = os.freemem();
@@ -441,6 +592,8 @@ async function runTelemetry(deep = false): Promise<void> {
       const agentCpuTotal = Math.round(groups.reduce((acc, g) => acc + g.totalCpu, 0) * 10) / 10;
       const agentMemBytes = groups.reduce((acc, g) => acc + g.totalRssKb * 1024, 0);
       const agentProcessCount = groups.reduce((acc, g) => acc + g.processCount, 0);
+
+      if (exited) return;
 
       snapshot = {
         ...snapshot,
@@ -490,9 +643,15 @@ async function runTelemetry(deep = false): Promise<void> {
 }
 
 function restartPolling() {
-  if (pollTimer) clearInterval(pollTimer);
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (exited) return;
   const ms = Math.max(3, snapshot.settings.pollIntervalSec) * 1000;
-  pollTimer = setInterval(() => { void runTelemetry(false); }, ms);
+  pollTimer = setInterval(() => {
+    if (!exited) void runTelemetry(false);
+  }, ms);
 }
 
 // ------------------------------------------------------------------ Cross-Plugin & Action Helpers
@@ -524,7 +683,7 @@ async function safeKillProcess(pid: number, force = false) {
   try {
     process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
     toast(await t('toast.killed', { pid, sig: force ? 'SIGKILL' : 'SIGTERM' }, `Sent ${force ? 'SIGKILL' : 'SIGTERM'} to PID ${pid}`), 'success');
-    setTimeout(() => void runTelemetry(false), 700);
+    setTimeout(() => { if (!exited) void runTelemetry(false); }, 700);
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'danger');
   }
@@ -633,6 +792,10 @@ async function handleWindowMessage(msg: FromWindow) {
   switch (msg.type) {
     case 'hello':
       post({ type: 'snapshot', snapshot });
+      if (msg.page === 'dashboard' && pendingOpenSettings) {
+        pendingOpenSettings = false;
+        post({ type: 'open-settings' });
+      }
       if (!snapshot.updatedAt) void runTelemetry(true);
       break;
     case 'refresh':
@@ -645,9 +808,46 @@ async function handleWindowMessage(msg: FromWindow) {
       await toggleIsland(msg.visible);
       break;
     case 'island-expand':
-      await setIslandExpanded(msg.expanded);
+      break;
+    case 'popover-blur':
+      lastPopoverBlurAt = Date.now();
+      snapshot.islandVisible = false;
+      break;
+    case 'hide-popover':
+      await hideIsland();
+      break;
+    case 'mark-read': {
+      const target = snapshot.sessions.find(s => s.id === msg.id);
+      if (target) {
+        readMarks.set(target.id, target.updatedAt);
+        snapshot = {
+          ...snapshot,
+          sessions: snapshot.sessions.map(s => (s.id === target.id ? { ...s, unread: false } : s)),
+        };
+        post({ type: 'snapshot', snapshot });
+      }
+      break;
+    }
+    case 'mark-all-read': {
+      for (const s of snapshot.sessions) {
+        if (s.unread) readMarks.set(s.id, s.updatedAt);
+      }
+      snapshot = {
+        ...snapshot,
+        sessions: snapshot.sessions.map(s => (s.unread ? { ...s, unread: false } : s)),
+      };
+      post({ type: 'snapshot', snapshot });
+      break;
+    }
+    case 'open-settings-panel':
+      await hideIsland();
+      await openDashboard(undefined, undefined, true);
+      break;
+    case 'quit-plugin':
+      await quitAgentMonitor();
       break;
     case 'open-dashboard':
+      await hideIsland();
       await openDashboard(msg.tab, msg.query);
       break;
     case 'focus-app':
@@ -748,6 +948,15 @@ async function registerShortcutsWithRetry() {
 export const { activate, deactivate } = definePlugin({
   activate(context) {
     exited = false;
+    lastTraySignature = '';
+    pendingOpenSettings = false;
+    lastPopoverBlurAt = 0;
+    lastTrayPointer = null;
+    readMarks.clear();
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
 
     context.commands.register('monitor.open', async () => {
       await openDashboard();
@@ -801,19 +1010,30 @@ export const { activate, deactivate } = definePlugin({
     });
 
     context.subscriptions.push({
-      dispose: events.onSignal('tray', () => { void handleTrayEvents(); }),
+      dispose: events.onSignal('tray', () => { handleTrayEvents(); }),
     });
 
     context.subscriptions.push({
       dispose: events.onSignal('shortcuts', async () => {
+        if (exited) return;
         const pressed = (await shortcuts.events().catch(() => [])) as { id?: string }[];
+        if (exited) return;
         if (pressed.some(e => e.id === SHORTCUT_OPEN)) await openDashboard();
         if (pressed.some(e => e.id === SHORTCUT_ISLAND)) await toggleIsland();
       }),
     });
 
     context.subscriptions.push({
+      dispose: events.onSignal('permissions', () => {
+        if (exited) return;
+        void registerShortcutsWithRetry();
+        void updateTray(true);
+      }),
+    });
+
+    context.subscriptions.push({
       dispose: config.onDidChange(values => {
+        if (exited) return;
         snapshot.settings = normalizeSettings(values);
         restartPolling();
         void runTelemetry(true);
@@ -821,17 +1041,23 @@ export const { activate, deactivate } = definePlugin({
     });
 
     context.subscriptions.push({
-      dispose: i18n.onDidChangeLocale(() => { void updateTray(true); }),
+      dispose: i18n.onDidChangeLocale(() => {
+        if (exited) return;
+        void updateTray(true);
+      }),
     });
 
-    // Defer platform calls slightly so Host finishes activation handshake before tray/shortcuts/island mount.
+    // Mount the menu-bar icon and global shortcuts immediately (with retry while Host finishes
+    // activation handshake), without waiting for the initial deep telemetry/network/disk scan.
+    void mountTrayWithRetry();
+    void registerShortcutsWithRetry();
     void (async () => {
       snapshot.settings = await loadSettings();
+      if (exited) return;
       restartPolling();
       await runTelemetry(true);
-      void registerShortcutsWithRetry();
       if (!exited && snapshot.settings.showIslandOnStartup) {
-        await openIsland(false).catch(() => {});
+        await openIsland().catch(() => {});
       }
       // Keep lastRawProcesses referenced for active SSH reconciliation.
       void lastRawProcesses;
@@ -839,6 +1065,7 @@ export const { activate, deactivate } = definePlugin({
   },
   deactivate() {
     exited = true;
+    pendingOpenSettings = false;
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
