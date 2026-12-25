@@ -280,6 +280,7 @@ test('OfflinePagesServer: Extension CORS/PNA upload + zero-unpack Range 206 repl
       headers: {
         Origin: extOrigin,
         'Content-Type': 'application/vnd.medeo.web',
+        'X-Medeo-Client': 'medeo-extension',
         'X-Archive-Title': encodeURIComponent('Upload Demo'),
         'X-Archive-Url': encodeURIComponent('https://example.com/'),
       },
@@ -289,6 +290,16 @@ test('OfflinePagesServer: Extension CORS/PNA upload + zero-unpack Range 206 repl
     const uploadJson = await upload.json();
     assert.equal(uploadJson.ok, true);
     assert.equal(savedEvents.length, 1);
+
+    // Unauthenticated listing endpoint must not be exposed; POST without X-Medeo-Client is rejected.
+    const listRes = await fetch(`${origin}/v1/archives`, { headers: { Origin: extOrigin } });
+    assert.equal(listRes.status, 404);
+    const noClientHeader = await fetch(`${origin}/v1/archives`, {
+      method: 'POST',
+      headers: { Origin: extOrigin, 'Content-Type': 'application/vnd.medeo.web' },
+      body: bytes,
+    });
+    assert.equal(noClientHeader.status, 403);
 
     const rec = await store.get(uploadJson.archive.id);
     assert.ok(rec);
@@ -349,8 +360,96 @@ test('OfflinePagesServer: isolated <sessionId>.localhost origin, tracker stubbin
 
     const unknownRes = await httpGetWithHost(port, '/', `deadbeef0000.localhost:${port}`);
     assert.equal(unknownRes.status, 404);
+
+    // Direct 127.0.0.1 requests without session/token/referer/cookie must never leak mounted archives.
+    const unauthDirect = await httpGetWithHost(port, '/', `127.0.0.1:${port}`);
+    assert.equal(unauthDirect.status, 404);
+    const unauthAsset = await httpGetWithHost(port, '/assets/style.css', `127.0.0.1:${port}`);
+    assert.equal(unauthAsset.status, 404);
   } finally {
     await server.stop();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('OfflinePagesServer: releases idle file handles, reopens transparently, and refreshes stale files', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'medeo-offline-handles-'));
+  const store = new ArchiveStore(tmpDir);
+  const server = new OfflinePagesServer(store, {}, [0], { maxOpenReaders: 1, readerIdleMs: 60 });
+
+  try {
+    const f1 = path.join(tmpDir, 'one.medeoweb');
+    const f2 = path.join(tmpDir, 'two.medeoweb');
+    writeFileSync(
+      f1,
+      buildSyntheticMedeoWeb('https://example.com/one', 'One', [
+        { path: '/index.html', mimeType: 'text/html; charset=utf-8', data: '<html><body>V1</body></html>' },
+      ]),
+    );
+    writeFileSync(
+      f2,
+      buildSyntheticMedeoWeb('https://example.com/two', 'Two', [
+        { path: '/index.html', mimeType: 'text/html; charset=utf-8', data: '<html><body>TWO</body></html>' },
+      ]),
+    );
+
+    const { port } = await server.start();
+    const s1 = await server.mountFile(f1);
+    assert.equal(server.openReaderCount, 1);
+
+    // Mounting a second file evicts the first OS file handle under maxOpenReaders=1.
+    const s2 = await server.mountFile(f2);
+    assert.equal(server.openReaderCount, 1);
+
+    // Session 1 still works transparently after its reader was evicted.
+    const s1Res = await httpGetWithHost(port, '/one', `${s1.sessionId}.localhost:${port}`, { Accept: 'text/html' });
+    assert.equal(s1Res.status, 200);
+    assert.match(s1Res.text, /V1/);
+
+    // Idle sweep closes OS file handles so files are never kept locked on disk.
+    await new Promise((r) => setTimeout(r, 90));
+    await server.closeIdleReaders();
+    assert.equal(server.openReaderCount, 0);
+
+    // Replacing file 1 on disk invalidates the cached session on next mountFile.
+    await new Promise((r) => setTimeout(r, 20));
+    writeFileSync(
+      f1,
+      buildSyntheticMedeoWeb('https://example.com/one', 'One Updated', [
+        { path: '/index.html', mimeType: 'text/html; charset=utf-8', data: '<html><body>V2-UPDATED</body></html>' },
+      ]),
+    );
+    const s1Updated = await server.mountFile(f1);
+    assert.notEqual(s1Updated.sessionId, s1.sessionId);
+    const s1NewRes = await httpGetWithHost(port, '/one', `${s1Updated.sessionId}.localhost:${port}`, {
+      Accept: 'text/html',
+    });
+    assert.equal(s1NewRes.status, 200);
+    assert.match(s1NewRes.text, /V2-UPDATED/);
+    assert.ok(s2.sessionId);
+  } finally {
+    await server.stop();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('ArchiveFileReader rejects oversized manifest headers before allocating memory', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'medeo-offline-oversize-'));
+  try {
+    const badPath = path.join(tmpDir, 'oversize.medeoweb');
+    const hdr = Buffer.alloc(48);
+    Buffer.from('PPBN', 'ascii').copy(hdr, 0);
+    hdr.writeUInt16LE(1, 4);
+    hdr.writeUInt16LE(0x0001, 6);
+    hdr.writeUInt32LE(48, 8);
+    hdr.writeUInt32LE(1, 12);
+    const hugeLen = 64n * 1024n * 1024n; // 64 MiB > 32 MiB cap
+    hdr.writeBigUInt64LE(hugeLen, 32);
+    hdr.writeBigUInt64LE(48n + hugeLen, 40);
+    writeFileSync(badPath, hdr);
+
+    await assert.rejects(() => ArchiveFileReader.open(badPath), /maximum allowed size/i);
+  } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });

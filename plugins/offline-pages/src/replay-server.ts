@@ -1,12 +1,17 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { ArchiveFileReader } from './archive-reader.ts';
 import type { ArchiveStore, SavedArchiveRecord } from './archive-store.ts';
 
 export const REPLAY_PORT_POOL = [47321, 47322, 47323, 47324] as const;
+const DEFAULT_MAX_SESSIONS = 32;
+const DEFAULT_MAX_OPEN_READERS = 4;
+const DEFAULT_READER_IDLE_MS = 30_000;
+const MEDEO_ARCHIVE_CONTENT_TYPE = 'application/vnd.medeo.web';
+const MEDEO_CLIENT_HEADER = 'medeo-extension';
 
 // Offline-only replay CSP (mirrors html-review PR #161 sandbox policy):
 // allows same-origin archive assets + data:/blob: while blocking all outbound network calls.
@@ -57,8 +62,21 @@ export interface ReplaySession {
 }
 
 interface ActiveSession extends ReplaySession {
-  reader: ArchiveFileReader;
+  mtimeMs: number;
+  fileSize: number;
+  reader: ArchiveFileReader | null;
+  openingReader: Promise<ArchiveFileReader> | null;
+  inFlightReads: number;
   lastUsedAt: number;
+}
+
+export interface OfflinePagesServerOptions {
+  /** Maximum number of replay sessions kept in memory before LRU eviction (default 32). */
+  maxSessions?: number;
+  /** Maximum number of ArchiveFileReader OS file handles kept open concurrently (default 4). */
+  maxOpenReaders?: number;
+  /** Close idle OS file handles after this duration so Windows never keeps .medeoweb files locked (default 30s). */
+  readerIdleMs?: number;
 }
 
 export interface AssetsSyncResult {
@@ -97,6 +115,13 @@ function applyCors(req: IncomingMessage, res: ServerResponse): boolean {
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
   return true;
+}
+
+function isValidExtensionUploadRequest(req: IncomingMessage): boolean {
+  const client = typeof req.headers['x-medeo-client'] === 'string' ? req.headers['x-medeo-client'].trim() : '';
+  if (client !== MEDEO_CLIENT_HEADER) return false;
+  const contentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].toLowerCase() : '';
+  return contentType === MEDEO_ARCHIVE_CONTENT_TYPE || contentType.startsWith(`${MEDEO_ARCHIVE_CONTENT_TYPE};`);
 }
 
 function parseByteRange(header: string, totalSize: number): { start: number; end: number } | 'invalid' {
@@ -143,15 +168,23 @@ export class OfflinePagesServer {
   private readonly store: ArchiveStore;
   private readonly callbacks: ServerCallbacks;
   private readonly ports: readonly number[];
+  private readonly maxSessions: number;
+  private readonly maxOpenReaders: number;
+  private readonly readerIdleMs: number;
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     store: ArchiveStore,
     callbacks: ServerCallbacks = {},
     ports: readonly number[] = REPLAY_PORT_POOL,
+    options: OfflinePagesServerOptions = {},
   ) {
     this.store = store;
     this.callbacks = callbacks;
     this.ports = ports;
+    this.maxSessions = Math.max(1, options.maxSessions ?? DEFAULT_MAX_SESSIONS);
+    this.maxOpenReaders = Math.max(1, options.maxOpenReaders ?? DEFAULT_MAX_OPEN_READERS);
+    this.readerIdleMs = Math.max(50, options.readerIdleMs ?? DEFAULT_READER_IDLE_MS);
   }
 
   get port(): number | null {
@@ -160,6 +193,86 @@ export class OfflinePagesServer {
 
   get origin(): string | null {
     return this.boundPort ? `http://127.0.0.1:${this.boundPort}` : null;
+  }
+
+  /** Exposed for diagnostics and tests: number of currently open OS file handles. */
+  get openReaderCount(): number {
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.reader) count++;
+    }
+    return count;
+  }
+
+  private startSweepTimer(): void {
+    if (this.sweepTimer) return;
+    const intervalMs = Math.max(50, Math.min(this.readerIdleMs, 15_000));
+    this.sweepTimer = setInterval(() => {
+      void this.closeIdleReaders();
+    }, intervalMs);
+    this.sweepTimer.unref?.();
+  }
+
+  private async closeSessionReader(session: ActiveSession): Promise<void> {
+    const reader = session.reader;
+    if (!reader) return;
+    session.reader = null;
+    await reader.close().catch(() => {});
+  }
+
+  /** Release idle file handles without invalidating live replay session IDs. */
+  async closeIdleReaders(now = Date.now()): Promise<void> {
+    const toClose: ActiveSession[] = [];
+    for (const session of this.sessions.values()) {
+      if (session.reader && session.inFlightReads === 0 && now - session.lastUsedAt >= this.readerIdleMs) {
+        toClose.push(session);
+      }
+    }
+    await Promise.all(toClose.map((session) => this.closeSessionReader(session)));
+  }
+
+  private async evictExcessOpenReaders(keepSessionId?: string): Promise<void> {
+    const openSessions = [...this.sessions.values()]
+      .filter((s) => s.reader && s.inFlightReads === 0 && s.sessionId !== keepSessionId)
+      .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+    let openCount = this.openReaderCount;
+    for (const victim of openSessions) {
+      if (openCount <= this.maxOpenReaders) break;
+      await this.closeSessionReader(victim);
+      openCount--;
+    }
+  }
+
+  private async evictExcessSessions(): Promise<void> {
+    if (this.sessions.size < this.maxSessions) return;
+    const ordered = [...this.sessions.values()].sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+    for (const victim of ordered) {
+      if (this.sessions.size < this.maxSessions) break;
+      if (victim.inFlightReads > 0) continue;
+      this.sessions.delete(victim.sessionId);
+      await this.closeSessionReader(victim);
+    }
+  }
+
+  private async acquireSessionReader(session: ActiveSession): Promise<ArchiveFileReader> {
+    session.lastUsedAt = Date.now();
+    if (session.reader) return session.reader;
+    if (session.openingReader) return session.openingReader;
+    const pending = (async () => {
+      const fileInfo = await stat(session.filePath);
+      const reader = await ArchiveFileReader.open(session.filePath);
+      session.mtimeMs = fileInfo.mtimeMs;
+      session.fileSize = fileInfo.size;
+      session.reader = reader;
+      await this.evictExcessOpenReaders(session.sessionId);
+      return reader;
+    })();
+    session.openingReader = pending;
+    try {
+      return await pending;
+    } finally {
+      if (session.openingReader === pending) session.openingReader = null;
+    }
   }
 
   async start(): Promise<{ port: number; origin: string }> {
@@ -198,6 +311,7 @@ export class OfflinePagesServer {
         const actualPort = typeof addr === 'object' && addr ? addr.port : candidatePort;
         this.server = server;
         this.boundPort = actualPort;
+        this.startSweepTimer();
         return { port: actualPort, origin: `http://127.0.0.1:${actualPort}` };
       } catch (err) {
         lastError = err;
@@ -207,8 +321,12 @@ export class OfflinePagesServer {
   }
 
   async stop(): Promise<void> {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
     for (const session of this.sessions.values()) {
-      await session.reader.close().catch(() => {});
+      await this.closeSessionReader(session);
     }
     this.sessions.clear();
     if (!this.server) return;
@@ -222,23 +340,30 @@ export class OfflinePagesServer {
   async mountFile(filePath: string, opts: { archiveId?: string; title?: string } = {}): Promise<ReplaySession> {
     if (!this.origin) await this.start();
     const resolved = path.resolve(filePath);
+    const fileInfo = await stat(resolved);
 
-    // Reuse an existing open replay session for the same file path.
-    for (const existing of this.sessions.values()) {
+    // Reuse an existing open replay session only when the file on disk is unchanged.
+    for (const [id, existing] of this.sessions.entries()) {
       if (existing.filePath === resolved) {
-        existing.lastUsedAt = Date.now();
-        return {
-          sessionId: existing.sessionId,
-          token: existing.token,
-          title: existing.title,
-          url: existing.url,
-          filePath: existing.filePath,
-          replayUrl: existing.replayUrl,
-          archiveId: existing.archiveId,
-        };
+        if (existing.mtimeMs === fileInfo.mtimeMs && existing.fileSize === fileInfo.size) {
+          existing.lastUsedAt = Date.now();
+          return {
+            sessionId: existing.sessionId,
+            token: existing.token,
+            title: existing.title,
+            url: existing.url,
+            filePath: existing.filePath,
+            replayUrl: existing.replayUrl,
+            archiveId: existing.archiveId,
+          };
+        }
+        // File was replaced/updated on disk: discard stale session and reopen cleanly.
+        this.sessions.delete(id);
+        await this.closeSessionReader(existing);
       }
     }
 
+    await this.evictExcessSessions();
     const reader = await ArchiveFileReader.open(resolved);
     const sessionId = randomBytes(6).toString('hex');
     const token = randomBytes(12).toString('hex');
@@ -258,10 +383,15 @@ export class OfflinePagesServer {
       filePath: resolved,
       replayUrl,
       archiveId: opts.archiveId,
+      mtimeMs: fileInfo.mtimeMs,
+      fileSize: fileInfo.size,
       reader,
+      openingReader: null,
+      inFlightReads: 0,
       lastUsedAt: Date.now(),
     };
     this.sessions.set(sessionId, session);
+    await this.evictExcessOpenReaders(sessionId);
     return {
       sessionId,
       token,
@@ -278,7 +408,7 @@ export class OfflinePagesServer {
     for (const [id, session] of this.sessions.entries()) {
       if (session.filePath === resolved) {
         this.sessions.delete(id);
-        await session.reader.close().catch(() => {});
+        await this.closeSessionReader(session);
       }
     }
   }
@@ -297,7 +427,7 @@ export class OfflinePagesServer {
     if (subMatch && (method === 'GET' || method === 'HEAD')) {
       const session = this.sessions.get(subMatch[1].toLowerCase());
       if (session) {
-        await this.handleReplay(req, res, session.sessionId, session.token, pathname, search);
+        await this.handleReplay(req, res, session.sessionId, session.token, pathname, search, false);
         return;
       }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -326,21 +456,11 @@ export class OfflinePagesServer {
         });
         return;
       }
-      if (pathname === '/v1/archives' && method === 'GET') {
-        const records = await this.store.list();
-        writeJson(res, 200, {
-          archives: records.map((r) => ({
-            id: r.id,
-            title: r.title,
-            url: r.url,
-            fileSize: r.fileSize,
-            fileCount: r.fileCount,
-            savedAt: r.savedAt,
-          })),
-        });
-        return;
-      }
       if (pathname === '/v1/archives' && method === 'POST') {
+        if (!isValidExtensionUploadRequest(req)) {
+          writeJson(res, 403, { error: 'Client authentication header required' });
+          return;
+        }
         await this.handleArchiveUpload(req, res);
         return;
       }
@@ -352,18 +472,18 @@ export class OfflinePagesServer {
     const replayMatch = /^\/r\/([a-f0-9]+)\/([a-f0-9]+)(\/.*)?$/i.exec(pathname);
     if (replayMatch && (method === 'GET' || method === 'HEAD')) {
       const [, sessionId, token, subPath] = replayMatch;
-      await this.handleReplay(req, res, sessionId, token, subPath || '/', search);
+      await this.handleReplay(req, res, sessionId, token, subPath || '/', search, true);
       return;
     }
 
-    // Fallback for root-absolute subresource requests on legacy /r/<sid>/<tok>/ URLs
+    // Authenticated fallback for root-absolute subresource requests on legacy /r/<sid>/<tok>/ URLs only.
     if (method === 'GET' || method === 'HEAD') {
       if (req.headers.referer) {
         try {
           const ref = new URL(req.headers.referer);
           const refMatch = /^\/r\/([a-f0-9]+)\/([a-f0-9]+)(\/|$)/i.exec(ref.pathname);
           if (refMatch) {
-            await this.handleReplay(req, res, refMatch[1], refMatch[2], pathname, search);
+            await this.handleReplay(req, res, refMatch[1], refMatch[2], pathname, search, true);
             return;
           }
         } catch { /* ignore invalid referer */ }
@@ -373,17 +493,10 @@ export class OfflinePagesServer {
         const cookieMatch = /(?:^|;\s*)medeo_replay=([a-f0-9]+)\.([a-f0-9]+)/i.exec(cookieHeader);
         if (cookieMatch) {
           const session = this.sessions.get(cookieMatch[1]);
-          if (session && session.token === cookieMatch[2] && session.reader.resolveEntry(pathname, search)) {
-            await this.handleReplay(req, res, session.sessionId, session.token, pathname, search);
+          if (session && session.token === cookieMatch[2]) {
+            await this.handleReplay(req, res, session.sessionId, session.token, pathname, search, true);
             return;
           }
-        }
-      }
-      const ordered = [...this.sessions.values()].sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-      for (const session of ordered) {
-        if (session.reader.resolveEntry(pathname, search)) {
-          await this.handleReplay(req, res, session.sessionId, session.token, pathname, search);
-          return;
         }
       }
     }
@@ -463,6 +576,7 @@ export class OfflinePagesServer {
     token: string,
     subPath: string,
     search = '',
+    legacyRoute = false,
   ): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session || session.token !== token) {
@@ -471,77 +585,93 @@ export class OfflinePagesServer {
       return;
     }
     session.lastUsedAt = Date.now();
-
-    let entry = session.reader.resolveEntry(subPath, search);
-    // SPA route fallback: if a document navigation misses a specific sub-route (e.g. /features),
-    // serve the archive's entry HTML so the client router matches the original pathname.
-    if (!entry) {
-      const accept = typeof req.headers.accept === 'string' ? req.headers.accept : '';
-      const hasFileExt = /\.[a-z0-9]{1,8}$/i.test(subPath);
-      if (!hasFileExt && accept.includes('text/html')) {
-        entry = session.reader.resolveRootEntry();
+    session.inFlightReads++;
+    try {
+      let reader: ArchiveFileReader;
+      try {
+        reader = await this.acquireSessionReader(session);
+      } catch {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Offline archive file unavailable');
+        return;
       }
-    }
-    if (!entry) {
-      // Silently stub missing analytics/telemetry beacons so they never throw or stall replay.
-      if (TRACKER_PATH_PATTERN.test(subPath)) {
-        const isScript =
-          /\.m?js$/i.test(subPath) ||
-          /\/(?:gtag|gtm)\/js$/i.test(subPath) ||
-          req.headers['sec-fetch-dest'] === 'script';
-        if (isScript) {
-          res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end('/* offline replay stub */');
-        } else {
-          res.writeHead(204, { 'Cache-Control': 'no-store' });
-          res.end();
+
+      let entry = reader.resolveEntry(subPath, search);
+      // SPA route fallback: if a document navigation misses a specific sub-route (e.g. /features),
+      // serve the archive's entry HTML so the client router matches the original pathname.
+      if (!entry) {
+        const accept = typeof req.headers.accept === 'string' ? req.headers.accept : '';
+        const hasFileExt = /\.[a-z0-9]{1,8}$/i.test(subPath);
+        if (!hasFileExt && accept.includes('text/html')) {
+          entry = reader.resolveRootEntry();
         }
+      }
+      if (!entry) {
+        // Silently stub missing analytics/telemetry beacons so they never throw or stall replay.
+        if (TRACKER_PATH_PATTERN.test(subPath)) {
+          const isScript =
+            /\.m?js$/i.test(subPath) ||
+            /\/(?:gtag|gtm)\/js$/i.test(subPath) ||
+            req.headers['sec-fetch-dest'] === 'script';
+          if (isScript) {
+            res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end('/* offline replay stub */');
+          } else {
+            res.writeHead(204, { 'Cache-Control': 'no-store' });
+            res.end();
+          }
+          return;
+        }
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Resource not found in archive: ${subPath}`);
         return;
       }
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(`Resource not found in archive: ${subPath}`);
-      return;
-    }
 
-    const isHtml = (entry.mimeType || '').includes('text/html');
-    const baseHeaders: Record<string, string> = {
-      'Content-Type': entry.mimeType || 'application/octet-stream',
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'same-origin',
-    };
-    if (isHtml) {
-      baseHeaders['Content-Security-Policy'] = REPLAY_CSP;
-      baseHeaders['Set-Cookie'] = `medeo_replay=${session.sessionId}.${session.token}; Path=/; SameSite=None; Secure`;
-    }
+      const isHtml = (entry.mimeType || '').includes('text/html');
+      const baseHeaders: Record<string, string> = {
+        'Content-Type': entry.mimeType || 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'same-origin',
+      };
+      if (isHtml) {
+        baseHeaders['Content-Security-Policy'] = REPLAY_CSP;
+        if (legacyRoute) {
+          baseHeaders['Set-Cookie'] = `medeo_replay=${session.sessionId}.${session.token}; Path=/; HttpOnly; SameSite=Lax`;
+        }
+      }
 
-    const rangeHeader = req.headers.range;
-    if (typeof rangeHeader === 'string' && !isHtml && entry.rawSize > 0) {
-      const parsed = parseByteRange(rangeHeader, entry.rawSize);
-      if (parsed === 'invalid') {
-        res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${entry.rawSize}` });
-        res.end();
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && !isHtml && entry.rawSize > 0) {
+        const parsed = parseByteRange(rangeHeader, entry.rawSize);
+        if (parsed === 'invalid') {
+          res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${entry.rawSize}` });
+          res.end();
+          return;
+        }
+        const chunk = await reader.readRange(entry, parsed.start, parsed.end + 1);
+        res.writeHead(206, {
+          ...baseHeaders,
+          'Content-Range': `bytes ${parsed.start}-${parsed.end}/${entry.rawSize}`,
+          'Content-Length': String(chunk.length),
+        });
+        res.end(req.method === 'HEAD' ? undefined : chunk);
         return;
       }
-      const chunk = await session.reader.readRange(entry, parsed.start, parsed.end + 1);
-      res.writeHead(206, {
+
+      let body = req.method === 'HEAD' ? Buffer.alloc(0) : await reader.readFile(entry);
+      if (isHtml && req.method !== 'HEAD') {
+        body = injectOfflineGuard(body);
+      }
+      res.writeHead(200, {
         ...baseHeaders,
-        'Content-Range': `bytes ${parsed.start}-${parsed.end}/${entry.rawSize}`,
-        'Content-Length': String(chunk.length),
+        'Content-Length': String(isHtml && req.method !== 'HEAD' ? body.length : entry.rawSize),
       });
-      res.end(req.method === 'HEAD' ? undefined : chunk);
-      return;
+      res.end(req.method === 'HEAD' ? undefined : body);
+    } finally {
+      session.inFlightReads--;
+      session.lastUsedAt = Date.now();
     }
-
-    let body = req.method === 'HEAD' ? Buffer.alloc(0) : await session.reader.readFile(entry);
-    if (isHtml && req.method !== 'HEAD') {
-      body = injectOfflineGuard(body);
-    }
-    res.writeHead(200, {
-      ...baseHeaders,
-      'Content-Length': String(isHtml && req.method !== 'HEAD' ? body.length : entry.rawSize),
-    });
-    res.end(req.method === 'HEAD' ? undefined : body);
   }
 }

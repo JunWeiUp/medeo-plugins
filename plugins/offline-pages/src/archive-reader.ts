@@ -18,6 +18,10 @@ const CIPHER_X25519 = 2;
 const FLAG_ENCRYPTED = 0x0001;
 const FLAG_MANIFEST_DEFLATED = 0x0002;
 const TAG_LEN = 16;
+const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
+const MAX_INFLATED_MANIFEST_BYTES = 32 * 1024 * 1024;
+const MAX_DEFLATED_ENTRY_BYTES = 256 * 1024 * 1024;
+const MAX_RANGE_CIPHER_BYTES = 128 * 1024 * 1024;
 
 // Protocol domain constants matching the PPBN v1 binary container specification.
 const DEFAULT_KEY_SEED = Buffer.from('pagepocket::binary-v1::default-container-key::2026', 'utf8');
@@ -166,8 +170,13 @@ export function parseArchiveHeader(buf: Buffer): ArchiveHeader {
   const headerLen = buf.readUInt32LE(8);
   const cipherSuite = buf.readUInt32LE(12);
   const salt = Buffer.from(buf.subarray(16, 32));
-  const manifestLen = Number(buf.readBigUInt64LE(32));
-  const dataOffset = Number(buf.readBigUInt64LE(40));
+  const rawManifestLen = buf.readBigUInt64LE(32);
+  const rawDataOffset = buf.readBigUInt64LE(40);
+  if (rawManifestLen > BigInt(Number.MAX_SAFE_INTEGER) || rawDataOffset > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error('Archive header offsets exceed safe integer bounds');
+  }
+  const manifestLen = Number(rawManifestLen);
+  const dataOffset = Number(rawDataOffset);
 
   if (version !== FORMAT_VERSION) throw new Error(`Unsupported archive version: ${version}`);
   if ((flags & FLAG_ENCRYPTED) === 0) throw new Error('Unencrypted archives are not supported');
@@ -183,6 +192,9 @@ export function parseArchiveHeader(buf: Buffer): ArchiveHeader {
     throw new Error(`Unsupported archive cipher suite: ${cipherSuite}`);
   }
 
+  if (manifestLen > MAX_MANIFEST_BYTES) {
+    throw new Error(`Archive manifest exceeds maximum allowed size (${MAX_MANIFEST_BYTES} bytes)`);
+  }
   if (manifestLen < TAG_LEN || dataOffset !== headerLen + manifestLen) {
     throw new Error('Invalid archive header offsets');
   }
@@ -201,6 +213,19 @@ export function parseArchiveHeader(buf: Buffer): ArchiveHeader {
 }
 
 export function computeRangePlan(header: ArchiveHeader, entry: ArchiveEntry, start: number, end: number): RangePlan {
+  if (
+    !Number.isSafeInteger(entry.rawSize) ||
+    !Number.isSafeInteger(entry.storedSize) ||
+    !Number.isSafeInteger(entry.offset) ||
+    !Number.isSafeInteger(entry.chunkSize) ||
+    !Number.isSafeInteger(entry.chunkCount) ||
+    entry.rawSize < 0 ||
+    entry.storedSize < 0 ||
+    entry.offset < 0 ||
+    entry.chunkCount < 0
+  ) {
+    throw new Error(`Malformed archive entry metadata for ${entry.path}`);
+  }
   if (start < 0 || start > end || end > entry.rawSize) {
     throw new Error(`Invalid byte range ${start}..${end} for ${entry.path} (size=${entry.rawSize})`);
   }
@@ -208,7 +233,16 @@ export function computeRangePlan(header: ArchiveHeader, entry: ArchiveEntry, sta
   if (start === end) {
     return { fileOffset: entryFileStart, cipherLength: 0, firstChunk: 0, chunkCount: 0, sliceOffset: 0, sliceLength: 0 };
   }
+  if (entry.chunkSize <= 0 || entry.chunkCount <= 0 || entry.storedSize < entry.chunkCount * TAG_LEN) {
+    throw new Error(`Invalid archive chunk layout for ${entry.path}`);
+  }
   if (entry.compression === 'deflate') {
+    if (entry.rawSize > MAX_DEFLATED_ENTRY_BYTES) {
+      throw new Error(`Deflated archive entry exceeds maximum size (${MAX_DEFLATED_ENTRY_BYTES} bytes)`);
+    }
+    if (entry.storedSize > MAX_RANGE_CIPHER_BYTES) {
+      throw new Error(`Deflated archive entry exceeds maximum read size (${MAX_RANGE_CIPHER_BYTES} bytes)`);
+    }
     return {
       fileOffset: entryFileStart,
       cipherLength: entry.storedSize,
@@ -222,11 +256,18 @@ export function computeRangePlan(header: ArchiveHeader, entry: ArchiveEntry, sta
   const cipherStride = chunkSize + TAG_LEN;
   const firstChunk = Math.floor(start / chunkSize);
   const lastChunk = Math.floor((end - 1) / chunkSize);
+  if (lastChunk >= entry.chunkCount) {
+    throw new Error(`Range exceeds archive chunk count for ${entry.path}`);
+  }
   const startCipherOffset = firstChunk * cipherStride;
   const endCipherOffset = lastChunk + 1 === entry.chunkCount ? entry.storedSize : (lastChunk + 1) * cipherStride;
+  const cipherLength = endCipherOffset - startCipherOffset;
+  if (cipherLength < 0 || endCipherOffset > entry.storedSize || cipherLength > MAX_RANGE_CIPHER_BYTES) {
+    throw new Error(`Invalid archive cipher range for ${entry.path}`);
+  }
   return {
     fileOffset: entryFileStart + startCipherOffset,
-    cipherLength: endCipherOffset - startCipherOffset,
+    cipherLength,
     firstChunk,
     chunkCount: lastChunk - firstChunk + 1,
     sliceOffset: start - firstChunk * chunkSize,
@@ -331,9 +372,13 @@ export class ArchiveFileReader {
   static async open(filePath: string, options: ArchiveDecodeOptions = {}): Promise<ArchiveFileReader> {
     const handle = await fsOpen(filePath, 'r');
     try {
+      const fileStat = await handle.stat();
       const probe = Buffer.alloc(HEADER_LEN_ASYMMETRIC);
       const { bytesRead } = await handle.read(probe, 0, probe.length, 0);
       const header = parseArchiveHeader(probe.subarray(0, bytesRead));
+      if (header.dataOffset > fileStat.size) {
+        throw new Error('Archive manifest is truncated');
+      }
       const archiveKey = resolveArchiveKey(header, options);
 
       const manifestCipher = Buffer.alloc(header.manifestLen);
@@ -342,8 +387,14 @@ export class ArchiveFileReader {
 
       const manifestAad = Buffer.concat([header.rawHeader, Buffer.alloc(12)]);
       const manifestPlain = decryptChunk(archiveKey, chunkNonce(0, 0), manifestAad, manifestCipher);
-      const manifestJson = (header.flags & FLAG_MANIFEST_DEFLATED) !== 0 ? inflateRawSync(manifestPlain) : manifestPlain;
+      const manifestJson =
+        (header.flags & FLAG_MANIFEST_DEFLATED) !== 0
+          ? inflateRawSync(manifestPlain, { maxOutputLength: MAX_INFLATED_MANIFEST_BYTES })
+          : manifestPlain;
       const manifest = JSON.parse(manifestJson.toString('utf8')) as ArchiveManifest;
+      if (!manifest || typeof manifest !== 'object' || !manifest.archive || !Array.isArray(manifest.entries)) {
+        throw new Error('Invalid archive manifest structure');
+      }
 
       const reader = new ArchiveFileReader(handle, header, manifest, archiveKey);
       await reader.loadResourcePathIndex();
@@ -401,6 +452,9 @@ export class ArchiveFileReader {
       const chunkIndex = plan.firstChunk + i;
       const isLast = chunkIndex + 1 === entry.chunkCount;
       const nextCursor = isLast ? cipherBuf.length : cursor + fullCipherChunkLen;
+      if (nextCursor > cipherBuf.length || nextCursor - cursor < TAG_LEN) {
+        throw new Error(`Corrupt chunk boundary for ${entry.path}`);
+      }
       const slice = cipherBuf.subarray(cursor, nextCursor);
       chunks.push(
         decryptChunk(this.archiveKey, chunkNonce(entry.id, chunkIndex), chunkAad(headerPrefix, entry.id, chunkIndex), slice),
@@ -409,7 +463,10 @@ export class ArchiveFileReader {
     }
 
     const joined = Buffer.concat(chunks);
-    const payload = entry.compression === 'deflate' ? inflateRawSync(joined) : joined;
+    const payload =
+      entry.compression === 'deflate'
+        ? inflateRawSync(joined, { maxOutputLength: Math.min(Math.max(entry.rawSize, 1), MAX_DEFLATED_ENTRY_BYTES) })
+        : joined;
     return payload.subarray(plan.sliceOffset, plan.sliceOffset + plan.sliceLength);
   }
 

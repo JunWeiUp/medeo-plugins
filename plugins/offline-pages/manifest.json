@@ -6,7 +6,7 @@
   "version": "0.1.10",
   "api_version": 1,
   "engines": {
-    "medeo": ">=0.1.76"
+    "medeo": ">=0.1.83"
   },
   "runtime": "node",
   "worker": "worker.mjs",
@@ -24,7 +24,6 @@
     "node",
     "app_windows",
     "notifications",
-    "plugin_commands",
     "drive_read",
     {
       "file_access": []

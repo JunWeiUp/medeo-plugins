@@ -22,8 +22,9 @@ interface DriveRootInfo {
 let store: ArchiveStore | null = null;
 let server: OfflinePagesServer | null = null;
 let serverReady: Promise<{ port: number; origin: string }> | null = null;
-let pendingReplay: PendingReplay | null = null;
+const pendingReplays: PendingReplay[] = [];
 let uiReady = false;
+let deactivated = false;
 const pendingDriveRequests = new Map<string, (res: { ok: boolean; error?: string }) => void>();
 let pendingDrivePrompt: { requestId: string; folderId?: string } | null = null;
 
@@ -141,8 +142,12 @@ async function writeArchiveAtomicallyToDir(
 
 async function watchDriveUpload(folderId: string, fileName: string, recordId: string): Promise<void> {
   const deadline = Date.now() + 3 * 60_000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 2500));
+  while (!deactivated && Date.now() < deadline) {
+    await new Promise<void>((r) => {
+      const t = setTimeout(r, 2500);
+      t.unref?.();
+    });
+    if (deactivated) return;
     try {
       const states = await drive.fileStates(folderId, [fileName]);
       const st = states[fileName];
@@ -230,7 +235,7 @@ async function openPreview(session: ReplaySession): Promise<PendingReplay> {
     await openPreviewHostWindow(false);
     await channel.post({ type: 'open-replay', replay: payload }).catch(() => {});
   } else {
-    pendingReplay = payload;
+    pendingReplays.push(payload);
     await openPreviewHostWindow(false);
   }
   return payload;
@@ -238,6 +243,7 @@ async function openPreview(session: ReplaySession): Promise<PendingReplay> {
 
 export const { activate, deactivate } = definePlugin({
   activate(context) {
+    deactivated = false;
     const storageDir = context.storagePath || process.cwd();
 
     // Headless background startup: ready to receive Chrome Extension archives and serve .medeoweb previews.
@@ -260,14 +266,13 @@ export const { activate, deactivate } = definePlugin({
             pendingDrivePrompt = null;
             void channel.post({ type: 'request-drive-folder', ...prompt }).catch(() => {});
           }
-          if (pendingReplay) {
-            const next = pendingReplay;
-            pendingReplay = null;
+          while (pendingReplays.length > 0) {
+            const next = pendingReplays.shift()!;
             void channel.post({ type: 'open-replay', replay: next }).catch(() => {});
           }
         } else if (msg?.type === 'replay-opened') {
           // The standalone BrowserView window owns its own native window lifecycle; dismiss the tiny helper host.
-          if (!pendingDrivePrompt && !pendingReplay) {
+          if (!pendingDrivePrompt && pendingReplays.length === 0) {
             uiReady = false;
             void appWindows.close('preview-host').catch(() => {});
           }
@@ -337,6 +342,8 @@ export const { activate, deactivate } = definePlugin({
   },
 
   async deactivate() {
+    deactivated = true;
+    pendingReplays.length = 0;
     if (server) {
       await server.stop().catch(() => {});
       server = null;
