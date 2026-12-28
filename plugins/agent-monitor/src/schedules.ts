@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { discoverClaudeConfigDirs, discoverClaudeDesktopDataDirs } from './claude-paths.ts';
 import type { CronJobEntry } from './types.ts';
 
 const AGENT_HINT_RE = /\b(claude|codex|dsh|deepseek|antigravity|agy|gemini|opencode|agent|medeo|paseo|t3|openclaw|mcp)\b/i;
@@ -15,10 +16,16 @@ const runExec = (cmd: string, args: string[], timeout = 4000) =>
     );
   });
 
+const SQLITE3_BIN = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3';
+
 async function querySqliteJson(dbPath: string, sql: string): Promise<Record<string, any>[]> {
   const st = await stat(dbPath).catch(() => null);
   if (!st?.isFile()) return [];
-  const res = await runExec('/usr/bin/sqlite3', ['-readonly', '-json', dbPath, sql], 4000);
+  let res = await runExec(SQLITE3_BIN, ['-readonly', '-json', dbPath, sql], 4000);
+  if (!res.ok) {
+    const uri = `file:${encodeURI(dbPath).replace(/\?/g, '%3F').replace(/#/g, '%23')}?immutable=1`;
+    res = await runExec(SQLITE3_BIN, ['-json', uri, sql], 4000);
+  }
   if (!res.ok || !res.stdout.trim()) return [];
   try {
     const parsed = JSON.parse(res.stdout);
@@ -244,17 +251,23 @@ export function parseClaudeScheduledTasksJson(text: string, filePath: string): C
 }
 
 async function collectClaudeSchedules(home: string): Promise<CronJobEntry[]> {
-  const candidates: string[] = [path.join(home, '.claude', 'scheduled-tasks.json')];
-  const claudeAppDir = path.join(home, 'Library', 'Application Support', 'Claude');
-  for (const sub of ['claude-code-sessions', 'local-agent-mode-sessions']) {
-    const base = path.join(claudeAppDir, sub);
-    const orgDirs = await readdir(base, { withFileTypes: true }).catch(() => []);
-    for (const org of orgDirs) {
-      if (!org.isDirectory()) continue;
-      const acctDirs = await readdir(path.join(base, org.name), { withFileTypes: true }).catch(() => []);
-      for (const acct of acctDirs) {
-        if (!acct.isDirectory()) continue;
-        candidates.push(path.join(base, org.name, acct.name, 'scheduled-tasks.json'));
+  const candidates: string[] = [];
+  const cfgDirs = await discoverClaudeConfigDirs(home);
+  for (const d of cfgDirs) candidates.push(path.join(d, 'scheduled-tasks.json'));
+  if (!cfgDirs.length) candidates.push(path.join(home, '.claude', 'scheduled-tasks.json'));
+
+  const desktopDirs = await discoverClaudeDesktopDataDirs(home);
+  for (const app of desktopDirs) {
+    for (const sub of ['claude-code-sessions', 'local-agent-mode-sessions']) {
+      const base = path.join(app.dir, sub);
+      const orgDirs = await readdir(base, { withFileTypes: true }).catch(() => []);
+      for (const org of orgDirs) {
+        if (!org.isDirectory() || org.name.startsWith('.') || org.name === 'skills-plugin') continue;
+        const acctDirs = await readdir(path.join(base, org.name), { withFileTypes: true }).catch(() => []);
+        for (const acct of acctDirs) {
+          if (!acct.isDirectory() || acct.name.startsWith('.')) continue;
+          candidates.push(path.join(base, org.name, acct.name, 'scheduled-tasks.json'));
+        }
       }
     }
   }

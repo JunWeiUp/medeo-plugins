@@ -68,13 +68,13 @@ export function classifyAgentFamily(command: string, args: string): AgentFamily 
   // Exclude Medeo's own monitor / electron / grep processes from false positives.
   if (hay.includes('medeo-platform-host') || hay.includes('agent-monitor')) return null;
 
-  if (/\bclaude\b/.test(hay) || hay.includes('/claude.app/') || hay.includes('@anthropic-ai/claude-code')) return 'claude';
+  if (/\bclaude\b/.test(hay) || hay.includes('/claude.app/') || hay.includes('/claude-3p/') || hay.includes('@anthropic-ai/claude-code') || hay.includes('cowork_vm_swift') || /\bvzgvisor\b/.test(hay)) return 'claude';
   if (/\bcodex\b/.test(hay) || hay.includes('/codex.app/') || hay.includes('@openai/codex')) return 'codex';
   if (/\bdsh\b/.test(hay) || hay.includes('deepseek harness') || hay.includes('@deepseek-ai/dsh')) return 'deepseek';
   if (hay.includes('antigravity') || /\bagy\b/.test(hay) || hay.includes('antigravity-acp')) return 'antigravity';
   if (hay.includes('/cursor.app/') || /\bcursor-agent\b/.test(hay)) return 'cursor';
   if (hay.includes('@google/gemini-cli') || /(?:^|\s|\/)gemini(?:\s|$)/.test(hay)) return 'gemini';
-  if (/\bopencode\b/.test(hay)) return 'opencode';
+  if (/\bopencode\b/.test(hay) || hay.includes('/opencode.app/')) return 'opencode';
   return null;
 }
 

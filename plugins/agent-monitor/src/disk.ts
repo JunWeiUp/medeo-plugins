@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process';
 import { lstat, readdir, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
+import { discoverClaudeConfigDirs } from './claude-paths.ts';
 import type {
   AgentDiskEntry,
   AgentFamily,
@@ -109,18 +110,36 @@ const AGENT_STORAGE_SPECS: AgentLocationSpec[] = [
   { id: 't3-home', family: 'antigravity', label: 'T3 Code & Antigravity (~/.t3)', relPath: '.t3', cleanerCategory: 't3code' },
   { id: 'claude-home', family: 'claude', label: 'Claude Code (~/.claude)', relPath: '.claude', cleanerCategory: 'claude' },
   { id: 'claude-app', family: 'claude', label: 'Claude Desktop Support', relPath: 'Library/Application Support/Claude', cleanerCategory: 'claude' },
+  { id: 'claude-app-3p', family: 'claude', label: 'Claude Desktop (3p) Support', relPath: 'Library/Application Support/Claude-3p', cleanerCategory: 'claude' },
   { id: 'codex-home', family: 'codex', label: 'Codex (~/.codex)', relPath: '.codex', cleanerCategory: 'codex' },
   { id: 'codex-app', family: 'codex', label: 'Codex App Support', relPath: 'Library/Application Support/Codex', cleanerCategory: 'codex' },
   { id: 'gemini-home', family: 'antigravity', label: 'Antigravity / Gemini (~/.gemini)', relPath: '.gemini', cleanerCategory: 'antigravity' },
   { id: 'dsh-home', family: 'deepseek', label: 'DeepSeek Harness (~/.dsh)', relPath: '.dsh', cleanerCategory: 'agents' },
   { id: 'paseo-home', family: 'other', label: 'Paseo (~/.paseo)', relPath: '.paseo', cleanerCategory: 'agents' },
   { id: 'cursor-home', family: 'cursor', label: 'Cursor (~/.cursor)', relPath: '.cursor', cleanerCategory: 'agents' },
+  { id: 'cursor-app', family: 'cursor', label: 'Cursor App Support', relPath: 'Library/Application Support/Cursor', cleanerCategory: 'agents' },
   { id: 'opencode-home', family: 'opencode', label: 'OpenCode (~/.local/share/opencode)', relPath: '.local/share/opencode', cleanerCategory: null },
 ];
 
 async function scanAgentDiskEntries(home: string): Promise<AgentDiskEntry[]> {
+  const defaultClaude = path.resolve(home, '.claude');
+  const extraClaudeDirs = (await discoverClaudeConfigDirs(home)).filter(d => d !== defaultClaude);
+  const specs: AgentLocationSpec[] = [
+    ...AGENT_STORAGE_SPECS,
+    ...extraClaudeDirs.map(d => {
+      const name = path.basename(d);
+      return {
+        id: `claude-extra:${name}`,
+        family: 'claude' as AgentFamily,
+        label: `Claude Code (~/${name})`,
+        relPath: name,
+        cleanerCategory: 'claude' as CleanerCategory,
+      };
+    }),
+  ];
+
   const results = await Promise.all(
-    AGENT_STORAGE_SPECS.map(async (spec): Promise<AgentDiskEntry> => {
+    specs.map(async (spec): Promise<AgentDiskEntry> => {
       const fullPath = path.join(home, spec.relPath);
       const st = await stat(fullPath).catch(() => null);
       if (!st) {

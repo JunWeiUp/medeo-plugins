@@ -191,7 +191,7 @@ export async function startDashboard(): Promise<void> {
     const stateLabel = sess.state === 'done' && sess.unread
       ? tr.t('popover.badge.unread', 'Unread')
       : tr.t(`state.${sess.state}`, sess.state);
-    const brandName = familyDisplayName(sess.family, sess.appLabel);
+    const brandName = sess.appLabel || familyDisplayName(sess.family);
     const brandColor = BRAND_COLOR[sess.family] ?? BRAND_COLOR.other;
     const meta = [
       sess.project,

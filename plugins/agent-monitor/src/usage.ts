@@ -1,11 +1,19 @@
 // Multi-AAA Token Usage, USD Cost Calculator, 7d/30d Breakdown & Quota Extractor (ccusage + CodexBar style).
-// Strictly read-only: parses local Claude Code, Codex (sessions + archived), DeepSeek Harness (.jsonl/.zstd),
-// and Antigravity (agy CLI, Desktop, T3 Code antigravity-acp, Orca) with mtime+size caching.
+// Strictly read-only: parses local Claude Code (multi-account + subagents), Claude Cowork (Claude & Claude-3p),
+// Codex (sessions + archived + .jsonl.zst), DeepSeek Harness (.jsonl/.zstd), Antigravity, Cursor, Gemini CLI,
+// and OpenCode with mtime+size caching.
 import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import * as zlib from 'node:zlib';
+import {
+  coworkRecordDirs,
+  discoverClaudeConfigDirs,
+  listClaudeDesktopAccountDirs,
+  loadCoworkSpacesMap,
+  resolveCoworkTranscripts,
+} from './claude-paths.ts';
 import { formatTokens, formatUsd } from './format.ts';
 export { formatTokens, formatUsd } from './format.ts';
 import type {
@@ -191,6 +199,196 @@ export function parseClaudeUsageJsonl(text: string, fallbackProject: string, fal
     }
   }
   return [...byMsg.values()];
+}
+
+/**
+ * Parses a Claude Cowork `audit.jsonl` log without double-counting:
+ * uses per-response `assistant` usage when present, otherwise falls back to turn `result` (`modelUsage` / `usage`).
+ */
+export function parseClaudeCoworkAuditUsage(text: string, fallbackProject: string, fallbackMs: number): UsageRecord[] {
+  const perResp = parseClaudeUsageJsonl(text, fallbackProject, fallbackMs);
+  if (perResp.length > 0) return perResp;
+
+  const records: UsageRecord[] = [];
+  const seen = new Set<string>();
+  let idx = 0;
+  let lastCwd: string | null = null;
+
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || !line.startsWith('{')) continue;
+    if (!line.includes('"result"') && !line.includes('"modelUsage"')) {
+      if (line.includes('"cwd"')) {
+        const rec = safeJson(line);
+        if (typeof rec?.cwd === 'string' && rec.cwd) lastCwd = rec.cwd;
+      }
+      continue;
+    }
+    const rec = safeJson(line);
+    if (!rec || rec.type !== 'result') continue;
+    const dedupKey = typeof rec.uuid === 'string' && rec.uuid ? rec.uuid : `res:${idx++}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+
+    const at = parseTimestamp(rec.timestamp ?? rec._audit_timestamp, fallbackMs);
+    const project = projectNameFromDir(lastCwd, fallbackProject);
+    const mu = rec.modelUsage;
+    let emittedFromModelUsage = false;
+
+    if (mu && typeof mu === 'object' && !Array.isArray(mu)) {
+      for (const [modelKey, rawUsage] of Object.entries(mu)) {
+        if (!rawUsage || typeof rawUsage !== 'object') continue;
+        const u = rawUsage as Record<string, unknown>;
+        const inputTokens = posInt(u.inputTokens ?? u.input_tokens);
+        const outputTokens = posInt(u.outputTokens ?? u.output_tokens);
+        const cacheReadTokens = posInt(u.cacheReadInputTokens ?? u.cache_read_input_tokens);
+        const cacheWriteTokens = posInt(u.cacheCreationInputTokens ?? u.cache_creation_input_tokens);
+        if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) continue;
+        emittedFromModelUsage = true;
+        records.push({
+          at,
+          family: 'claude',
+          model: cleanModelName(modelKey, 'claude-sonnet'),
+          project,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          cacheWriteTokens,
+        });
+      }
+    }
+
+    if (!emittedFromModelUsage && rec.usage && typeof rec.usage === 'object') {
+      const u = rec.usage as Record<string, unknown>;
+      const inputTokens = posInt(u.input_tokens ?? u.input);
+      const outputTokens = posInt(u.output_tokens ?? u.output);
+      const cacheReadTokens = posInt(u.cache_read_input_tokens ?? u.cacheRead);
+      const cacheWriteTokens = posInt(u.cache_creation_input_tokens ?? u.cacheWrite);
+      if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens > 0) {
+        records.push({
+          at,
+          family: 'claude',
+          model: cleanModelName(rec.model, 'claude-sonnet'),
+          project,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          cacheWriteTokens,
+        });
+      }
+    }
+  }
+  return records;
+}
+
+/** Parses one Gemini CLI session file (`.jsonl` delta-log or legacy `.json`) for `type === 'gemini'` token usage. */
+export function parseGeminiUsage(text: string, isJsonl: boolean, fallbackProject: string, fallbackMs: number): UsageRecord[] {
+  let messages: any[] = [];
+  if (!isJsonl) {
+    const j = safeJson(text);
+    if (Array.isArray(j?.messages)) messages = j.messages;
+  } else {
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim().startsWith('{')) continue;
+      const rec = safeJson(line);
+      if (!rec) continue;
+      if (Array.isArray(rec.messages)) messages = [...rec.messages];
+      else if (rec.$set && Array.isArray(rec.$set.messages)) messages = [...rec.$set.messages];
+      else if (typeof rec.$rewindTo === 'string') {
+        const idx = messages.findIndex(m => typeof m?.id === 'string' && m.id === rec.$rewindTo);
+        if (idx >= 0) messages = messages.slice(0, idx);
+      } else if (typeof rec.type === 'string' && ('tokens' in rec || 'content' in rec)) {
+        const id = typeof rec.id === 'string' ? rec.id : null;
+        const idx = id ? messages.findIndex(m => typeof m?.id === 'string' && m.id === id) : -1;
+        if (idx >= 0) messages[idx] = rec;
+        else messages.push(rec);
+      }
+    }
+  }
+
+  const records: UsageRecord[] = [];
+  for (const m of messages) {
+    if (!m || typeof m !== 'object' || m.type !== 'gemini') continue;
+    const tok = m.tokens;
+    if (!tok || typeof tok !== 'object') continue;
+    const rawIn = posInt(tok.input);
+    const cacheReadTokens = posInt(tok.cached);
+    const inputTokens = cacheReadTokens > 0 && rawIn >= cacheReadTokens ? rawIn - cacheReadTokens : rawIn;
+    const outputTokens = posInt(tok.output) + posInt(tok.thoughts);
+    if (inputTokens + outputTokens + cacheReadTokens <= 0) continue;
+    records.push({
+      at: parseTimestamp(m.timestamp, fallbackMs),
+      family: 'gemini',
+      model: cleanModelName(m.model, 'gemini-2.5-pro'),
+      project: fallbackProject || 'gemini',
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens: 0,
+    });
+  }
+  return records;
+}
+
+/** Parses OpenCode SQLite `message` rows (joined with `session`/`project`) into UsageRecords. */
+export function parseOpenCodeUsageRows(rows: Record<string, any>[], fallbackMs: number): UsageRecord[] {
+  const records: UsageRecord[] = [];
+  for (const r of rows) {
+    const data = typeof r.data === 'string' ? safeJson(r.data) : (r.data && typeof r.data === 'object' ? r.data : null);
+    if (!data || data.role !== 'assistant') continue;
+    const tok = data.tokens;
+    if (!tok || typeof tok !== 'object') continue;
+    const inputTokens = posInt(tok.input);
+    const outputTokens = posInt(tok.output) + posInt(tok.reasoning);
+    const cacheReadTokens = posInt(tok.cache?.read);
+    const cacheWriteTokens = posInt(tok.cache?.write);
+    if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) continue;
+    const rawAt = data.time?.created ?? r.time_created;
+    const normAt = typeof rawAt === 'number' && rawAt > 0 && rawAt < 10_000_000_000 ? rawAt * 1000 : rawAt;
+    const cwd = (typeof r.directory === 'string' && r.directory !== '/' ? r.directory : null)
+      ?? (typeof r.worktree === 'string' && r.worktree !== '/' ? r.worktree : null);
+    const project = (typeof r.project_name === 'string' && r.project_name.trim())
+      || projectNameFromDir(cwd, 'opencode');
+    records.push({
+      at: parseTimestamp(normAt, fallbackMs),
+      family: 'opencode',
+      model: cleanModelName(data.modelID ?? data.model?.id ?? r.session_model, 'opencode'),
+      project,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+    });
+  }
+  return records;
+}
+
+/** Parses Cursor `state.vscdb` `bubbleId:*` rows carrying `tokenCount` into UsageRecords. */
+export function parseCursorUsageRows(rows: Record<string, any>[], fallbackMs: number): UsageRecord[] {
+  const records: UsageRecord[] = [];
+  for (const r of rows) {
+    const raw = typeof r.value === 'string' ? safeJson(r.value) : null;
+    if (!raw || Number(raw.type) !== 2) continue;
+    const tc = raw.tokenCount;
+    if (!tc || typeof tc !== 'object') continue;
+    const inputTokens = posInt(tc.inputTokens);
+    const outputTokens = posInt(tc.outputTokens);
+    const cacheReadTokens = posInt(tc.cacheReadTokens);
+    const cacheWriteTokens = posInt(tc.cacheWriteTokens);
+    if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) continue;
+    const atRaw = raw.timingInfo?.clientStartTime ?? raw.timingInfo?.clientRpcSendTime ?? raw.createdAt;
+    const normAt = typeof atRaw === 'number' && atRaw > 0 && atRaw < 10_000_000_000 ? atRaw * 1000 : atRaw;
+    records.push({
+      at: parseTimestamp(normAt, fallbackMs),
+      family: 'cursor',
+      model: cleanModelName(raw.modelInfo?.modelName, 'cursor'),
+      project: 'cursor',
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+    });
+  }
+  return records;
 }
 
 export interface CodexParsedFile {
@@ -380,7 +578,7 @@ function startOfLocalDay(ms: number): number {
 }
 
 const FAMILY_LABELS: Record<AgentFamily, string> = {
-  claude: 'Claude Code',
+  claude: 'Claude',
   codex: 'Codex',
   deepseek: 'DeepSeek Harness',
   antigravity: 'Antigravity',
@@ -567,13 +765,14 @@ interface CachedFile {
 const fileCache = new Map<string, CachedFile>();
 const MAX_WINDOW_MS = 31 * 86_400_000;
 const MAX_FILE_BYTES = 24 * 1024 * 1024;
+const MAX_SQLITE_USAGE_BYTES = 256 * 1024 * 1024;
 
 const zstdDecompressAsync = typeof (zlib as any).zstdDecompress === 'function'
   ? promisify((zlib as any).zstdDecompress) as (buf: Buffer) => Promise<Buffer>
   : null;
 
 async function readLogText(filePath: string): Promise<string> {
-  if (filePath.endsWith('.zstd')) {
+  if (filePath.endsWith('.zstd') || filePath.endsWith('.zst')) {
     if (!zstdDecompressAsync) return '';
     const raw = await readFile(filePath).catch(() => null);
     if (!raw || raw.length === 0) return '';
@@ -596,7 +795,10 @@ async function listRecentJsonl(root: string, maxDepth: number, cutoffMs: number,
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
         await walk(full, depth + 1);
-      } else if (e.isFile() && (e.name.endsWith('.jsonl') || (allowZstd && e.name.endsWith('.jsonl.zstd')))) {
+      } else if (
+        e.isFile()
+        && (e.name.endsWith('.jsonl') || (allowZstd && (e.name.endsWith('.jsonl.zstd') || e.name.endsWith('.jsonl.zst'))))
+      ) {
         const st = await stat(full).catch(() => null);
         if (st && st.mtimeMs >= cutoffMs && st.size > 0 && st.size <= MAX_FILE_BYTES) {
           out.push({ file: full, mtimeMs: st.mtimeMs, size: st.size, parent: path.basename(dir) });
@@ -608,16 +810,26 @@ async function listRecentJsonl(root: string, maxDepth: number, cutoffMs: number,
   return out;
 }
 
+const SQLITE3_BIN = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3';
+
 const runSqliteJson = (dbPath: string, sql: string, timeout = 3000) =>
   new Promise<Record<string, any>[]>((resolve) => {
-    execFile('/usr/bin/sqlite3', ['-readonly', '-json', dbPath, sql], { timeout, maxBuffer: 8 << 20 }, (err, stdout) => {
-      if (err || !stdout.trim()) return resolve([]);
+    const parseOut = (stdout: string) => {
+      if (!stdout.trim()) return [];
       try {
         const parsed = JSON.parse(stdout);
-        resolve(Array.isArray(parsed) ? parsed : []);
+        return Array.isArray(parsed) ? parsed : [];
       } catch {
-        resolve([]);
+        return [];
       }
+    };
+    execFile(SQLITE3_BIN, ['-readonly', '-json', dbPath, sql], { timeout, maxBuffer: 8 << 20 }, (err, stdout) => {
+      if (!err) return resolve(parseOut(stdout));
+      const uri = `file:${encodeURI(dbPath).replace(/\?/g, '%3F').replace(/#/g, '%23')}?immutable=1`;
+      execFile(SQLITE3_BIN, ['-json', uri, sql], { timeout, maxBuffer: 8 << 20 }, (err2, stdout2) => {
+        if (err2) return resolve([]);
+        resolve(parseOut(stdout2));
+      });
     });
   });
 
@@ -724,18 +936,235 @@ async function listRecentAntigravityTranscripts(
   return [...byConvId.values()];
 }
 
+async function listRecentClaudeCodeFiles(
+  home: string,
+  cutoffMs: number,
+): Promise<{ file: string; mtimeMs: number; size: number; parent: string }[]> {
+  const configDirs = await discoverClaudeConfigDirs(home);
+  const all: { file: string; mtimeMs: number; size: number; parent: string }[] = [];
+  for (const cfgDir of configDirs) {
+    // maxDepth 3 reaches `<proj>/<sessionId>/subagents/agent-*.jsonl` as well as top-level `<proj>/<sessionId>.jsonl`.
+    const files = await listRecentJsonl(path.join(cfgDir, 'projects'), 3, cutoffMs, false);
+    all.push(...files);
+  }
+  return all;
+}
+
+async function collectCoworkUsageRecords(home: string, cutoffMs: number): Promise<UsageRecord[]> {
+  const acctDirs = await listClaudeDesktopAccountDirs(home, 'local-agent-mode-sessions');
+  if (!acctDirs.length) return [];
+
+  const records: UsageRecord[] = [];
+  const seenSessions = new Set<string>();
+  for (const acct of acctDirs) {
+    const spaces = await loadCoworkSpacesMap(acct.dir);
+    for (const recDir of coworkRecordDirs(acct.dir)) {
+      const entries = await readdir(recDir, { withFileTypes: true }).catch(() => []);
+      for (const e of entries) {
+        if (!e.isFile() || !e.name.startsWith('local_') || !e.name.endsWith('.json')) continue;
+        const full = path.join(recDir, e.name);
+        const st = await stat(full).catch(() => null);
+        if (!st || st.size === 0 || st.size > 16 * 1024 * 1024) continue;
+        const raw = await readFile(full, 'utf8').catch(() => '');
+        const rec = raw ? safeJson(raw) : null;
+        if (!rec) continue;
+
+        const stem = e.name.slice(0, -'.json'.length);
+        const dedupKey = `${acct.dir}\n${typeof rec.sessionId === 'string' && rec.sessionId ? rec.sessionId : stem}`;
+        if (seenSessions.has(dedupKey)) continue;
+        seenSessions.add(dedupKey);
+
+        const cliSessionId = typeof rec.cliSessionId === 'string' ? rec.cliSessionId : null;
+        const explicit = typeof rec.transcriptPath === 'string' ? rec.transcriptPath : null;
+        const tr = await resolveCoworkTranscripts(recDir, stem, cliSessionId, explicit, acct.dir);
+        const spaceId = typeof rec.spaceId === 'string' ? rec.spaceId : null;
+        const space = spaceId ? spaces.get(spaceId) : undefined;
+        const folders = Array.isArray(rec.userSelectedFolders)
+          ? rec.userSelectedFolders.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+          : [];
+        const cwd = (typeof rec.workspacePath === 'string' && rec.workspacePath)
+          || (typeof rec.cwd === 'string' && rec.cwd)
+          || folders[0]
+          || space?.folder
+          || null;
+        const projectFallback = space?.name || projectNameFromDir(cwd, 'cowork');
+
+        // Prefer .claude/projects/**/*.jsonl (includes subagents) when non-empty; otherwise fall back to audit.jsonl.
+        let sessionRecords: UsageRecord[] = [];
+        if (tr.sessionDir) {
+          const cliFiles = await listRecentJsonl(path.join(tr.sessionDir, '.claude', 'projects'), 3, cutoffMs, false);
+          for (const f of cliFiles) {
+            const cached = fileCache.get(f.file);
+            if (cached && cached.mtimeMs === f.mtimeMs && cached.size === f.size) {
+              sessionRecords.push(...cached.records);
+              continue;
+            }
+            const text = await readLogText(f.file);
+            if (!text) continue;
+            const recs = parseClaudeUsageJsonl(text, projectFallback, f.mtimeMs);
+            fileCache.set(f.file, { mtimeMs: f.mtimeMs, size: f.size, records: recs });
+            sessionRecords.push(...recs);
+          }
+        }
+
+        if (sessionRecords.length === 0 && tr.auditFile) {
+          const ast = await stat(tr.auditFile).catch(() => null);
+          if (ast && ast.mtimeMs >= cutoffMs && ast.size > 0 && ast.size <= MAX_FILE_BYTES) {
+            const cached = fileCache.get(tr.auditFile);
+            if (cached && cached.mtimeMs === ast.mtimeMs && cached.size === ast.size) {
+              sessionRecords = cached.records;
+            } else {
+              const text = await readLogText(tr.auditFile);
+              if (text) {
+                const recs = parseClaudeCoworkAuditUsage(text, projectFallback, ast.mtimeMs);
+                fileCache.set(tr.auditFile, { mtimeMs: ast.mtimeMs, size: ast.size, records: recs });
+                sessionRecords = recs;
+              }
+            }
+          }
+        }
+
+        records.push(...sessionRecords);
+      }
+    }
+  }
+  return records;
+}
+
+async function collectGeminiUsageRecords(home: string, cutoffMs: number): Promise<UsageRecord[]> {
+  const tmpRoot = path.join(home, '.gemini', 'tmp');
+  const slugs = await readdir(tmpRoot, { withFileTypes: true }).catch(() => []);
+  if (!slugs.length) return [];
+
+  const projMap = new Map<string, string>();
+  const projJson = await readFile(path.join(home, '.gemini', 'projects.json'), 'utf8').catch(() => '');
+  const pj = projJson ? safeJson(projJson) : null;
+  if (pj?.projects && typeof pj.projects === 'object') {
+    for (const [absPath, slug] of Object.entries(pj.projects)) {
+      if (typeof slug === 'string' && slug.trim() && absPath.trim()) projMap.set(slug.trim(), absPath.trim());
+    }
+  }
+
+  const records: UsageRecord[] = [];
+  for (const s of slugs) {
+    if (!s.isDirectory() || s.name.startsWith('.')) continue;
+    const projDir = path.join(tmpRoot, s.name);
+    const chatsDir = path.join(projDir, 'chats');
+    const files = await readdir(chatsDir, { withFileTypes: true }).catch(() => []);
+    if (!files.length) continue;
+
+    let folder = projMap.get(s.name) ?? null;
+    if (!folder) {
+      const rootTxt = await readFile(path.join(projDir, '.project_root'), 'utf8').catch(() => '');
+      if (rootTxt.trim()) folder = rootTxt.trim();
+    }
+    const project = projectNameFromDir(folder && folder !== '/' && folder !== home ? folder : null, s.name);
+
+    const byStem = new Map<string, { file: string; isJsonl: boolean; mtimeMs: number; size: number }>();
+    for (const f of files) {
+      if (!f.isFile() || f.name.startsWith('.') || (!f.name.endsWith('.jsonl') && !f.name.endsWith('.json'))) continue;
+      const full = path.join(chatsDir, f.name);
+      const st = await stat(full).catch(() => null);
+      if (!st || st.mtimeMs < cutoffMs || st.size === 0 || st.size > MAX_FILE_BYTES) continue;
+      const stem = f.name.replace(/\.(jsonl|json)$/, '');
+      const isJsonl = f.name.endsWith('.jsonl');
+      const prev = byStem.get(stem);
+      if (!prev || (isJsonl && !prev.isJsonl)) byStem.set(stem, { file: full, isJsonl, mtimeMs: st.mtimeMs, size: st.size });
+    }
+
+    for (const item of byStem.values()) {
+      const cached = fileCache.get(item.file);
+      if (cached && cached.mtimeMs === item.mtimeMs && cached.size === item.size) {
+        records.push(...cached.records);
+        continue;
+      }
+      const text = await readFile(item.file, 'utf8').catch(() => '');
+      if (!text) continue;
+      const recs = parseGeminiUsage(text, item.isJsonl, project, item.mtimeMs);
+      fileCache.set(item.file, { mtimeMs: item.mtimeMs, size: item.size, records: recs });
+      records.push(...recs);
+    }
+  }
+  return records;
+}
+
+async function collectOpenCodeUsageRecords(home: string, cutoffMs: number): Promise<UsageRecord[]> {
+  const dbPath = path.join(home, '.local', 'share', 'opencode', 'opencode.db');
+  const st = await stat(dbPath).catch(() => null);
+  if (!st?.isFile() || st.size <= 0 || st.size > MAX_SQLITE_USAGE_BYTES) return [];
+
+  const cacheKey = `sqlite:opencode:${dbPath}`;
+  const cached = fileCache.get(cacheKey);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.records;
+
+  const cutoffSec = Math.floor(cutoffMs / 1000);
+  // Read-only query strictly over message/session/project (NEVER reads account / control_account).
+  const rows = await runSqliteJson(
+    dbPath,
+    `SELECT m.time_created, m.data, s.directory, s.model AS session_model, p.worktree, p.name AS project_name
+     FROM message m
+     LEFT JOIN session s ON s.id = m.session_id
+     LEFT JOIN project p ON p.id = s.project_id
+     WHERE (m.time_created >= ${Math.floor(cutoffMs)} OR (m.time_created < 10000000000 AND m.time_created >= ${cutoffSec}))
+       AND instr(m.data, '"tokens"') > 0;`,
+    5000,
+  );
+  const records = parseOpenCodeUsageRows(rows, st.mtimeMs);
+  fileCache.set(cacheKey, { mtimeMs: st.mtimeMs, size: st.size, records });
+  return records;
+}
+
+async function collectCursorUsageRecords(home: string): Promise<UsageRecord[]> {
+  const dbPath = path.join(home, 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
+  const st = await stat(dbPath).catch(() => null);
+  if (!st?.isFile() || st.size <= 0 || st.size > MAX_SQLITE_USAGE_BYTES) return [];
+
+  const cacheKey = `sqlite:cursor:${dbPath}`;
+  const cached = fileCache.get(cacheKey);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.records;
+
+  // Read-only query strictly over cursorDiskKV bubbleId:* entries (NEVER reads cursorAuth/* or ItemTable).
+  const rows = await runSqliteJson(
+    dbPath,
+    `SELECT value FROM cursorDiskKV WHERE key LIKE 'bubbleId:%' AND instr(value, '"tokenCount"') > 0 LIMIT 4000;`,
+    4000,
+  );
+  const records = parseCursorUsageRows(rows, st.mtimeMs);
+  fileCache.set(cacheKey, { mtimeMs: st.mtimeMs, size: st.size, records });
+  return records;
+}
+
 export async function collectUsage(home: string, now = Date.now()): Promise<UsageSummary> {
   const cutoffMs = now - MAX_WINDOW_MS;
-  const [claudeFiles, codexActive, codexArchived, dshFiles, agyFiles] = await Promise.all([
-    listRecentJsonl(path.join(home, '.claude', 'projects'), 2, cutoffMs, false),
-    listRecentJsonl(path.join(home, '.codex', 'sessions'), 4, cutoffMs, false),
-    listRecentJsonl(path.join(home, '.codex', 'archived_sessions'), 4, cutoffMs, false),
+  const [
+    claudeFiles,
+    coworkRecords,
+    codexActive,
+    codexArchived,
+    dshFiles,
+    agyFiles,
+    geminiRecords,
+    opencodeRecords,
+    cursorRecords,
+  ] = await Promise.all([
+    listRecentClaudeCodeFiles(home, cutoffMs),
+    collectCoworkUsageRecords(home, cutoffMs),
+    listRecentJsonl(path.join(home, '.codex', 'sessions'), 4, cutoffMs, true),
+    listRecentJsonl(path.join(home, '.codex', 'archived_sessions'), 4, cutoffMs, true),
     listRecentJsonl(path.join(home, '.dsh', 'sessions'), 3, cutoffMs, true),
     listRecentAntigravityTranscripts(home, cutoffMs),
+    collectGeminiUsageRecords(home, cutoffMs),
+    collectOpenCodeUsageRecords(home, cutoffMs),
+    collectCursorUsageRecords(home),
   ]);
   const codexFiles = [...codexActive, ...codexArchived];
 
-  const allRecords: UsageRecord[] = [];
+  const allRecords: UsageRecord[] = [
+    ...coworkRecords,
+    ...geminiRecords,
+    ...opencodeRecords,
+    ...cursorRecords,
+  ];
   let newestCodexRl: CodexParsedFile['latestRateLimit'] = null;
 
   const loadOrParse = async (

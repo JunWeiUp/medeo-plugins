@@ -123,7 +123,7 @@ export async function startIsland(): Promise<void> {
     opts?: { isChild?: boolean; childCount?: number; expanded?: boolean; onToggleChildren?: () => void },
   ) => {
     const badge = badgeMeta(sess);
-    const brandName = familyDisplayName(sess.family, sess.appLabel);
+    const brandName = sess.appLabel || familyDisplayName(sess.family);
     const brandColor = BRAND_COLOR[sess.family] ?? BRAND_COLOR.other;
 
     const metaParts: string[] = [];
