@@ -6,9 +6,19 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, formatDuration, normalizeSettings } from '../src/alerts.ts';
-import { classifyAntigravityRow, classifyClaudeTail, classifyCodexTail, collectSessions } from '../src/agents.ts';
+import {
+  classifyAntigravityRow,
+  classifyClaudeTail,
+  classifyCodexTail,
+  classifyCursorTail,
+  classifyGeminiSession,
+  classifyOpenCodeRow,
+  collectSessions,
+  extractClaudeAuditTasks,
+} from '../src/agents.ts';
 import { computePopoverBounds } from '../src/popover-bounds.ts';
 import { buildPlatformChips, buildSessionTree, countPopoverTabs } from '../src/ui/session-tree.ts';
 import { collectDiskGovernance, EMPTY_DISK, parseWorktreePorcelain } from '../src/disk.ts';
@@ -17,8 +27,20 @@ import { matchInspectTarget, searchLauncherItems } from '../src/launcher.ts';
 import { EMPTY_NETWORK, countDirectPublicIpv6Sockets, isPublicIpv6Endpoint, parseAgentConnections, parseScutilProxy, parseVpnInterfaces } from '../src/network.ts';
 import { buildAgentProcessGroups, classifyAgentFamily, flattenGroupPids, parseElapsed, parsePsOutput } from '../src/processes.ts';
 import { extractActiveSsh, parseSshConfig, parseTailscaleStatus } from '../src/remote.ts';
-import { formatRrule, formatT3Schedule, parseClaudeScheduledTasksJson, parseCodexAutomationToml, parseCrontab, parseLaunchAgentJson, parseLaunchctlList, parsePaseoScheduleJson } from '../src/schedules.ts';
-import { EMPTY_USAGE, aggregateUsage, parseAntigravityUsageJsonl, parseClaudeUsageJsonl, parseCodexUsageJsonl, parseDshUsageJsonl } from '../src/usage.ts';
+import { collectSchedules, formatRrule, formatT3Schedule, parseClaudeScheduledTasksJson, parseCodexAutomationToml, parseCrontab, parseLaunchAgentJson, parseLaunchctlList, parsePaseoScheduleJson } from '../src/schedules.ts';
+import {
+  EMPTY_USAGE,
+  aggregateUsage,
+  collectUsage,
+  parseAntigravityUsageJsonl,
+  parseClaudeCoworkAuditUsage,
+  parseClaudeUsageJsonl,
+  parseCodexUsageJsonl,
+  parseCursorUsageRows,
+  parseDshUsageJsonl,
+  parseGeminiUsage,
+  parseOpenCodeUsageRows,
+} from '../src/usage.ts';
 
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -656,5 +678,393 @@ test('manifest commands and all 3 locale catalogs stay in 100% parity', () => {
   for (const prop of Object.keys(manifest.contributes.configuration.properties)) {
     assert.ok(`config.${prop}.title` in en, `missing locale key config.${prop}.title`);
     assert.ok(`config.${prop}.description` in en, `missing locale key config.${prop}.description`);
+  }
+});
+
+test('classifyClaudeTail handles Cowork audit.jsonl events and caps stale false-positive stalls', () => {
+  const now = 1_700_000_000_000;
+
+  // Cowork audit.jsonl: permission_request -> waiting
+  const permTail = [
+    JSON.stringify({ type: 'user', message: { content: 'Edit chart units' }, _audit_timestamp: '2026-12-28T03:54:00Z' }),
+    JSON.stringify({ type: 'system', subtype: 'permission_request', tool_name: 'Bash', _audit_timestamp: '2026-12-28T03:54:30Z' }),
+  ].join('\n');
+  const permRes = classifyClaudeTail(permTail, now - 20_000, now, true, 12);
+  assert.equal(permRes.state, 'waiting');
+  assert.match(permRes.reason, /Bash/);
+
+  // Cowork audit.jsonl: permission_response + system:status requesting -> running even past 2m thinking window
+  const thinkTail = [
+    permTail,
+    JSON.stringify({ type: 'system', subtype: 'permission_response', tool_name: 'Bash', granted: true }),
+    JSON.stringify({ type: 'system', subtype: 'status', status: 'requesting' }),
+  ].join('\n');
+  const thinkRes = classifyClaudeTail(thinkTail, now - 3 * 60_000, now, true, 12);
+  assert.equal(thinkRes.state, 'running');
+
+  // Cowork audit.jsonl: result:success clears inFlight and marks done
+  const doneTail = [
+    thinkTail,
+    JSON.stringify({ type: 'assistant', message: { stop_reason: null, content: [{ type: 'text', text: 'Updated Treemap units.' }] } }),
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false }),
+  ].join('\n');
+  const doneRes = classifyClaudeTail(doneTail, now - 5 * 60_000, now, true, 12);
+  assert.equal(doneRes.state, 'done');
+  assert.equal(doneRes.unread, true);
+
+  // Ghost-stall regression: a 9-hour-old abandoned log must be idle, NOT stalled.
+  const ghostTail = [
+    JSON.stringify({ type: 'user', message: { content: 'Old task' } }),
+    JSON.stringify({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'Bash' }] } }),
+  ].join('\n');
+  const ghostRes = classifyClaudeTail(ghostTail, now - 9 * 60 * 60_000, now, true, 12);
+  assert.equal(ghostRes.state, 'idle');
+
+  // Audit background tasks extraction
+  const tasksTail = [
+    JSON.stringify({ type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'tu1', description: '全球 TAM 飞书文档树', timestamp: new Date(now - 30_000).toISOString() }),
+    JSON.stringify({ type: 'system', subtype: 'task_progress', task_id: 't1', tool_use_id: 'tu1', last_tool_name: 'Read', timestamp: new Date(now - 10_000).toISOString() }),
+    JSON.stringify({ type: 'system', subtype: 'task_started', task_id: 't2', tool_use_id: 'tu2', description: '悬停卡片版面', timestamp: new Date(now - 120_000).toISOString() }),
+    JSON.stringify({ type: 'system', subtype: 'task_notification', task_id: 't2', tool_use_id: 'tu2', status: 'completed', summary: 'Done', timestamp: new Date(now - 60_000).toISOString() }),
+  ].join('\n');
+  const tasks = extractClaudeAuditTasks(tasksTail, now);
+  assert.equal(tasks.length, 2);
+  assert.equal(tasks.find(t => t.taskId === 't1')?.status, 'running');
+  assert.equal(tasks.find(t => t.taskId === 't1')?.lastToolName, 'Read');
+  assert.equal(tasks.find(t => t.taskId === 't2')?.status, 'completed');
+});
+
+test('collectSessions discovers Claude Cowork (standard + 3p), running Threads, subagent .meta.json, and Code-tab lineage', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'agent-monitor-cowork-'));
+  try {
+    const now = Date.now();
+    const liveClaudeGroup = [{
+      id: 'proc:claude', family: 'claude', label: 'Claude', appName: 'Claude',
+      rootPids: [4321], processCount: 2, shellChildCount: 0, totalCpu: 15, totalRssKb: 200_000,
+      maxElapsedSec: 120, stalledCount: 0,
+      roots: [{ pid: 4321, ppid: 1, command: 'Claude', args: '/Applications/Claude.app/Contents/MacOS/Claude', cpu: 15, rssKb: 200_000, elapsedSec: 120, state: 'S', family: 'claude', role: 'agent', cwd: '/tmp/tam', stalled: false, stallReason: null, children: [] }],
+    }];
+
+    // 1) Claude-3p Cowork parent (pinned, last active 36h ago) + active dispatch_child Thread (running 20s ago!)
+    const coworkAcct = path.join(root, 'Library', 'Application Support', 'Claude-3p', 'local-agent-mode-sessions', 'org11111', 'acct2222');
+    mkdirSync(coworkAcct, { recursive: true });
+    writeFileSync(path.join(coworkAcct, 'spaces.json'), JSON.stringify({
+      spaces: [{ id: 'sp-info', name: 'Info Input & Process', folders: [{ path: '/tmp/tam' }] }],
+    }));
+
+    // Parent Cowork session (>24h old, must still be pulled in because child Thread is active!)
+    const parentId = 'local_11111111-2222-3333-4444-555555555555';
+    writeFileSync(path.join(coworkAcct, `${parentId}.json`), JSON.stringify({
+      sessionId: parentId,
+      title: 'Info Input & Process',
+      spaceId: 'sp-info',
+      sessionType: 'agent',
+      lastActivityAt: now - 36 * 60 * 60_000,
+      isArchived: false,
+    }));
+
+    // Child dispatch_child Thread with live audit.jsonl (short8 folder `aaaaaaaa`) + in-flight audit task + subagent .meta.json
+    const childId = 'local_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const childDir = path.join(coworkAcct, 'aaaaaaaa');
+    const childSubDir = path.join(childDir, '.claude', 'projects', 'session', 'cli-child-1', 'subagents');
+    mkdirSync(childSubDir, { recursive: true });
+    writeFileSync(path.join(coworkAcct, `${childId}.json`), JSON.stringify({
+      sessionId: childId,
+      cliSessionId: 'cli-child-1',
+      title: '全球 TAM 飞书文档树',
+      spaceId: 'sp-info',
+      sessionType: 'dispatch_child',
+      parentSessionId: parentId,
+      lastActivityAt: now - 5 * 60_000, // stale metadata, audit.jsonl is 20s fresh!
+      isArchived: false,
+    }));
+    const auditPath = path.join(childDir, 'audit.jsonl');
+    writeFileSync(auditPath, [
+      JSON.stringify({ type: 'user', message: { content: '附图，Treemap 视图，要加上数字的单位' }, _audit_timestamp: new Date(now - 25_000).toISOString() }),
+      JSON.stringify({ type: 'system', subtype: 'status', status: 'requesting', _audit_timestamp: new Date(now - 20_000).toISOString() }),
+      JSON.stringify({ type: 'system', subtype: 'task_started', task_id: 'bg-treemap', tool_use_id: 'tu-bg-1', description: '检查 Treemap 单位', _audit_timestamp: new Date(now - 15_000).toISOString() }),
+      JSON.stringify({ type: 'system', subtype: 'task_started', task_id: 'bg-covered', tool_use_id: 'tu-sub-file', description: 'Subagent with JSONL', _audit_timestamp: new Date(now - 18_000).toISOString() }),
+    ].join('\n') + '\n');
+    const t20s = new Date(now - 20_000);
+    utimesSync(auditPath, t20s, t20s);
+
+    // Subagent file with .meta.json (must deduplicate against bg-covered via toolUseId & use meta.description as title)
+    const subFile = path.join(childSubDir, 'agent-a1b2c3d4.jsonl');
+    writeFileSync(subFile, `${JSON.stringify({ type: 'user', message: { content: 'Inspect files' } })}\n`);
+    writeFileSync(path.join(childSubDir, 'agent-a1b2c3d4.meta.json'), JSON.stringify({
+      agentType: 'Explore',
+      description: '遍历全部 Treemap 页面',
+      toolUseId: 'tu-sub-file',
+    }));
+
+    // 2) Claude Code multi-account (~/.claude-work) + subagent .meta.json + Code-tab desktop lineage
+    const workProj = path.join(root, '.claude-work', 'projects', '-tmp-code');
+    const workSubDir = path.join(workProj, 'cli-main-99', 'subagents');
+    mkdirSync(workSubDir, { recursive: true });
+    writeFileSync(path.join(workProj, 'cli-main-99.jsonl'), `${JSON.stringify({ type: 'user', cwd: '/tmp/code', message: { content: 'raw prompt' } })}\n${JSON.stringify({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] } })}\n`);
+    const oldSubPath = path.join(workSubDir, 'agent-deadbeef.jsonl');
+    writeFileSync(oldSubPath, `${JSON.stringify({ type: 'user', message: { content: 'old step' } })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } })}\n`);
+    writeFileSync(path.join(workSubDir, 'agent-deadbeef.meta.json'), JSON.stringify({ description: 'Check CI logs' }));
+    const t9h = new Date(now - 9 * 60 * 60_000);
+    utimesSync(oldSubPath, t9h, t9h);
+
+    const codeTabDir = path.join(root, 'Library', 'Application Support', 'Claude-3p', 'claude-code-sessions', 'org1', 'acct1');
+    mkdirSync(codeTabDir, { recursive: true });
+    writeFileSync(path.join(codeTabDir, 'local_code99.json'), JSON.stringify({
+      sessionId: 'local_code99',
+      cliSessionId: 'cli-main-99',
+      title: '桌面端标题覆盖',
+      cwd: '/tmp/code',
+      dispatchParentId: parentId,
+    }));
+
+    const sessions = await collectSessions({ home: root, now, stallMinutes: 12, processGroups: liveClaudeGroup });
+    const coworkParent = sessions.find(s => s.id === `cowork:${parentId}`);
+    const coworkChild = sessions.find(s => s.id === `cowork:${childId}`);
+    const coworkSub = sessions.find(s => s.id === `cowork:${childId}:sub:agent-a1b2c3d4`);
+    const coworkBgTask = sessions.find(s => s.id === `cowork:${childId}:task:bg-treemap`);
+    const coworkDupTask = sessions.find(s => s.id === `cowork:${childId}:task:bg-covered`);
+    const codeSess = sessions.find(s => s.id === 'claude:cli-main-99');
+    const codeOldSub = sessions.find(s => s.id === 'claude:cli-main-99:agent-deadbeef');
+
+    assert.ok(coworkParent, 'pulls in referenced Cowork parent even when >24h old');
+    assert.ok(coworkChild, 'discovers running Cowork dispatch_child Thread');
+    assert.equal(coworkChild.appLabel, 'Claude Cowork');
+    assert.equal(coworkChild.state, 'running');
+    assert.equal(coworkChild.parentId, `cowork:${parentId}`);
+    assert.equal(coworkChild.project, 'Info Input & Process');
+
+    assert.ok(coworkSub, 'discovers Cowork subagent with .meta.json description');
+    assert.equal(coworkSub.title, '遍历全部 Treemap 页面');
+    assert.equal(coworkSub.parentId, `cowork:${childId}`);
+
+    assert.ok(coworkBgTask, 'surfaces active audit.jsonl task not backed by subagent JSONL');
+    assert.equal(coworkBgTask.state, 'running');
+    assert.equal(coworkBgTask.title, '检查 Treemap 单位');
+    assert.equal(coworkDupTask, undefined, 'deduplicates audit task already backed by subagent JSONL');
+
+    assert.ok(codeSess, 'discovers multi-account ~/.claude-work session');
+    assert.equal(codeSess.title, '桌面端标题覆盖');
+    assert.equal(codeSess.parentId, `cowork:${parentId}`);
+    assert.ok(codeOldSub, 'discovers Claude Code subagent with .meta.json');
+    assert.equal(codeOldSub.title, 'Check CI logs');
+    assert.equal(codeOldSub.state, 'idle', '9h-old subagent of finished session must not false-positive as stalled');
+
+    // Verify popover tree nests the running Cowork Thread directly under its parent in the Running tab!
+    const runningTree = buildSessionTree(sessions, 'running', 'claude');
+    const parentNode = runningTree.find(n => n.session.id === `cowork:${parentId}`);
+    assert.ok(parentNode, 'parent stays visible in running tab when child Thread is running');
+    assert.ok(parentNode.children.some(c => c.id === `cowork:${childId}`));
+
+    // 3) Claude Desktop 19.x `<account>/agent/local_*.json` + remote Code-tab record without local JSONL + Local VM processes
+    const agentSubdir = path.join(coworkAcct, 'agent');
+    const agentThreadDir = path.join(agentSubdir, 'bbbbbbbb');
+    mkdirSync(agentThreadDir, { recursive: true });
+    const agentThreadId = 'local_bbbbbbbb-1111-4444-8888-999999999999';
+    writeFileSync(path.join(agentSubdir, `${agentThreadId}.json`), JSON.stringify({
+      sessionId: agentThreadId,
+      title: '19.x Agent Subdir Thread',
+      sessionType: 'dispatch_child',
+      parentSessionId: parentId,
+      lastActivityAt: now - 15_000,
+    }));
+    writeFileSync(path.join(agentThreadDir, 'audit.jsonl'), `${JSON.stringify({ type: 'system', subtype: 'status', status: 'requesting' })}\n`);
+    writeFileSync(path.join(agentSubdir, 'local_cccccccc-1111-4444-8888-999999999999.json'), JSON.stringify({
+      sessionId: 'local_cccccccc-1111-4444-8888-999999999999',
+      title: 'Plain main chat without transcript',
+      sessionType: 'main_chat',
+      lastActivityAt: now - 10_000,
+    }));
+    writeFileSync(path.join(codeTabDir, 'local_remote1.json'), JSON.stringify({
+      sessionId: 'local_remote1',
+      title: 'Remote Bridge Code Thread',
+      cwd: '/tmp/remote-repo',
+      dispatchParentId: parentId,
+      lastActivityAt: now - 12_000,
+    }));
+
+    const sessions19 = await collectSessions({ home: root, now, stallMinutes: 12, processGroups: liveClaudeGroup });
+    const agentThread = sessions19.find(s => s.id === `cowork:${agentThreadId}`);
+    assert.ok(agentThread && agentThread.state === 'running' && agentThread.parentId === `cowork:${parentId}`, 'discovers 19.x <account>/agent/ dispatch_child thread');
+    assert.equal(sessions19.find(s => s.id === 'cowork:local_cccccccc-1111-4444-8888-999999999999'), undefined, 'skips plain main_chat without transcript');
+    const remoteBridge = sessions19.find(s => s.id === 'claude:local_remote1');
+    assert.ok(remoteBridge && remoteBridge.state === 'running' && remoteBridge.parentId === `cowork:${parentId}`, 'surfaces remote claude-code-sessions without local JSONL');
+    assert.equal(classifyAgentFamily('cowork_vm_swift', '/Applications/Claude.app/cowork_vm_swift'), 'claude');
+    assert.equal(classifyAgentFamily('vzgvisor', 'vzgvisor --root /tmp/vm'), 'claude');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('collectSessions discovers Cursor, Gemini CLI, OpenCode, Codex SQLite lineage, and DeepSeek rows.*.val', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'agent-monitor-multi-'));
+  try {
+    const now = Date.now();
+
+    // 1) Cursor transcript + subagent + acp-sessions metadata
+    const cursorSessDir = path.join(root, '.cursor', 'projects', 'Users-demo-webapp', 'agent-transcripts', 'cur-1');
+    mkdirSync(path.join(cursorSessDir, 'subagents'), { recursive: true });
+    writeFileSync(path.join(cursorSessDir, 'cur-1.jsonl'), [
+      JSON.stringify({ role: 'user', message: { content: '<user_query>Add dark mode toggle</user_query>' } }),
+      JSON.stringify({ role: 'assistant', message: { content: [{ type: 'text', text: 'Updating CSS tokens' }] } }),
+    ].join('\n') + '\n');
+    writeFileSync(path.join(cursorSessDir, 'subagents', 'sub-cur.jsonl'), `${JSON.stringify({ role: 'user', message: { content: 'Audit contrast' } })}\n`);
+    mkdirSync(path.join(root, '.cursor', 'acp-sessions', 'cur-1'), { recursive: true });
+    writeFileSync(path.join(root, '.cursor', 'acp-sessions', 'cur-1', 'meta.json'), JSON.stringify({ cwd: '/Users/demo/webapp' }));
+
+    // 2) Gemini CLI delta-log session (.jsonl) with awaiting_approval (strictly isolated from antigravity)
+    const gemDir = path.join(root, '.gemini', 'tmp', 'my-cli-proj', 'chats');
+    mkdirSync(gemDir, { recursive: true });
+    writeFileSync(path.join(root, '.gemini', 'tmp', 'my-cli-proj', '.project_root'), '/Users/demo/my-cli-proj');
+    writeFileSync(path.join(gemDir, 'session-2026-12-28-g1.jsonl'), [
+      JSON.stringify({ sessionId: 'gem-1', projectHash: 'abc', startTime: new Date(now - 60_000).toISOString() }),
+      JSON.stringify({ id: 'u1', type: 'user', content: 'Deploy release script', timestamp: new Date(now - 40_000).toISOString() }),
+      JSON.stringify({ id: 'm1', type: 'gemini', model: 'gemini-2.5-pro', content: '', toolCalls: [{ name: 'run_shell_command', status: 'awaiting_approval' }], tokens: { input: 5000, cached: 3000, output: 400, thoughts: 100 }, timestamp: new Date(now - 15_000).toISOString() }),
+    ].join('\n') + '\n');
+
+    // 3) OpenCode opencode.db (parent + child session, active running tool)
+    const ocDir = path.join(root, '.local', 'share', 'opencode');
+    mkdirSync(ocDir, { recursive: true });
+    const ocDb = path.join(ocDir, 'opencode.db');
+    {
+      const db = new DatabaseSync(ocDb);
+      db.exec(`
+        CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, name TEXT, time_created INTEGER, time_updated INTEGER);
+        CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, slug TEXT, directory TEXT, title TEXT, model TEXT, time_created INTEGER, time_updated INTEGER);
+        CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+        CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, time_created INTEGER, data TEXT);
+        INSERT INTO project VALUES ('p1', '/Users/demo/oc-repo', 'oc-repo', ${now - 60_000}, ${now - 10_000});
+        INSERT INTO session VALUES ('oc-parent', 'p1', NULL, 's1', '/Users/demo/oc-repo', 'Refactor router', 'claude-sonnet-4-6', ${now - 60_000}, ${now - 10_000});
+        INSERT INTO session VALUES ('oc-child', 'p1', 'oc-parent', 's2', '/Users/demo/oc-repo', 'Run router tests', 'claude-sonnet-4-6', ${now - 30_000}, ${now - 5_000});
+        INSERT INTO message VALUES ('m1', 'oc-parent', ${now - 10_000}, '{"role":"assistant","modelID":"claude-sonnet-4-6","time":{"created":${now - 10_000},"completed":${now - 8_000}},"tokens":{"input":1000,"output":300,"reasoning":50,"cache":{"read":4000,"write":200}}}');
+        INSERT INTO message VALUES ('m2', 'oc-child', ${now - 5_000}, '{"role":"assistant","modelID":"claude-sonnet-4-6","time":{"created":${now - 5_000}}}');
+        INSERT INTO part VALUES ('pt1', 'oc-child', 'm2', ${now - 5_000}, '{"type":"tool","tool":"bash","state":{"status":"running"}}');
+      `);
+      db.close();
+    }
+
+    // 4) Codex state_5.sqlite title + thread_spawn_edges lineage
+    const codexDir = path.join(root, '.codex', 'sessions', '2026', '12', '28');
+    mkdirSync(codexDir, { recursive: true });
+    const pRollout = path.join(codexDir, 'rollout-2026-12-28T03-00-00000000-0000-4000-8000-000000000001.jsonl');
+    const cRollout = path.join(codexDir, 'rollout-2026-12-28T03-01-00000000-0000-4000-8000-000000000002.jsonl');
+    writeFileSync(pRollout, `${JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'Coordinating' } })}\n`);
+    writeFileSync(cRollout, `${JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'Sub-task' } })}\n`);
+    {
+      const db = new DatabaseSync(path.join(root, '.codex', 'state_5.sqlite'));
+      db.exec(`
+        CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, rollout_path TEXT, updated_at_ms INTEGER);
+        CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT);
+        INSERT INTO threads VALUES ('00000000-0000-4000-8000-000000000001', 'Codex SQLite Title', '/Users/demo/codex-repo', '${pRollout}', ${now - 30_000});
+        INSERT INTO threads VALUES ('00000000-0000-4000-8000-000000000002', 'Codex Sub-Agent', '/Users/demo/codex-repo', '${cRollout}', ${now - 15_000});
+        INSERT INTO thread_spawn_edges VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002');
+      `);
+      db.close();
+    }
+
+    // 5) DeepSeek Harness real nested rows.*.val schema (+ blank session skipped)
+    const dshDir = path.join(root, '.dsh', 'storages', 'session_projcache', 'sessions');
+    mkdirSync(dshDir, { recursive: true });
+    writeFileSync(path.join(dshDir, 'dsh-real.json'), JSON.stringify({
+      identity: { id: 'dsh-real', cwd: '/Users/demo/dsh-app' },
+      rows: {
+        title: { val: 'Real Nested DSH Title' },
+        workingDirectory: { val: '/Users/demo/dsh-app' },
+        timeContext: { val: { lastMessageTime: now - 10_000 } },
+        sessionListMetadata: { val: { blank: false } },
+        sessionStats: { val: { turns: 7 } },
+      },
+    }));
+    writeFileSync(path.join(dshDir, 'dsh-blank.json'), JSON.stringify({
+      identity: { id: 'dsh-blank' },
+      rows: { sessionListMetadata: { val: { blank: true } } },
+    }));
+
+    const sessions = await collectSessions({ home: root, now, stallMinutes: 12, processGroups: [] });
+
+    const cur = sessions.find(s => s.id === 'cursor:cur-1');
+    const curSub = sessions.find(s => s.id === 'cursor:cur-1:sub-cur');
+    assert.ok(cur && cur.title === 'Add dark mode toggle' && cur.project === 'webapp');
+    assert.ok(curSub && curSub.parentId === 'cursor:cur-1');
+
+    const gem = sessions.find(s => s.id === 'gemini:gem-1');
+    assert.ok(gem && gem.state === 'waiting' && gem.title === 'Deploy release script' && gem.project === 'my-cli-proj');
+
+    const ocP = sessions.find(s => s.id === 'opencode:oc-parent');
+    const ocC = sessions.find(s => s.id === 'opencode:oc-child');
+    assert.ok(ocP && ocP.title === 'Refactor router' && ocP.project === 'oc-repo');
+    assert.ok(ocC && ocC.parentId === 'opencode:oc-parent' && ocC.state === 'running');
+
+    const codexP = sessions.find(s => s.title === 'Codex SQLite Title');
+    const codexC = sessions.find(s => s.title === 'Codex Sub-Agent');
+    assert.ok(codexP && codexC && codexC.parentId === codexP.id);
+
+    const dshReal = sessions.find(s => s.id === 'deepseek:dsh-real');
+    assert.ok(dshReal && dshReal.title === 'Real Nested DSH Title' && dshReal.stepCount === 7);
+    assert.equal(sessions.find(s => s.id === 'deepseek:dsh-blank'), undefined);
+
+    // Pure classifier unit checks
+    assert.equal(classifyCursorTail('', now - 5000, now, false, 12).state, 'running');
+    assert.equal(classifyGeminiSession('not json', false, now, now, false, 12), null);
+    assert.equal(classifyOpenCodeRow({ id: '', time_updated: now }, now, false, 12, null, ocDb), null);
+
+    // Usage end-to-end across Gemini CLI + OpenCode + Cowork audit fallback + Claude subagents
+    const coworkAcct = path.join(root, 'Library', 'Application Support', 'Claude-3p', 'local-agent-mode-sessions', 'o1', 'a1');
+    mkdirSync(path.join(coworkAcct, '22222222'), { recursive: true });
+    writeFileSync(path.join(coworkAcct, 'local_22222222-0000-4000-8000-000000000000.json'), JSON.stringify({
+      sessionId: 'local_22222222-0000-4000-8000-000000000000',
+      cwd: '/Users/demo/cowork-proj',
+    }));
+    writeFileSync(path.join(coworkAcct, '22222222', 'audit.jsonl'), JSON.stringify({
+      type: 'result',
+      uuid: 'r1',
+      _audit_timestamp: new Date(now - 60_000).toISOString(),
+      modelUsage: { 'claude-opus-4-6': { inputTokens: 2000, outputTokens: 500, cacheReadInputTokens: 6000, cacheCreationInputTokens: 100 } },
+    }) + '\n');
+
+    // Claude Code depth-3 subagent usage
+    const subUsageDir = path.join(root, '.claude', 'projects', '-tmp-p', 's1', 'subagents');
+    mkdirSync(subUsageDir, { recursive: true });
+    writeFileSync(path.join(subUsageDir, 'agent-u1.jsonl'), JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date(now - 30_000).toISOString(),
+      cwd: '/tmp/p',
+      message: { id: 'msg-sub-1', model: 'claude-sonnet-4-6', usage: { input_tokens: 1500, output_tokens: 300, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0 } },
+    }) + '\n');
+
+    const usageSummary = await collectUsage(root, now);
+    assert.ok(usageSummary.byFamily7d.some(f => f.family === 'claude' && f.turns >= 2), 'includes both Cowork audit + depth-3 Claude subagent usage');
+    assert.ok(usageSummary.byFamily7d.some(f => f.family === 'gemini' && f.turns === 1), 'includes Gemini CLI usage');
+    assert.ok(usageSummary.byFamily7d.some(f => f.family === 'opencode' && f.turns === 1), 'includes OpenCode usage');
+
+    // Pure usage helpers
+    const auditRecs = parseClaudeCoworkAuditUsage(
+      JSON.stringify({ type: 'result', uuid: 'r2', _audit_timestamp: new Date(now).toISOString(), modelUsage: { 'claude-sonnet-4-6': { inputTokens: 100, outputTokens: 50 } } }),
+      'proj',
+      now,
+    );
+    assert.equal(auditRecs.length, 1);
+    assert.equal(parseGeminiUsage(JSON.stringify({ messages: [{ type: 'gemini', model: 'gemini-2.5-pro', tokens: { input: 1000, cached: 400, output: 200, thoughts: 50 } }] }), false, 'g', now)[0].inputTokens, 600);
+    assert.equal(parseOpenCodeUsageRows([{ data: JSON.stringify({ role: 'assistant', modelID: 'gpt-5', tokens: { input: 500, output: 100, reasoning: 20, cache: { read: 300, write: 0 } } }) }], now)[0].outputTokens, 120);
+    assert.equal(parseCursorUsageRows([{ value: JSON.stringify({ type: 2, modelInfo: { modelName: 'claude-sonnet-4-6' }, tokenCount: { inputTokens: 800, outputTokens: 200, cacheReadTokens: 1000, cacheWriteTokens: 0 } }) }], now)[0].family, 'cursor');
+
+    // Claude-3p scheduled-tasks.json + disk governance entries (Claude-3p + Cursor App Support + ~/.claude-work)
+    const schedDir = path.join(root, 'Library', 'Application Support', 'Claude-3p', 'local-agent-mode-sessions', 'o1', 'a1');
+    writeFileSync(path.join(schedDir, 'scheduled-tasks.json'), JSON.stringify({
+      scheduledTasks: [{ id: 'c3p-1', name: 'Cowork 3p Digest', cron: '0 9 * * *', enabled: true, prompt: 'Digest' }],
+    }));
+    const schedules = await collectSchedules(root);
+    assert.ok(schedules.some(s => s.id === 'claude-sched:c3p-1'));
+
+    mkdirSync(path.join(root, 'Library', 'Application Support', 'Cursor'), { recursive: true });
+    writeFileSync(path.join(root, 'Library', 'Application Support', 'Cursor', 'blob.bin'), 'x'.repeat(2048));
+    mkdirSync(path.join(root, '.claude-work', 'projects'), { recursive: true });
+    writeFileSync(path.join(root, '.claude-work', 'history.jsonl'), 'y'.repeat(2048));
+    const disk = await collectDiskGovernance({ home: root, projectRoots: [], activeCwds: [] });
+    assert.ok(disk.agents.some(a => a.id === 'claude-app-3p'));
+    assert.ok(disk.agents.some(a => a.id === 'cursor-app'));
+    assert.ok(disk.agents.some(a => a.id === 'claude-extra:.claude-work'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
