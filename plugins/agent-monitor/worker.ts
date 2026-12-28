@@ -13,12 +13,24 @@ import {
   launcher,
   notifications,
   shortcuts,
+  storage,
   system,
   tray,
   type LauncherActionResult,
   type TrayItem,
 } from '@one2x/medeo-plugin-sdk';
-import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, normalizeSettings } from './src/alerts.ts';
+import {
+  buildTrayTitle,
+  countTrayDangerAlerts,
+  DEFAULT_SETTINGS,
+  evaluateAlerts,
+  formatBytes,
+  isOneTimeRiskAlert,
+  normalizeSettings,
+  parseNotifiedRiskAlerts,
+  riskAlertKindsToResetOnSettingsChange,
+  selectAlertsToNotify,
+} from './src/alerts.ts';
 import { collectSessions } from './src/agents.ts';
 import { collectDiskGovernance, EMPTY_DISK } from './src/disk.ts';
 import {
@@ -37,7 +49,7 @@ import { computePopoverBounds, type PointerSnapshot } from './src/popover-bounds
 import { collectRemoteHosts, probeRemoteHost } from './src/remote.ts';
 import { collectSchedules, toggleLaunchAgent } from './src/schedules.ts';
 import { collectUsage, EMPTY_USAGE, formatUsd } from './src/usage.ts';
-import type { FromWindow, MonitorSnapshot, OfficialPluginId, Settings, SystemSummary, TabId, ToWindow, WindowRingAction } from './src/types.ts';
+import type { AlertKind, FromWindow, MonitorSnapshot, OfficialPluginId, Settings, SystemSummary, TabId, ToWindow, WindowRingAction } from './src/types.ts';
 
 const DASHBOARD_WIN = 'dashboard';
 const ISLAND_WIN = 'island';
@@ -49,6 +61,7 @@ const DEEP_SCAN_INTERVAL_MS = 75_000;
 const ECO_REFRESH_INTERVAL_MS = 45_000;
 const NOTIFY_COOLDOWN_MS = 10 * 60_000;
 const BLUR_TOGGLE_DEBOUNCE_MS = 280;
+const NOTIFIED_RISK_ALERTS_KEY = 'notified_risk_alerts';
 
 const home = os.homedir();
 let exited = false;
@@ -64,6 +77,14 @@ let lastTrayPointer: PointerSnapshot | null = null;
 let postQueue = Promise.resolve();
 let trayQueue = Promise.resolve();
 const notifiedAt = new Map<string, number>();
+/** One-time risk alert kinds already attempted/prompted in this run (prevents repeat spam even if OS denies). */
+const notifiedRiskAlerts = new Set<AlertKind>();
+/** One-time risk alert kinds confirmed delivered and persisted across restarts in plugin storage. */
+const persistedRiskAlerts = new Set<AlertKind>();
+let settingsInitialized = false;
+let initPromise: Promise<void> | null = null;
+let riskAlertLoadPromise: Promise<void> | null = null;
+let riskAlertPersistQueue = Promise.resolve();
 /** Tracks the latest `updatedAt` timestamp the user has read for each session id. */
 const readMarks = new Map<string, number>();
 
@@ -355,7 +376,8 @@ function safeHostId(raw: string): string {
 
 async function updateTray(force = false, options?: { throwOnError?: boolean }): Promise<boolean> {
   if (exited) return false;
-  const title = clampUtf8(buildTrayTitle(snapshot.system, { hasIcon: true }), 40);
+  const trayDangerCount = countTrayDangerAlerts(snapshot.alerts, persistedRiskAlerts);
+  const title = clampUtf8(buildTrayTitle({ ...snapshot.system, dangerCount: trayDangerCount }, { hasIcon: true }), 40);
   const s = snapshot.system;
   const topAlerts = snapshot.alerts.slice(0, 3);
   const signature = [
@@ -503,19 +525,128 @@ async function loadSettings(): Promise<Settings> {
   return normalizeSettings(raw);
 }
 
-function maybeNotifyAlerts() {
+function ensureNotifiedRiskAlertsLoaded(): Promise<void> {
+  if (!riskAlertLoadPromise) {
+    riskAlertLoadPromise = storage.get<unknown>(NOTIFIED_RISK_ALERTS_KEY)
+      .then((raw) => {
+        for (const kind of parseNotifiedRiskAlerts(raw)) {
+          notifiedRiskAlerts.add(kind);
+          persistedRiskAlerts.add(kind);
+        }
+      })
+      .catch(() => {});
+  }
+  return riskAlertLoadPromise;
+}
+
+function persistNotifiedRiskAlerts(): Promise<void> {
+  riskAlertPersistQueue = riskAlertPersistQueue
+    .then(() => {
+      if (exited) return;
+      return storage.set(NOTIFIED_RISK_ALERTS_KEY, [...persistedRiskAlerts].sort());
+    })
+    .then(() => undefined, () => undefined);
+  return riskAlertPersistQueue;
+}
+
+function ensureInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = Promise.all([
+      loadSettings().then((loaded) => {
+        if (!exited && !settingsInitialized) {
+          snapshot.settings = loaded;
+          settingsInitialized = true;
+        }
+      }),
+      ensureNotifiedRiskAlertsLoaded(),
+    ]).then(() => {});
+  }
+  return initPromise;
+}
+
+async function resetRiskAlertsForSettingsChange(prev: Settings, next: Settings): Promise<void> {
+  const toReset = riskAlertKindsToResetOnSettingsChange(prev, next);
+  if (toReset.length === 0) return;
+  await ensureNotifiedRiskAlertsLoaded();
+  let persistedChanged = false;
+  for (const kind of toReset) {
+    notifiedRiskAlerts.delete(kind);
+    if (persistedRiskAlerts.delete(kind)) persistedChanged = true;
+  }
+  if (persistedChanged && !exited) {
+    await persistNotifiedRiskAlerts();
+  }
+}
+
+async function applyNormalizedSettings(next: Settings): Promise<void> {
+  const prev = snapshot.settings;
+  const wasInitialized = settingsInitialized;
+  snapshot.settings = next;
+  settingsInitialized = true;
+  restartPolling();
+  if (wasInitialized) {
+    await resetRiskAlertsForSettingsChange(prev, next);
+  }
+  if (!exited) {
+    await runTelemetry(true);
+  }
+}
+
+async function maybeNotifyAlerts(): Promise<void> {
+  await ensureNotifiedRiskAlertsLoaded();
   if (exited || !snapshot.settings.notifyWaiting) return;
   const now = Date.now();
-  for (const alert of snapshot.alerts) {
-    if (alert.severity !== 'danger' && alert.kind !== 'waiting-session') continue;
-    const prev = notifiedAt.get(alert.id) ?? 0;
-    if (now - prev < NOTIFY_COOLDOWN_MS) continue;
-    notifiedAt.set(alert.id, now);
-    void notifications.show(
+  const pending = selectAlertsToNotify(snapshot.alerts, {
+    now,
+    cooldownMs: NOTIFY_COOLDOWN_MS,
+    notifiedAt,
+    notifiedRiskKinds: notifiedRiskAlerts,
+  });
+  if (pending.length === 0) return;
+
+  // Claim slots synchronously before awaiting I/O so overlapping refreshes cannot double-notify.
+  for (const alert of pending) {
+    if (isOneTimeRiskAlert(alert.kind)) {
+      notifiedRiskAlerts.add(alert.kind);
+    } else {
+      notifiedAt.set(alert.id, now);
+    }
+  }
+
+  const catalog = await i18n.catalog().catch(() => ({} as Record<string, string>));
+  if (exited) return;
+  const localize = (
+    key: string | undefined,
+    params: Record<string, string | number> | undefined,
+    fallback: string,
+  ) => {
+    let text = (key ? catalog[key] : undefined) ?? fallback;
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  };
+
+  let persistedChanged = false;
+  for (const alert of pending) {
+    if (exited) break;
+    const title = localize(alert.titleKey, alert.params, alert.title);
+    const detail = localize(alert.detailKey, alert.params, alert.detail);
+    const ok = await notifications.show(
       safeHostId(alert.id),
-      clampUtf8(alert.title, 156),
-      clampUtf8(alert.detail, 2000),
-    ).catch(() => {});
+      clampUtf8(title, 156),
+      clampUtf8(detail, 2000),
+    ).then(() => true, () => false);
+    if (ok && isOneTimeRiskAlert(alert.kind) && !persistedRiskAlerts.has(alert.kind)) {
+      persistedRiskAlerts.add(alert.kind);
+      persistedChanged = true;
+    }
+  }
+
+  if (persistedChanged && !exited) {
+    await persistNotifiedRiskAlerts();
   }
 }
 
@@ -531,6 +662,8 @@ async function runTelemetry(deep = false): Promise<void> {
     post({ type: 'snapshot', snapshot });
 
     try {
+      await ensureInitialized();
+      if (exited) return;
       const now = Date.now();
       const needDeep = deep || now - lastDeepScan >= DEEP_SCAN_INTERVAL_MS || !snapshot.disk.scannedAt;
       const needEco = deep || now - lastEcoRefresh >= ECO_REFRESH_INTERVAL_MS;
@@ -629,7 +762,7 @@ async function runTelemetry(deep = false): Promise<void> {
       };
 
       post({ type: 'snapshot', snapshot });
-      maybeNotifyAlerts();
+      await maybeNotifyAlerts();
       await updateTray();
     } catch (err) {
       console.error('agent-monitor telemetry failed:', err);
@@ -708,10 +841,9 @@ async function applySettingsPatch(patch: Partial<Settings>) {
       await config.set(key, conv(patch[field])).catch(() => {});
     }
   }
-  snapshot.settings = await loadSettings();
-  restartPolling();
+  const loaded = await loadSettings();
   toast(await t('toast.settingsSaved', {}, 'Settings saved'), 'success');
-  void runTelemetry(true);
+  void applyNormalizedSettings(loaded);
 }
 
 // ------------------------------------------------------------------ Medeo Launcher Protocol v1
@@ -953,6 +1085,13 @@ export const { activate, deactivate } = definePlugin({
     lastPopoverBlurAt = 0;
     lastTrayPointer = null;
     readMarks.clear();
+    notifiedAt.clear();
+    notifiedRiskAlerts.clear();
+    persistedRiskAlerts.clear();
+    settingsInitialized = false;
+    initPromise = null;
+    riskAlertLoadPromise = null;
+    riskAlertPersistQueue = Promise.resolve();
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -1034,9 +1173,7 @@ export const { activate, deactivate } = definePlugin({
     context.subscriptions.push({
       dispose: config.onDidChange(values => {
         if (exited) return;
-        snapshot.settings = normalizeSettings(values);
-        restartPolling();
-        void runTelemetry(true);
+        void applyNormalizedSettings(normalizeSettings(values));
       }),
     });
 
@@ -1052,7 +1189,7 @@ export const { activate, deactivate } = definePlugin({
     void mountTrayWithRetry();
     void registerShortcutsWithRetry();
     void (async () => {
-      snapshot.settings = await loadSettings();
+      await ensureInitialized();
       if (exited) return;
       restartPolling();
       await runTelemetry(true);
