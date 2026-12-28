@@ -8,7 +8,19 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { buildTrayTitle, DEFAULT_SETTINGS, evaluateAlerts, formatBytes, formatDuration, normalizeSettings } from '../src/alerts.ts';
+import {
+  buildTrayTitle,
+  countTrayDangerAlerts,
+  DEFAULT_SETTINGS,
+  evaluateAlerts,
+  formatBytes,
+  formatDuration,
+  isOneTimeRiskAlert,
+  normalizeSettings,
+  parseNotifiedRiskAlerts,
+  riskAlertKindsToResetOnSettingsChange,
+  selectAlertsToNotify,
+} from '../src/alerts.ts';
 import {
   classifyAntigravityRow,
   classifyClaudeTail,
@@ -1067,4 +1079,68 @@ test('collectSessions discovers Cursor, Gemini CLI, OpenCode, Codex SQLite linea
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('one-time risk alert policy prompts ipv6/country once, preserves actionable cooldowns, and clears tray badge after prompt', () => {
+  assert.equal(isOneTimeRiskAlert('ipv6-exposure'), true);
+  assert.equal(isOneTimeRiskAlert('country-mismatch'), true);
+  assert.equal(isOneTimeRiskAlert('waiting-session'), false);
+  assert.equal(isOneTimeRiskAlert('stalled-agent'), false);
+  assert.equal(isOneTimeRiskAlert('disk-high'), false);
+
+  assert.deepEqual([...parseNotifiedRiskAlerts(['ipv6-exposure', 'bogus', 123, 'country-mismatch'])].sort(), [
+    'country-mismatch',
+    'ipv6-exposure',
+  ]);
+  assert.deepEqual([...parseNotifiedRiskAlerts({ 'ipv6-exposure': true, 'country-mismatch': false, unknown: true })], [
+    'ipv6-exposure',
+  ]);
+  assert.equal(parseNotifiedRiskAlerts(null).size, 0);
+
+  const alerts = [
+    { id: 'net:ipv6', kind: 'ipv6-exposure', severity: 'danger', title: 'IPv6', detail: 'd', tab: 'network' },
+    { id: 'net:country', kind: 'country-mismatch', severity: 'danger', title: 'Country', detail: 'd', tab: 'network' },
+    { id: 'stalled-session:s1', kind: 'stalled-agent', severity: 'danger', title: 'Stalled', detail: 'd', tab: 'overview' },
+    { id: 'waiting:s2', kind: 'waiting-session', severity: 'warning', title: 'Waiting', detail: 'd', tab: 'overview' },
+    { id: 'disk:high', kind: 'disk-high', severity: 'warning', title: 'Disk', detail: 'd', tab: 'disk' },
+    { id: 'net:ip-changed', kind: 'ip-changed', severity: 'info', title: 'IP', detail: 'd', tab: 'network' },
+  ];
+
+  const cooldownMs = 10 * 60_000;
+  const t0 = 1_700_000_000_000;
+  const notifiedAt = new Map();
+  const notifiedRiskKinds = new Set();
+
+  // First evaluation: selects both risk alerts + stalled + waiting (excludes disk-high & ip-changed).
+  const first = selectAlertsToNotify(alerts, { now: t0, cooldownMs, notifiedAt, notifiedRiskKinds });
+  assert.deepEqual(first.map(a => a.id), ['net:ipv6', 'net:country', 'stalled-session:s1', 'waiting:s2']);
+
+  // Record delivery.
+  for (const a of first) {
+    if (isOneTimeRiskAlert(a.kind)) notifiedRiskKinds.add(a.kind);
+    else notifiedAt.set(a.id, t0);
+  }
+
+  // Within cooldown: nothing fires.
+  const withinCooldown = selectAlertsToNotify(alerts, { now: t0 + 5 * 60_000, cooldownMs, notifiedAt, notifiedRiskKinds });
+  assert.deepEqual(withinCooldown, []);
+
+  // After cooldown expires: actionable alerts (stalled & waiting) re-notify, risk alerts NEVER re-notify.
+  const afterCooldown = selectAlertsToNotify(alerts, { now: t0 + 20 * 60_000, cooldownMs, notifiedAt, notifiedRiskKinds });
+  assert.deepEqual(afterCooldown.map(a => a.id), ['stalled-session:s1', 'waiting:s2']);
+
+  // Tray danger count excludes already-notified one-time risk alerts, while keeping real stalled agents.
+  assert.equal(countTrayDangerAlerts(alerts, new Set()), 3);
+  assert.equal(countTrayDangerAlerts(alerts, new Set(['ipv6-exposure', 'country-mismatch'])), 1);
+
+  // Settings change reset rules.
+  const base = { ...DEFAULT_SETTINGS, warnIpv6Exposure: true, expectedCountry: 'US' };
+  assert.deepEqual(riskAlertKindsToResetOnSettingsChange(base, { ...base, pollIntervalSec: 15 }), []);
+  assert.deepEqual(riskAlertKindsToResetOnSettingsChange(base, { ...base, warnIpv6Exposure: false }), []);
+  assert.deepEqual(
+    riskAlertKindsToResetOnSettingsChange({ ...base, warnIpv6Exposure: false }, { ...base, warnIpv6Exposure: true }),
+    ['ipv6-exposure'],
+  );
+  assert.deepEqual(riskAlertKindsToResetOnSettingsChange(base, { ...base, expectedCountry: 'JP' }), ['country-mismatch']);
+  assert.deepEqual(riskAlertKindsToResetOnSettingsChange(base, { ...base, expectedCountry: '' }), []);
 });

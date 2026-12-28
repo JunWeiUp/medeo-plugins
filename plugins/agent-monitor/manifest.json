@@ -3,7 +3,7 @@
   "name": "Agent Monitor",
   "description": "AI Agent cockpit & floating status pill: real-time Token/USD spend, waiting-approval alerts, disk/worktree audit, IPv6 guard, and Medeo plugin workflows.",
   "icon": "icon.svg",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api_version": 1,
   "engines": {
     "medeo": ">=0.1.52"
@@ -92,13 +92,13 @@
           "type": "string",
           "default": "",
           "title": "Expected exit country code",
-          "description": "Optional ISO country code (e.g. US, JP, SG); alert if outbound IP leaves this region"
+          "description": "Optional ISO country code (e.g. US, JP, SG); notify once if outbound IP leaves this region"
         },
         "warn_ipv6_exposure": {
           "type": "boolean",
           "default": true,
           "title": "Alert on direct IPv6 exposure",
-          "description": "Warn when a public IPv6 exit is reachable alongside an IPv4 proxy"
+          "description": "Notify once when a public IPv6 exit is reachable alongside an IPv4 proxy"
         },
         "cpu_alert_percent": {
           "type": "number",

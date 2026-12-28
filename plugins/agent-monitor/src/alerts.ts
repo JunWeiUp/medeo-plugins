@@ -5,11 +5,99 @@ import type {
   AgentProcessGroup,
   AgentSession,
   AlertEntry,
+  AlertKind,
   DiskGovernanceState,
   NetworkGuardState,
   Settings,
   SystemSummary,
 } from './types.ts';
+
+/** Risk-characteristic alerts with no in-product remediation: prompt via OS notification once only (persisted across restarts). */
+export const ONE_TIME_RISK_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>([
+  'ipv6-exposure',
+  'country-mismatch',
+]);
+
+export function isOneTimeRiskAlert(kind: AlertKind): boolean {
+  return ONE_TIME_RISK_ALERT_KINDS.has(kind);
+}
+
+/** Parses persisted one-time risk alert kinds from plugin storage, ignoring corrupt or unknown values. */
+export function parseNotifiedRiskAlerts(raw: unknown): Set<AlertKind> {
+  const out = new Set<AlertKind>();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && ONE_TIME_RISK_ALERT_KINDS.has(item as AlertKind)) {
+        out.add(item as AlertKind);
+      }
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (value && ONE_TIME_RISK_ALERT_KINDS.has(key as AlertKind)) {
+        out.add(key as AlertKind);
+      }
+    }
+  }
+  return out;
+}
+
+/** Selects alerts eligible for an OS notification right now.
+ *  - One-time risk alerts (`ipv6-exposure`, `country-mismatch`): notify at most once per kind (never repeated on cooldown).
+ *  - Actionable alerts (`waiting-session`, `stalled-agent`): notify with the cooldown window.
+ */
+export function selectAlertsToNotify(
+  alerts: AlertEntry[],
+  opts: {
+    now: number;
+    cooldownMs: number;
+    notifiedAt: ReadonlyMap<string, number>;
+    notifiedRiskKinds: ReadonlySet<AlertKind>;
+  },
+): AlertEntry[] {
+  const toNotify: AlertEntry[] = [];
+  const seenRiskKinds = new Set<AlertKind>();
+  for (const alert of alerts) {
+    if (alert.severity !== 'danger' && alert.kind !== 'waiting-session') continue;
+    if (isOneTimeRiskAlert(alert.kind)) {
+      if (opts.notifiedRiskKinds.has(alert.kind) || seenRiskKinds.has(alert.kind)) continue;
+      seenRiskKinds.add(alert.kind);
+      toNotify.push(alert);
+      continue;
+    }
+    const prev = opts.notifiedAt.get(alert.id) ?? 0;
+    if (opts.now - prev < opts.cooldownMs) continue;
+    toNotify.push(alert);
+  }
+  return toNotify;
+}
+
+/** Returns one-time risk alert kinds to re-arm when the user explicitly re-enables or changes the corresponding setting. */
+export function riskAlertKindsToResetOnSettingsChange(prev: Settings, next: Settings): AlertKind[] {
+  const reset: AlertKind[] = [];
+  if (!prev.warnIpv6Exposure && next.warnIpv6Exposure) {
+    reset.push('ipv6-exposure');
+  }
+  if (next.expectedCountry && next.expectedCountry !== prev.expectedCountry) {
+    reset.push('country-mismatch');
+  }
+  return reset;
+}
+
+/** Counts danger alerts that should appear in the always-visible menu-bar `!N` badge.
+ *  One-time risk alerts (`ipv6-exposure`, `country-mismatch`) stop nagging in the menu bar once prompted.
+ */
+export function countTrayDangerAlerts(
+  alerts: AlertEntry[],
+  notifiedRiskKinds: ReadonlySet<AlertKind>,
+): number {
+  let count = 0;
+  for (const alert of alerts) {
+    if (alert.severity !== 'danger') continue;
+    if (isOneTimeRiskAlert(alert.kind) && notifiedRiskKinds.has(alert.kind)) continue;
+    count++;
+  }
+  return count;
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   pollIntervalSec: 5,
