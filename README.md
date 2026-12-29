@@ -14,6 +14,7 @@ Source for the Medeo desktop plugins. Each plugin lives in `plugins/<name>/` and
 | [Mac Cleaner](plugins/mac-cleaner) | `app.medeo.mac-cleaner` | node | Finds caches, logs and leftovers; moves only what you choose to the Trash |
 | [Screenshot](plugins/screenshot) | `app.medeo.screenshot` | node | Capture part of the screen and annotate it in place |
 | [Window Ring](plugins/window-ring) | `app.medeo.window-ring` | sandbox | Move and resize windows with a ring or keyboard shortcuts |
+| [Window Switcher](plugins/window-switcher) | `app.medeo.window-switcher` | sandbox | Every app's windows at the side of the screen, under ⌥Tab and in the launcher; switches to exactly the one you choose (macOS) |
 | [Netdisk](plugins/netdisk) | `app.medeo.netdisk` | sandbox | File manager for Medeo Drive folders: store, take out, drag, rename, delete, sync state (macOS, Medeo 0.1.44+) |
 | [Offline Pages](plugins/offline-pages) | `app.medeo.offline-pages` | node | Save complete web pages from Chrome into Medeo Drive and replay `.medeoweb` archives offline |
 | [Test Lab](plugins/test-lab) | `app.medeo.test-lab` | sandbox | One tab per permission, for trying every plugin capability |
@@ -31,6 +32,19 @@ npm run pack -- launcher           # one plugin
 npm run pack -- --key /path/outside/repo/key.pem
 npx medeo-plugin dev plugins/launcher   # rebuild on change and load into a running Medeo
 ```
+
+### Working on a plugin you have installed
+
+Nothing has to be uninstalled or installed again (Medeo 0.1.89+):
+
+1. In Medeo's plugin center, open Developers and turn on Developer mode.
+2. Here, run `npx medeo-plugin dev plugins/<name>`.
+3. The first time, Medeo asks whether to replace the installed plugin; confirm once. From then on every save is live
+   within a second or two, without asking.
+
+A development build is signed with this computer's own key and keeps its data apart from the release's. To go back to the
+release, stop `dev` with `Ctrl-C` and choose Replace with original on the plugin's card in Discover; its data is still
+there. Logs and commands: `npx medeo-plugin logs <plugin id>`, `npx medeo-plugin run <plugin id> <command>`.
 
 ### Whose plugin it is
 
