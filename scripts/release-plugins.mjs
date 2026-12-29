@@ -186,10 +186,12 @@ export function packageMetadata(item, catalog) {
 const sorted = value => JSON.stringify(Object.entries(value ?? {}).sort());
 // Cards published before `about` existed have none.
 const sameCard = (a, b) => a.signed === b?.signed && sorted(a.files) === sorted(b?.files) && sorted(a.media) === sorted(b?.media) && (a.about === undefined || a.about === b?.about);
+/** npm has this version with other contents: its sources, or the tools that build it, changed since it was published. */
+const needsVersion = message => Object.assign(Error(message), { needsVersion: true });
 export function assertMetadata(actual, expected) {
   // Versions published before cards existed have none; a card that is present must be this package's.
   if (actual.medeo?.catalog !== undefined && expected.medeo.catalog && !sameCard(actual.medeo.catalog, expected.medeo.catalog))
-    throw Error(`npm package metadata conflict: ${expected.name}@${expected.version}`);
+    throw needsVersion(`npm package metadata conflict: ${expected.name}@${expected.version}`);
   // Versions published before sources shipped have none; a declared path must be ours.
   if (actual.medeo?.source !== undefined && actual.medeo.source !== expected.medeo.source)
     throw Error(`npm package metadata conflict: ${expected.name}@${expected.version}`);
@@ -226,7 +228,7 @@ export async function verifyPublished(metadata, expected, digest, { fetcher = fe
     const member = name => execFileSync('tar', ['-xOzf', archive, `package/${name}`], { maxBuffer: 128 * 1024 * 1024 });
     assertMetadata(JSON.parse(member('package.json')), expected);
     const plugin = member('plugin.medeoplugin');
-    if (sha(plugin) !== digest) throw Error('Published plugin digest conflict; bump manifest.version');
+    if (sha(plugin) !== digest) throw needsVersion('Published plugin digest conflict; bump manifest.version');
     const file = path.join(dir, 'verified.medeoplugin');
     await writeFile(file, plugin);
     const result = await inspectFile(file);
@@ -292,6 +294,27 @@ export async function waitForPublished(name, version, lookup, delay) {
     await delay(pause);
   }
   throw Error(`${name}@${version}: registry has not propagated within 10 minutes; rerun safely`);
+}
+
+/**
+ * Releases `items` in turn and returns the ones npm is still processing, as `name@version`. With `all`, a plugin that
+ * changed without a new version is named and left as npm has it, so it never holds back the others; asked for by name
+ * it fails.
+ */
+export async function releaseEach(items, options, { all = false, release = releaseOne, log = console.log } = {}) {
+  const pending = [];
+  for (const item of items) {
+    const spec = `${item.name}@${item.version}`;
+    try {
+      const result = await release(item, options);
+      log(JSON.stringify(result));
+      if (result.action === 'pending') pending.push(spec);
+    } catch (error) {
+      if (!all || !error.needsVersion) throw error;
+      log(`::warning title=${spec} is not what npm has::raise version in plugins/${item.name}/manifest.json to release it (${error.message})`);
+    }
+  }
+  return pending;
 }
 
 /** Injectable I/O keeps retries, partial success, and latest recovery testable offline. */
@@ -427,12 +450,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (flags.has('--execute') && flags.has('--dry-run')) throw Error('Choose execute or dry-run');
     const out = path.join(repo, 'build/npm-plugins');
     await mkdir(out, { recursive: true });
-    const pending = [];
-    for (const item of select(args[0] ?? 'all')) {
-      const result = await releaseOne(item, { key: process.env.MEDEO_PLUGIN_KEY_FILE, out, dryRun: !flags.has('--execute'), migrationOnly: flags.has('--migration-only') });
-      console.log(JSON.stringify(result));
-      if (result.action === 'pending') pending.push(`${item.name}@${item.version}`);
-    }
+    const name = args[0] ?? 'all';
+    const pending = await releaseEach(select(name),
+      { key: process.env.MEDEO_PLUGIN_KEY_FILE, out, dryRun: !flags.has('--execute'), migrationOnly: flags.has('--migration-only') },
+      { all: name === 'all' });
     // The workflow's await-npm job finishes these once npm has processed them.
     if (process.env.GITHUB_OUTPUT) await writeFile(process.env.GITHUB_OUTPUT, `pending=${pending.join(' ')}\n`, { flag: 'a' });
   } else if (command === 'notes-release') {

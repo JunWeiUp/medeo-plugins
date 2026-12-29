@@ -45,7 +45,8 @@ treated as a different publisher.
 Official signed releases are built and published directly from this repository (`JunWeiUp/medeo-plugins`)
 via [`.github/workflows/release-plugins.yml`](.github/workflows/release-plugins.yml) to npm
 (`@medeo-plugin/plugin-<slug>`). Bump a plugin's `manifest.json` `version` and merge to `main`
-(or trigger the workflow manually) to publish.
+(or trigger the workflow manually) to publish. A plugin that changed without a new version is named in the run and stays
+as npm has it.
 
 ## License
 
