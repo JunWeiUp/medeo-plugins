@@ -128,8 +128,8 @@ test('classifyClaudeTail and classifyCodexTail classify waiting, running, stalle
       message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'Bash' }] },
     }),
   ].join('\n');
-  const cs = classifyClaudeTail(claudeStallTail, now - 15 * 60_000, now, true, 12);
-  assert.equal(cs.state, 'stalled');
+  const cs = classifyClaudeTail(claudeStallTail, now - 15 * 60_000, now, true, 12, { commands: { shellsSince: [now - 15 * 60_000], active: false } });
+  assert.equal(cs.state, 'stalled'); // the command is there, and neither ends nor uses CPU
 
   const codexWaitTail = [
     JSON.stringify({ type: 'session_meta', payload: { cwd: '/tmp/codex-app' } }),

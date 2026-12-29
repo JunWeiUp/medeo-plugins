@@ -668,7 +668,7 @@ async function runTelemetry(deep = false): Promise<void> {
       const needDeep = deep || now - lastDeepScan >= DEEP_SCAN_INTERVAL_MS || !snapshot.disk.scannedAt;
       const needEco = deep || now - lastEcoRefresh >= ECO_REFRESH_INTERVAL_MS;
 
-      const { raw, groups } = await collectProcesses(snapshot.settings.stallMinutes);
+      const { raw, groups, stallMinutes } = await collectProcesses(snapshot.settings.stallMinutes);
       lastRawProcesses = raw;
       const pidMap = flattenGroupPids(groups);
 
@@ -676,7 +676,7 @@ async function runTelemetry(deep = false): Promise<void> {
         collectSessions({
           home,
           now,
-          stallMinutes: snapshot.settings.stallMinutes,
+          stallMinutes,
           processGroups: groups,
         }),
         collectNetworkGuard({
