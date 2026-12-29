@@ -96,18 +96,45 @@ export interface TreeBuildOptions {
   cwds?: Map<number, string>;
 }
 
+function waitsByDesign(node: ProcessNode): boolean {
+  if (node.role === 'shell') return !/\s-[a-z]*c\b/.test(node.args);
+  return /^(npm|pnpm|yarn|vite|webpack|esbuild|gradle)$/.test(node.command.toLowerCase())
+    || /(?:^|[\s:-])(watch|serve|server|dev|start|daemon)\b/i.test(node.args);
+}
+
+export interface CommandActivity {
+  /** When each shell command the process has running was started. */
+  shellsSince: number[];
+  /** One of its commands is using CPU: a long build or test, not a hang. */
+  active: boolean;
+}
+
+/** Commands running under these processes. MCP servers, helpers and the agents themselves are none. */
+export function commandActivity(roots: ProcessNode[], now: number): CommandActivity {
+  const found: CommandActivity = { shellsSince: [], active: false };
+  const visit = (n: ProcessNode, inShell: boolean) => {
+    // By the command line: the role of a shell whose command merely mentions "mcp" says otherwise.
+    const shell = /^(?:\S*\/)?(?:zsh|bash|sh|fish|dash)\s(?:--?[a-z]+\s+)*-[a-z]*c\b/.test(n.args);
+    if (shell) found.shellsSince.push(now - n.elapsedSec * 1000);
+    if (n.cpu >= 1 && (shell || inShell || n.role === 'build' || n.role === 'child')) found.active = true;
+    for (const c of n.children) visit(c, shell || inShell);
+  };
+  for (const r of roots) for (const c of r.children) visit(c, false);
+  return found;
+}
+
 function detectStall(node: ProcessNode, stallSec: number): { stalled: boolean; reason: string | null } {
-  // Uninterruptible disk wait (`U` / `D`) or zombie (`Z`) for > 2 minutes.
+  // A zombie, or a disk wait (`U` / `D`) that has left the process no CPU: anything busy passes through one now and then.
   if (node.state.includes('Z') && node.elapsedSec > 60) {
     return { stalled: true, reason: 'Zombie process' };
   }
-  if ((node.state.includes('U') || node.state.includes('D')) && node.elapsedSec > 180) {
+  if ((node.state.includes('U') || node.state.includes('D')) && node.elapsedSec > 180 && node.cpu < 0.05) {
     return { stalled: true, reason: 'Uninterruptible I/O wait' };
   }
   // Only flag spawned shell or build tasks — never idle background daemons/gateways/LSPs.
   if ((node.role === 'shell' || node.role === 'build') && node.elapsedSec >= stallSec) {
-    const hasActiveChild = node.children.some(c => c.cpu >= 1.0);
-    if (node.cpu < 0.05 && !hasActiveChild) {
+    // Quiet is normal for a dev server, a watcher, an interactive shell, or anything waiting for its own child.
+    if (node.cpu < 0.05 && node.children.length === 0 && !waitsByDesign(node)) {
       return { stalled: true, reason: `Silent ${node.role} for ${Math.round(node.elapsedSec / 60)}m (0% CPU)` };
     }
     if (node.cpu >= 95) {
@@ -256,9 +283,21 @@ const runExec = (cmd: string, args: string[], timeout = 6000) =>
     execFile(cmd, args, { timeout, maxBuffer: 8 << 20 }, (err, stdout) => resolve(err ? '' : String(stdout)));
   });
 
-/** Samples live macOS processes + optional working directories for Agent PIDs. */
-export async function collectProcesses(stallMinutes: number): Promise<{ raw: RawProcess[]; groups: AgentProcessGroup[] }> {
-  const stdout = await runExec('/bin/ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,etime=,stat=,comm=,args=']);
+/** When the Mac last woke up, from `kern.waketime`; 0 if it has not slept since it started. */
+export function parseWakeTimeMs(raw: string): number {
+  return Number(/\bsec = (\d+)/.exec(raw)?.[1] ?? 0) * 1000;
+}
+
+/**
+ * Samples live macOS processes + optional working directories for Agent PIDs. Also returns the stall threshold for this
+ * scan: nothing moves while the Mac sleeps, so no silence is a hang before it has been awake for that long.
+ */
+export async function collectProcesses(stallSetting: number): Promise<{ raw: RawProcess[]; groups: AgentProcessGroup[]; stallMinutes: number }> {
+  const [stdout, wake] = await Promise.all([
+    runExec('/bin/ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,etime=,stat=,comm=,args=']),
+    runExec('/usr/sbin/sysctl', ['-n', 'kern.waketime']),
+  ]);
+  const stallMinutes = Date.now() - parseWakeTimeMs(wake) < stallSetting * 60_000 ? Infinity : stallSetting;
   const raw = parsePsOutput(stdout);
   const initial = buildAgentProcessGroups(raw, { stallMinutes, selfPid: process.pid });
   const pidMap = flattenGroupPids(initial);
@@ -273,5 +312,5 @@ export async function collectProcesses(stallMinutes: number): Promise<{ raw: Raw
     }
   }
   const groups = cwds.size > 0 ? buildAgentProcessGroups(raw, { stallMinutes, selfPid: process.pid, cwds }) : initial;
-  return { raw, groups };
+  return { raw, groups, stallMinutes };
 }

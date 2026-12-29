@@ -19,6 +19,16 @@ import {
   loadCoworkSpacesMap,
   resolveCoworkTranscripts,
 } from './claude-paths.ts';
+import {
+  appLiveness,
+  asksPerson,
+  claudeCodeLiveness,
+  loadClaudeLiveIndex,
+  quietTurn,
+  startsAgent,
+  type OpenCall,
+  type TurnProcess,
+} from './liveness.ts';
 import type { AgentFamily, AgentProcessGroup, AgentSession, SessionState } from './types.ts';
 import { cwdFromWorkspaceUris, discoverAntigravityRoots, projectFromWorkspaceUris } from './usage.ts';
 
@@ -36,7 +46,7 @@ export interface SessionScanOptions {
 }
 
 function stallMaxAgeMs(stallMinutes: number): number {
-  return Math.max(2 * 60 * 60_000, stallMinutes * 60_000 * 4);
+  return Math.max(2 * 60 * 60_000, Number.isFinite(stallMinutes) ? stallMinutes * 60_000 * 4 : 0);
 }
 
 async function readTail(file: string, bytes = TAIL_BYTES): Promise<string> {
@@ -133,8 +143,66 @@ const runSqliteJson = (dbPath: string, sql: string, timeout = 2500) =>
     });
   });
 
-function extractClaudeHeadTitle(head: string): { title: string | null; cwd: string | null } {
+const CLAUDE_INTERRUPTED_RE = /^\[Request interrupted by user/;
+/** Output of a command Claude Code ran by itself (`/model`, `!ls`): no turn follows it. */
+const CLAUDE_LOCAL_OUTPUT_RE = /^<(?:local-command-(?:stdout|stderr)|bash-(?:stdout|stderr))>/;
+const CODEX_TURN_START = new Set(['task_started', 'turn_started', 'user_message']);
+const CODEX_TURN_END = new Set(['task_complete', 'turn_complete']);
+const CODEX_BOOKKEEPING = new Set(['token_count', 'thread_settings_applied', 'thread_name_updated', 'thread_goal_updated']);
+
+/** What a prompt says, without the reminders Claude Code puts around it. */
+function promptText(content: unknown): string {
+  const text = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.filter((c: any) => /^text$/i.test(c?.type) && typeof c.text === 'string').map((c: any) => c.text).join('\n')
+      : '';
+  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+}
+
+/** Records that tell where a Claude turn stands. */
+const CLAUDE_TURN_RECORDS = new Set([
+  'user', 'assistant', 'result', 'api-request', 'tool_progress', 'command_lifecycle', 'turn_duration', 'api_error',
+  'permission_request', 'permission_response', 'status', 'task_started', 'task_progress',
+]);
+
+const tellsClaudeTurn = (rec: any) => CLAUDE_TURN_RECORDS.has(rec.type === 'system' ? rec.subtype : rec.type);
+const tellsCodexTurn = (rec: any) => /^(?:event_msg|response_item)$/.test(rec.type) && !CODEX_BOOKKEEPING.has(rec.payload?.type);
+
+interface LogTail {
+  tail: string;
+  /** When the session was last at work. Its log is also written when it is merely opened, renamed or closed. */
+  activeMs: number;
+}
+
+/** The end of a log, back to a record that `tells` where the turn stands: what comes after it can run to megabytes. */
+async function readTurnTail(file: string, mtimeMs: number, tells: (rec: any) => boolean, bytes = TAIL_BYTES): Promise<LogTail> {
+  let tail = '';
+  for (const size of [bytes, 512 * 1024, 2 * 1024 * 1024]) {
+    tail = await readTail(file, size);
+    for (const line of tail.split('\n').reverse()) {
+      const rec = line.startsWith('{') ? safeJson(line) : null;
+      if (rec && tells(rec)) return { tail, activeMs: Math.min(mtimeMs, parseTimeMs(rec.timestamp ?? rec._audit_timestamp) ?? mtimeMs) };
+    }
+    if (Buffer.byteLength(tail) < size) break;
+  }
+  return { tail, activeMs: mtimeMs };
+}
+
+/** Reads these logs and drops the sessions that have not been at work in the last 24 hours, only opened. */
+async function readActive<T extends { file: string; mtimeMs: number }>(logs: T[], tells: (rec: any) => boolean, now: number): Promise<(T & LogTail)[]> {
+  const read = await Promise.all(logs.map(async log => ({ ...log, ...(await readTurnTail(log.file, log.mtimeMs, tells)) })));
+  return read.filter(log => now - log.activeMs <= RECENT_MS);
+}
+
+interface Opening {
+  title: string | null;
+  cwd: string | null;
+}
+
+function claudeOpening(head: string): Opening {
   let title: string | null = null;
+  let command: string | null = null;
   let cwd: string | null = null;
   for (const line of head.split(/\r?\n/)) {
     if (!line.trim().startsWith('{')) continue;
@@ -144,17 +212,77 @@ function extractClaudeHeadTitle(head: string): { title: string | null; cwd: stri
     if (rec.type === 'custom-title' && typeof rec.customTitle === 'string' && rec.customTitle.trim()) {
       title = rec.customTitle.trim();
     }
-    if (!title && rec.type === 'user') {
-      const content = rec.message?.content;
-      if (typeof content === 'string' && content.trim() && !content.trim().startsWith('<')) title = content.trim();
-      else if (Array.isArray(content)) {
-        const txt = content.find((c: any) => c?.type === 'text' && typeof c.text === 'string' && c.text.trim() && !c.text.trim().startsWith('<'));
-        if (txt) title = txt.text.trim();
-      }
+    if (!title && rec.type === 'user' && rec.isMeta !== true) {
+      const text = promptText(rec.message?.content);
+      if (text && !text.startsWith('<') && !CLAUDE_INTERRUPTED_RE.test(text)) title = text;
+      const name = /<command-name>\s*([^<]+?)\s*<\/command-name>/.exec(text)?.[1];
+      if (name) command ??= `${name} ${/<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? ''}`.trim();
     }
     if (title && cwd) break;
   }
-  return { title, cwd };
+  return { title: title ?? command, cwd };
+}
+
+function codexOpening(head: string): Opening {
+  const found: Opening = { title: null, cwd: null };
+  for (const line of head.split(/\r?\n/)) {
+    const rec = line.startsWith('{') ? safeJson(line) : null;
+    if (rec?.type === 'session_meta') found.cwd ??= str(rec.payload?.cwd);
+    found.title ??= rec ? codexPrompt(rec.payload) : null;
+    if (found.title && found.cwd) break;
+  }
+  return found;
+}
+
+/** The prompt a Codex record holds: an item in newer versions, an event in older ones. */
+function codexPrompt(p: any): string | null {
+  if (p?.type === 'user_message') return str(p.message);
+  return p?.type === 'item_completed' && p.item?.type === 'UserMessage' ? promptText(p.item.content) || null : null;
+}
+
+/** The opening prompt can sit half a megabyte in, behind the context the agent records first. */
+const OPENING_READS = [128 * 1024, 1024 * 1024];
+const openings = new Map<string, Opening>();
+
+/** Opening prompt and folder of a log. They never change once written, so each file is searched once. */
+async function readOpening(file: string, parse: (head: string) => Opening): Promise<Opening> {
+  const cached = openings.get(file);
+  if (cached) return cached;
+  let found: Opening = { title: null, cwd: null };
+  for (const bytes of OPENING_READS) {
+    const head = await readHead(file, bytes);
+    found = parse(head);
+    const wholeFile = Buffer.byteLength(head) < bytes;
+    if (found.title || (!wholeFile && bytes === OPENING_READS[OPENING_READS.length - 1])) {
+      if (openings.size >= 512) openings.clear();
+      openings.set(file, found);
+    }
+    if (found.title || wholeFile) break;
+  }
+  return found;
+}
+
+/** Last folder a transcript names. */
+function tailCwd(tail: string): string | null {
+  const last = [...tail.matchAll(/"cwd":("(?:[^"\\]|\\.)*")/g)].pop()?.[1];
+  try {
+    return last ? str(JSON.parse(last)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Sub-agent transcripts in a folder that were written to in the last 24 hours, newest first. */
+async function recentSubagents(dir: string | null, now: number): Promise<{ file: string; mtimeMs: number }[]> {
+  const found: { file: string; mtimeMs: number }[] = [];
+  if (!dir) return found;
+  for (const f of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+    const file = path.join(dir, f.name);
+    const st = await stat(file).catch(() => null);
+    if (st && now - st.mtimeMs <= RECENT_MS) found.push({ file, mtimeMs: st.mtimeMs });
+  }
+  return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
 interface SubagentMeta {
@@ -174,6 +302,19 @@ async function readSubagentMeta(jsonlFile: string): Promise<SubagentMeta | null>
     agentType: str(parsed.agentType) ?? str(parsed.subagentType),
     toolUseId: str(parsed.toolUseId) ?? str(parsed.tool_use_id),
   };
+}
+
+/** Its description, as Claude lists it, else the instructions it was given. */
+async function subagentTitle(file: string, meta: SubagentMeta | null): Promise<string | null> {
+  return meta?.description ?? (await readOpening(file, claudeOpening)).title ?? meta?.agentType ?? null;
+}
+
+/**
+ * Whether a sub-agent with an unfinished log can still be at work inside its parent's process. One its parent is not
+ * waiting for has been left behind once it goes quiet; that is no hang.
+ */
+function subagentMayRun(parent: { state: SessionState; awaitsAgent: boolean }, quietMs: number, stallMinutes: number): boolean {
+  return parent.awaitsAgent || (parent.state !== 'idle' && quietMs < stallMinutes * 60_000);
 }
 
 export interface ClaudeAuditTask {
@@ -239,33 +380,49 @@ export function extractClaudeAuditTasks(tail: string, fallbackMs: number): Claud
 /** Pure classifier for a Claude Code JSONL or Claude Cowork `audit.jsonl` tail. */
 export function classifyClaudeTail(
   tail: string,
-  mtimeMs: number,
+  activeMs: number,
   now: number,
   hasLiveProcess: boolean,
   stallMinutes: number,
+  proc: TurnProcess = {},
 ): {
   title: string | null;
+  /** The name Claude itself shows; `title` may instead be a prompt from the middle of a long transcript. */
+  storedTitle: string | null;
   cwd: string | null;
   state: SessionState;
   reason: string;
   unread: boolean;
   stepCount: number;
   summary: string | null;
+  /** The turn is waiting for a sub-agent to hand back its result. */
+  awaitsAgent: boolean;
 } {
   const lines = tail.split(/\r?\n/).filter(l => l.trim().startsWith('{'));
   let title: string | null = null;
   let customTitle: string | null = null;
+  let aiTitle: string | null = null;
+  let interrupted = false;
   let cwd: string | null = null;
   let lastType = '';
   let lastStopReason = '';
-  let hasToolUse = false;
+  let messageId: string | null = null;
+  // Tool calls without a result, oldest first: the one the turn is waiting for.
+  const calls = new Map<string, OpenCall>();
   let pendingApproval = false;
   let pendingTool: string | null = null;
   let inFlight = false;
-  let explicitStatusActive = false;
   let completedResult = false;
   let stepCount = 0;
   let latestSummary: string | null = null;
+
+  const endTurn = (completed: boolean) => {
+    calls.clear();
+    pendingApproval = false;
+    pendingTool = null;
+    inFlight = false;
+    completedResult = completed;
+  };
 
   for (const line of lines) {
     const rec = safeJson(line);
@@ -274,60 +431,70 @@ export function classifyClaudeTail(
     if (rec.type === 'custom-title' && typeof rec.customTitle === 'string' && rec.customTitle.trim()) {
       customTitle = rec.customTitle.trim();
     }
+    if (rec.type === 'ai-title') aiTitle = str(rec.aiTitle) ?? aiTitle;
     if (rec.type === 'summary' && typeof rec.summary === 'string') title = rec.summary;
+    // Cowork logs what its sub-agents say along with the session's own records; their turns are not this one's.
+    if (str(rec.parent_tool_use_id)) continue;
 
     if (rec.type === 'user') {
       const content = rec.message?.content;
-      if (!title && typeof content === 'string' && !content.startsWith('<')) title = content;
-      if (Array.isArray(content)) {
-        const txt = content.find((c: any) => c?.type === 'text' && typeof c.text === 'string' && !c.text.startsWith('<'));
-        if (!title && txt) title = txt.text;
+      const text = promptText(content);
+      // Neither starts a turn: the person stopped this one, or ran a command Claude Code answered by itself.
+      if (CLAUDE_INTERRUPTED_RE.test(text) || CLAUDE_LOCAL_OUTPUT_RE.test(text)) {
+        interrupted = CLAUDE_INTERRUPTED_RE.test(text);
+        lastType = 'ended';
+        endTurn(false);
+        continue;
       }
+      if (!title && text && !text.startsWith('<')) title = text;
+      const answered = Array.isArray(content) ? content.filter((c: any) => calls.has(c?.tool_use_id)) : [];
+      if (answered.length) for (const c of answered) calls.delete(c.tool_use_id);
+      else if (rec.isMeta !== true) calls.clear();
+      interrupted = false;
       lastType = 'user';
-      hasToolUse = false;
       pendingApproval = false;
       pendingTool = null;
       completedResult = false;
       inFlight = true;
-      explicitStatusActive = false;
     } else if (rec.type === 'assistant') {
       stepCount++;
       lastType = 'assistant';
       lastStopReason = String(rec.message?.stop_reason ?? '');
+      interrupted = false;
       completedResult = false;
-      const content = rec.message?.content;
-      hasToolUse = Array.isArray(content) && content.some((c: any) => c?.type === 'tool_use');
-      const approvalBlock = Array.isArray(content)
-        ? content.find((c: any) => c?.type === 'tool_use' && /askuserquestion|request_approval|permission/i.test(String(c.name ?? '')))
-        : null;
-      pendingApproval = Boolean(approvalBlock);
-      pendingTool = approvalBlock ? str(approvalBlock.name) : null;
-      inFlight = !pendingApproval && (hasToolUse || lastStopReason === '' || lastStopReason === 'null');
-      if (pendingApproval || lastStopReason === 'end_turn') explicitStatusActive = false;
-      if (Array.isArray(content)) {
-        for (const c of content) {
-          if (c?.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
-            latestSummary = cleanText(c.text, 88);
-          } else if (c?.type === 'tool_use' && typeof c.name === 'string') {
-            stepCount++;
-            if (!latestSummary) latestSummary = cleanText(c.name, 60);
-          }
-        }
-      }
-    } else if (rec.type === 'result') {
-      lastType = 'result';
-      hasToolUse = false;
       pendingApproval = false;
       pendingTool = null;
-      inFlight = false;
-      explicitStatusActive = false;
-      completedResult = true;
+      const content: any[] = Array.isArray(rec.message?.content) ? rec.message.content : [];
+      // One message spans several records, a block each. The next message comes once every call of this one is answered.
+      const id = str(rec.message?.id);
+      if (!id || id !== messageId) calls.clear();
+      messageId = id;
+      for (const c of content) {
+        if (c?.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
+          latestSummary = cleanText(c.text, 88);
+        } else if (c?.type === 'tool_use' && typeof c.name === 'string') {
+          stepCount++;
+          if (!latestSummary) latestSummary = cleanText(c.name, 60);
+          calls.set(str(c.id) ?? c.name, { name: c.name, at: parseTimeMs(rec.timestamp ?? rec._audit_timestamp) ?? activeMs });
+        }
+      }
+      inFlight = calls.size > 0 || ['', 'null', 'tool_use'].includes(lastStopReason);
+      // A subagent's last act: it hands its result to its parent and no tool result follows.
+      if (content.some(c => c?.type === 'tool_use' && c.name === 'SubagentHandback')) endTurn(true);
+    } else if (rec.type === 'api-request' || (rec.type === 'system' && rec.subtype === 'api_error')) {
+      // The model has been asked, or is about to be asked again after an error.
+      lastType = 'request';
+      interrupted = false;
+      inFlight = true;
+      completedResult = false;
+    } else if (rec.type === 'result') {
+      lastType = 'result';
+      endTurn(true);
       if (!latestSummary && typeof rec.result === 'string' && rec.result.trim()) {
         latestSummary = cleanText(rec.result, 88);
       }
     } else if (rec.type === 'tool_progress') {
       inFlight = true;
-      explicitStatusActive = true;
       completedResult = false;
       const tn = str(rec.tool_name) ?? str(rec.toolName);
       if (tn) latestSummary = cleanText(tn, 60);
@@ -335,11 +502,9 @@ export function classifyClaudeTail(
       const st = String(rec.state ?? '').toLowerCase();
       if (/^(started|running|pending|queued|active)$/.test(st)) {
         inFlight = true;
-        explicitStatusActive = true;
         completedResult = false;
       } else if (/^(completed|finished|failed|cancelled|done|idle|ended)$/.test(st)) {
         inFlight = false;
-        explicitStatusActive = false;
       }
     } else if (rec.type === 'system') {
       const sub = String(rec.subtype ?? '');
@@ -347,29 +512,21 @@ export function classifyClaudeTail(
         pendingApproval = true;
         pendingTool = str(rec.tool_name) ?? str(rec.toolName);
         inFlight = false;
-        explicitStatusActive = false;
         completedResult = false;
       } else if (sub === 'permission_response') {
         pendingApproval = false;
         pendingTool = null;
         inFlight = true;
-        explicitStatusActive = true;
       } else if (sub === 'status') {
         const st = String(rec.status ?? '').toLowerCase();
         if (st && st !== 'idle' && st !== 'done' && st !== 'completed') {
           inFlight = true;
-          explicitStatusActive = true;
           completedResult = false;
         }
       } else if (sub === 'turn_duration') {
-        completedResult = true;
-        inFlight = false;
-        explicitStatusActive = false;
-        hasToolUse = false;
-        pendingApproval = false;
+        endTurn(true);
       } else if (sub === 'task_started' || sub === 'task_progress') {
         inFlight = true;
-        explicitStatusActive = true;
         completedResult = false;
         const desc = cleanText(rec.description, 80);
         if (desc && !latestSummary) latestSummary = desc;
@@ -377,91 +534,46 @@ export function classifyClaudeTail(
     }
   }
 
-  const finalTitle = customTitle ?? title;
-  const ageMs = Math.max(0, now - mtimeMs);
-  const maxStallAge = stallMaxAgeMs(stallMinutes);
+  const ageMs = Math.max(0, now - activeMs);
+  const quietMs = Math.max(0, now - Math.max(activeMs, proc.helperWriteMs ?? 0));
+  const call: OpenCall | null = calls.values().next().value ?? null;
+  const status = hasLiveProcess ? proc.status ?? null : null;
+  const storedTitle = customTitle ?? aiTitle;
+  const awaitsAgent = [...calls.values()].some(c => startsAgent(c.name));
+  const base = { title: storedTitle ?? title, storedTitle, cwd, stepCount, summary: latestSummary, awaitsAgent };
 
-  if (pendingApproval && ageMs < RECENT_MS) {
-    return {
-      title: finalTitle,
-      cwd,
-      state: 'waiting',
-      reason: pendingTool ? `Waiting for ${pendingTool} confirmation` : 'Waiting for your confirmation / answer',
-      unread: true,
-      stepCount,
-      summary: latestSummary,
-    };
+  if (status === 'waiting' || ((pendingApproval || (call && asksPerson(call.name))) && ageMs < RECENT_MS)) {
+    const tool = pendingTool ?? call?.name;
+    return { ...base, state: 'waiting', reason: tool ? `Waiting for ${tool} confirmation` : 'Waiting for your confirmation / answer', unread: true };
   }
-  if (!completedResult && (inFlight || lastType === 'user' || hasToolUse)) {
+  // Claude Code's own word on whether a turn is running wins over what the last record looks like.
+  const unfinished = !completedResult && (inFlight || lastType === 'user' || calls.size > 0);
+  if (status === 'busy' || (unfinished && status !== 'idle')) {
     if (ageMs <= RUNNING_MS) {
-      return {
-        title: finalTitle,
-        cwd,
-        state: 'running',
-        reason: hasToolUse ? 'Running tool call' : 'Generating response',
-        unread: false,
-        stepCount,
-        summary: latestSummary,
-      };
+      return { ...base, state: 'running', reason: call ? 'Running tool call' : 'Generating response', unread: false };
     }
-    if (hasLiveProcess && ageMs >= stallMinutes * 60_000 && ageMs <= maxStallAge) {
-      return {
-        title: finalTitle,
-        cwd,
-        state: 'stalled',
-        reason: `No log update for ${Math.round(ageMs / 60_000)}m while process active`,
-        unread: true,
-        stepCount,
-        summary: latestSummary,
-      };
-    }
-    if (hasLiveProcess && ageMs < stallMinutes * 60_000) {
-      if (explicitStatusActive && !hasToolUse) {
-        return {
-          title: finalTitle,
-          cwd,
-          state: 'running',
-          reason: 'Working on response',
-          unread: false,
-          stepCount,
-          summary: latestSummary,
-        };
-      }
-      return {
-        title: finalTitle,
-        cwd,
-        state: 'waiting',
-        reason: 'Tool or permission may be awaiting input',
-        unread: true,
-        stepCount,
-        summary: latestSummary,
-      };
+    if (hasLiveProcess && quietMs <= (status === 'busy' ? RECENT_MS : stallMaxAgeMs(stallMinutes))) {
+      return unfinished
+        ? { ...base, ...quietTurn(call, quietMs, stallMinutes * 60_000, now, proc.commands) }
+        : { ...base, state: 'running', reason: 'Working on response', unread: false };
     }
   }
+  if (interrupted) return { ...base, state: 'idle', reason: 'Interrupted by you', unread: false };
   if ((completedResult || (lastType === 'assistant' && lastStopReason === 'end_turn')) && ageMs <= DONE_MS) {
-    return { title: finalTitle, cwd, state: 'done', reason: 'Completed turn — ready for review', unread: true, stepCount, summary: latestSummary };
+    return { ...base, state: 'done', reason: 'Completed turn — ready for review', unread: true };
   }
-  if (ageMs <= RUNNING_MS) {
-    return { title: finalTitle, cwd, state: 'running', reason: 'Recently active', unread: false, stepCount, summary: latestSummary };
-  }
-  return {
-    title: finalTitle,
-    cwd,
-    state: 'idle',
-    reason: `Last active ${Math.max(1, Math.round(ageMs / 60_000))}m ago`,
-    unread: false,
-    stepCount,
-    summary: latestSummary,
-  };
+  if (ageMs <= RUNNING_MS) return { ...base, state: 'running', reason: 'Recently active', unread: false };
+  return { ...base, state: 'idle', reason: `Last active ${Math.max(1, Math.round(ageMs / 60_000))}m ago`, unread: false };
 }
 
 /** Pure classifier for a Codex rollout JSONL tail. */
 export function classifyCodexTail(
   tail: string,
-  mtimeMs: number,
+  activeMs: number,
   now: number,
   hasLiveProcess: boolean,
   stallMinutes: number,
+  proc: TurnProcess = {},
 ): {
   title: string | null;
   cwd: string | null;
@@ -474,7 +586,13 @@ export function classifyCodexTail(
   const lines = tail.split(/\r?\n/).filter(l => l.trim().startsWith('{'));
   let title: string | null = null;
   let cwd: string | null = null;
+  // A turn is over once Codex says so. It goes on writing bookkeeping (settings, token counts) after that, so the
+  // last record in the log says nothing about it. Null: neither start nor end is in the tail (a long turn).
+  let turn: 'open' | 'complete' | 'aborted' | null = null;
+  // Versions that mark where a turn starts also mark where it ends; before that, a reply was the end of it.
+  let marksTurns = false;
   let lastEvent = '';
+  const calls = new Map<string, OpenCall>();
   let waitingUser = false;
   let stepCount = 0;
   let latestSummary: string | null = null;
@@ -487,42 +605,52 @@ export function classifyCodexTail(
     if (typeof p.cwd === 'string' && !cwd) cwd = p.cwd;
     if (rec.type === 'event_msg' || rec.type === 'response_item') {
       const kind = String(p.type ?? rec.type);
-      lastEvent = kind;
-      if (kind !== 'token_count') stepCount++;
-      if (kind === 'user_message' && typeof p.message === 'string' && !title) title = p.message;
-      if (kind === 'agent_message' && typeof p.message === 'string' && p.message.trim()) {
-        latestSummary = cleanText(p.message, 88);
+      if (CODEX_TURN_START.has(kind) || CODEX_TURN_END.has(kind) || kind === 'turn_aborted') {
+        turn = CODEX_TURN_START.has(kind) ? 'open' : kind === 'turn_aborted' ? 'aborted' : 'complete';
+        waitingUser = false;
+        if (kind !== 'user_message') {
+          marksTurns = true;
+          calls.clear();
+        }
       }
+      if (typeof p.call_id === 'string' && /_call$/.test(kind)) {
+        calls.set(p.call_id, { name: str(p.name) ?? kind, at: parseTimeMs(rec.timestamp) ?? activeMs });
+      } else if (typeof p.call_id === 'string' && /_call_output$/.test(kind)) {
+        calls.delete(p.call_id);
+      }
+      if (!CODEX_BOOKKEEPING.has(kind)) lastEvent = kind;
+      if (kind !== 'token_count') stepCount++;
+      title ??= codexPrompt(p);
+      const reply = kind === 'agent_message' ? p.message : p.item?.type === 'AgentMessage' ? promptText(p.item.content) : null;
+      if (typeof reply === 'string' && reply.trim()) latestSummary = cleanText(reply, 88);
       if (kind === 'request_user_input' || kind === 'exec_approval_request' || kind === 'apply_patch_approval_request') {
         waitingUser = true;
-      } else if (kind === 'task_complete' || kind === 'agent_message') {
+      } else if (kind === 'agent_message') {
         waitingUser = false;
       }
     }
   }
 
-  const ageMs = Math.max(0, now - mtimeMs);
-  const maxStallAge = stallMaxAgeMs(stallMinutes);
-  if (waitingUser && ageMs < RECENT_MS) {
-    return { title, cwd, state: 'waiting', reason: 'Waiting for command / input approval', unread: true, stepCount, summary: latestSummary };
+  const ageMs = Math.max(0, now - activeMs);
+  const quietMs = Math.max(0, now - Math.max(activeMs, proc.helperWriteMs ?? 0));
+  const call: OpenCall | null = calls.values().next().value ?? null;
+  const base = { title, cwd, stepCount, summary: latestSummary };
+  if ((waitingUser || (call && asksPerson(call.name))) && ageMs < RECENT_MS) {
+    return { ...base, state: 'waiting', reason: 'Waiting for command / input approval', unread: true };
   }
-  if (hasLiveProcess && ageMs <= RUNNING_MS && lastEvent !== 'task_complete') {
-    return { title, cwd, state: 'running', reason: `Active (${lastEvent || 'working'})`, unread: false, stepCount, summary: latestSummary };
+  if (turn === 'aborted') return { ...base, state: 'idle', reason: 'Interrupted by you', unread: false };
+  const finished = turn === 'complete' || (!marksTurns && lastEvent === 'agent_message');
+  if (hasLiveProcess && !finished && lastEvent) {
+    if (ageMs <= RUNNING_MS) return { ...base, state: 'running', reason: `Active (${lastEvent})`, unread: false };
+    if (quietMs <= stallMaxAgeMs(stallMinutes)) {
+      return { ...base, ...quietTurn(call, quietMs, stallMinutes * 60_000, now, proc.commands) };
+    }
   }
-  if (
-    hasLiveProcess
-    && lastEvent !== 'task_complete'
-    && lastEvent !== 'agent_message'
-    && ageMs >= stallMinutes * 60_000
-    && ageMs <= maxStallAge
-  ) {
-    return { title, cwd, state: 'stalled', reason: `No progress for ${Math.round(ageMs / 60_000)}m`, unread: true, stepCount, summary: latestSummary };
+  if (finished && ageMs <= DONE_MS) {
+    return { ...base, state: 'done', reason: 'Task finished — ready to check', unread: true };
   }
-  if ((lastEvent === 'task_complete' || lastEvent === 'agent_message') && ageMs <= DONE_MS) {
-    return { title, cwd, state: 'done', reason: 'Task finished — ready to check', unread: true, stepCount, summary: latestSummary };
-  }
-  if (ageMs <= RUNNING_MS) return { title, cwd, state: 'running', reason: 'Recently active', unread: false, stepCount, summary: latestSummary };
-  return { title, cwd, state: 'idle', reason: `Last active ${Math.max(1, Math.round(ageMs / 60_000))}m ago`, unread: false, stepCount, summary: latestSummary };
+  if (ageMs <= RUNNING_MS) return { ...base, state: 'running', reason: 'Recently active', unread: false };
+  return { ...base, state: 'idle', reason: `Last active ${Math.max(1, Math.round(ageMs / 60_000))}m ago`, unread: false };
 }
 
 export interface AntigravitySummaryRow {
@@ -627,6 +755,7 @@ export function classifyCursorTail(
   now: number,
   hasLiveProcess: boolean,
   stallMinutes: number,
+  proc: TurnProcess = {},
 ): {
   title: string | null;
   state: SessionState;
@@ -684,13 +813,13 @@ export function classifyCursorTail(
   }
 
   const ageMs = Math.max(0, now - mtimeMs);
-  const maxStallAge = stallMaxAgeMs(stallMinutes);
   if (hasLiveProcess && (lastRole === 'user' || hasOpenTool)) {
     if (ageMs <= RUNNING_MS) {
       return { title, state: 'running', reason: hasOpenTool ? 'Running Cursor tool' : 'Generating response', unread: false, stepCount, summary: latestSummary };
     }
-    if (ageMs >= stallMinutes * 60_000 && ageMs <= maxStallAge) {
-      return { title, state: 'stalled', reason: `No progress for ${Math.round(ageMs / 60_000)}m`, unread: true, stepCount, summary: latestSummary };
+    if (ageMs <= stallMaxAgeMs(stallMinutes)) {
+      const call = hasOpenTool ? { name: 'tool', at: mtimeMs } : null;
+      return { title, ...quietTurn(call, ageMs, stallMinutes * 60_000, now, proc.commands), stepCount, summary: latestSummary };
     }
   }
   if (ageMs <= RUNNING_MS) {
@@ -721,6 +850,7 @@ export function classifyGeminiSession(
   now: number,
   hasLiveProcess: boolean,
   stallMinutes: number,
+  proc: TurnProcess = {},
 ): {
   sessionId: string | null;
   kind: string | null;
@@ -821,7 +951,6 @@ export function classifyGeminiSession(
   if (!lastType) return null;
   const updatedAt = Math.max(mtimeMs, lastUpdated ?? 0);
   const ageMs = Math.max(0, now - updatedAt);
-  const maxStallAge = stallMaxAgeMs(stallMinutes);
   const title = cleanText(summaryTitle ?? firstPrompt, 96);
 
   if (awaitingApproval && ageMs < RECENT_MS) {
@@ -831,8 +960,9 @@ export function classifyGeminiSession(
     if (ageMs <= RUNNING_MS) {
       return { sessionId, kind, title, updatedAt, state: 'running', reason: executingTool ? 'Running Gemini tool' : 'Generating response', unread: false, stepCount, summary: latestSummary };
     }
-    if (ageMs >= stallMinutes * 60_000 && ageMs <= maxStallAge) {
-      return { sessionId, kind, title, updatedAt, state: 'stalled', reason: `No progress for ${Math.round(ageMs / 60_000)}m`, unread: true, stepCount, summary: latestSummary };
+    if (ageMs <= stallMaxAgeMs(stallMinutes)) {
+      const call = executingTool ? { name: 'tool', at: updatedAt } : null;
+      return { sessionId, kind, title, updatedAt, ...quietTurn(call, ageMs, stallMinutes * 60_000, now, proc.commands), stepCount, summary: latestSummary };
     }
   }
   if (ageMs <= RUNNING_MS) {
@@ -868,6 +998,7 @@ export function classifyOpenCodeRow(
   stallMinutes: number,
   pid: number | null,
   sourcePath: string,
+  proc: TurnProcess = {},
 ): AgentSession | null {
   const id = str(row.id);
   if (!id) return null;
@@ -875,7 +1006,6 @@ export function classifyOpenCodeRow(
   if (!updatedAt || now - updatedAt > RECENT_MS) return null;
 
   const ageMs = Math.max(0, now - updatedAt);
-  const maxStallAge = stallMaxAgeMs(stallMinutes);
   const runningTool = row.has_running_tool === 1 || row.has_running_tool === true;
   const lastRole = str(row.last_role)?.toLowerCase() ?? '';
   const hasCompleted = parseTimeMs(row.last_completed) !== null;
@@ -885,13 +1015,11 @@ export function classifyOpenCodeRow(
   let unread = false;
 
   if (runningTool || (lastRole === 'user' && ageMs <= RUNNING_MS) || (lastRole === 'assistant' && !hasCompleted && ageMs <= RUNNING_MS)) {
-    if (ageMs <= RUNNING_MS || (hasLiveProcess && ageMs < stallMinutes * 60_000)) {
+    if (ageMs <= RUNNING_MS) {
       state = 'running';
       reason = runningTool ? 'Running OpenCode tool' : 'Generating response';
-    } else if (hasLiveProcess && ageMs >= stallMinutes * 60_000 && ageMs <= maxStallAge) {
-      state = 'stalled';
-      reason = `No progress for ${Math.round(ageMs / 60_000)}m`;
-      unread = true;
+    } else if (hasLiveProcess && ageMs <= stallMaxAgeMs(stallMinutes)) {
+      ({ state, reason, unread } = quietTurn({ name: 'tool', at: updatedAt }, ageMs, stallMinutes * 60_000, now, proc.commands));
     } else {
       state = 'idle';
       reason = `Last active ${Math.max(1, Math.round(ageMs / 60_000))}m ago`;
@@ -1160,7 +1288,6 @@ async function scanClaudeCoworkSessions(
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 32);
 
-  const live = groups.some(g => g.family === 'claude');
   const sessions: AgentSession[] = [];
   const coworkIds = new Set<string>(candidates.map(c => c.sessionId));
 
@@ -1169,32 +1296,36 @@ async function scanClaudeCoworkSessions(
     // carries explicit permission_request, status:requesting, tool_progress, result, and task_* events.
     const useAudit = Boolean(c.auditFile && (!c.cliFile || c.auditMtimeMs + 5000 >= c.cliMtimeMs));
     const primaryFile = useAudit ? c.auditFile : (c.cliFile ?? c.auditFile);
-    const primaryMtime = primaryFile === c.auditFile ? Math.max(c.auditMtimeMs, c.updatedAt) : Math.max(c.cliMtimeMs, c.updatedAt);
 
-    const [primaryTail, auditTail] = await Promise.all([
-      primaryFile ? readTail(primaryFile) : Promise.resolve(''),
+    const [{ tail: primaryTail, activeMs: lastTurnMs }, auditTail] = await Promise.all([
+      primaryFile ? readTurnTail(primaryFile, useAudit ? c.auditMtimeMs : c.cliMtimeMs, tellsClaudeTurn) : { tail: '', activeMs: 0 },
       c.auditFile && c.auditFile !== primaryFile ? readTail(c.auditFile) : Promise.resolve(''),
     ]);
+    const activeMs = Math.max(lastTurnMs, c.metaActiveAt);
     const effectiveAuditTail = primaryFile === c.auditFile ? primaryTail : auditTail;
 
+    const subagents = await recentSubagents(c.cliSubagentsDir, now);
+    // Cowork runs inside the desktop app, never in a command-line Claude of the same folder, and its commands in a VM.
+    const proc = { ...appLiveness(groups, 'claude', null, activeMs, now), commands: null, helperWriteMs: subagents[0]?.mtimeMs };
     const info = primaryTail
-      ? classifyClaudeTail(primaryTail, primaryMtime, now, live, stallMinutes)
+      ? classifyClaudeTail(primaryTail, activeMs, now, proc.live, stallMinutes, proc)
       : {
           title: null,
+          storedTitle: null,
           cwd: c.cwd,
           state: (now - c.updatedAt <= RUNNING_MS ? 'running' : now - c.updatedAt <= DONE_MS ? 'done' : 'idle') as SessionState,
           reason: now - c.updatedAt <= RUNNING_MS ? 'Recently active' : `Last active ${Math.max(1, Math.round((now - c.updatedAt) / 60_000))}m ago`,
           unread: now - c.updatedAt <= DONE_MS && now - c.updatedAt > RUNNING_MS,
           stepCount: 0,
           summary: null,
+          awaitsAgent: false,
         };
 
     const resolvedCwd = c.cwd ?? info.cwd;
     const project = c.spaceName ?? (resolvedCwd ? path.basename(resolvedCwd) : null);
     const sessionKey = `cowork:${c.sessionId}`;
     const parentId = c.parentRef && coworkIds.has(c.parentRef) ? `cowork:${c.parentRef}` : null;
-    const parentPid = matchPid('claude', resolvedCwd, groups);
-    const title = cleanTitle(c.title ?? info.title ?? c.initialMessage, project || c.sessionId.slice(0, 14));
+    const title = cleanTitle(c.title ?? info.storedTitle ?? c.initialMessage ?? info.title, project || c.sessionId.slice(0, 14));
 
     sessions.push({
       id: sessionKey,
@@ -1206,10 +1337,10 @@ async function scanClaudeCoworkSessions(
       cwd: resolvedCwd,
       state: info.state,
       stateReason: info.reason,
-      updatedAt: Math.round(primaryMtime),
-      idleMinutes: Math.max(0, Math.round(Math.max(0, now - primaryMtime) / 60_000)),
+      updatedAt: Math.round(activeMs),
+      idleMinutes: Math.max(0, Math.round(Math.max(0, now - activeMs) / 60_000)),
       sourcePath: primaryFile ?? c.file,
-      pid: parentPid,
+      pid: proc.pid,
       unread: info.unread,
       parentId,
       stepCount: info.stepCount > 0 ? info.stepCount : null,
@@ -1218,50 +1349,42 @@ async function scanClaudeCoworkSessions(
 
     // Discover Cowork subagents under `<sessionDir>/.claude/projects/<dir>/<cliSessionId>/subagents/`.
     const seenToolUseIds = new Set<string>();
-    if (c.cliSubagentsDir) {
-      const subFiles = await readdir(c.cliSubagentsDir, { withFileTypes: true }).catch(() => []);
-      const subCandidates: { file: string; mtimeMs: number }[] = [];
-      for (const sf of subFiles) {
-        if (!sf.isFile() || !sf.name.endsWith('.jsonl')) continue;
-        const full = path.join(c.cliSubagentsDir, sf.name);
-        const st = await stat(full).catch(() => null);
-        if (st && now - st.mtimeMs <= RECENT_MS) subCandidates.push({ file: full, mtimeMs: st.mtimeMs });
-      }
-      subCandidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      for (const sc of subCandidates.slice(0, 8)) {
-        const [subTail, meta] = await Promise.all([readTail(sc.file, 24 * 1024), readSubagentMeta(sc.file)]);
-        if (meta?.toolUseId) seenToolUseIds.add(meta.toolUseId);
-        const subAge = Math.max(0, now - sc.mtimeMs);
-        const subLive = live && (info.state === 'running' || info.state === 'waiting' || subAge <= RUNNING_MS);
-        const subInfo = classifyClaudeTail(subTail, sc.mtimeMs, now, subLive, stallMinutes);
-        const subId = path.basename(sc.file, '.jsonl');
-        const subTitle = cleanTitle(meta?.description || subInfo.title || meta?.agentType || subInfo.summary, subId);
-        const subSummary = subInfo.summary && cleanTitle(subInfo.summary, '') !== subTitle ? subInfo.summary : null;
-        sessions.push({
-          id: `${sessionKey}:sub:${subId}`,
-          family: 'claude',
-          appLabel: 'Claude Cowork',
-          appName: 'Claude',
-          title: subTitle,
-          project,
-          cwd: subInfo.cwd ?? resolvedCwd,
-          state: subInfo.state,
-          stateReason: subInfo.reason,
-          updatedAt: Math.round(sc.mtimeMs),
-          idleMinutes: Math.max(0, Math.round(subAge / 60_000)),
-          sourcePath: sc.file,
-          pid: parentPid,
-          unread: subInfo.unread,
-          parentId: sessionKey,
-          stepCount: subInfo.stepCount > 0 ? subInfo.stepCount : null,
-          summary: subSummary,
-        });
-      }
+    for (const sc of subagents.slice(0, 8)) {
+      const [{ tail: subTail, activeMs: subMs }, meta] = await Promise.all([
+        readTurnTail(sc.file, sc.mtimeMs, tellsClaudeTurn, 24 * 1024),
+        readSubagentMeta(sc.file),
+      ]);
+      if (meta?.toolUseId) seenToolUseIds.add(meta.toolUseId);
+      const subAge = Math.max(0, now - subMs);
+      const subLive = proc.live && subagentMayRun(info, subAge, stallMinutes);
+      const subInfo = classifyClaudeTail(subTail, subMs, now, subLive, stallMinutes, { commands: null });
+      const subId = path.basename(sc.file, '.jsonl');
+      const subTitle = cleanTitle(await subagentTitle(sc.file, meta) ?? subInfo.summary, subId);
+      const subSummary = subInfo.summary && cleanTitle(subInfo.summary, '') !== subTitle ? subInfo.summary : null;
+      sessions.push({
+        id: `${sessionKey}:sub:${subId}`,
+        family: 'claude',
+        appLabel: 'Claude Cowork',
+        appName: 'Claude',
+        title: subTitle,
+        project,
+        cwd: subInfo.cwd ?? resolvedCwd,
+        state: subInfo.state,
+        stateReason: subInfo.reason,
+        updatedAt: Math.round(subMs),
+        idleMinutes: Math.max(0, Math.round(subAge / 60_000)),
+        sourcePath: sc.file,
+        pid: proc.pid,
+        unread: subInfo.unread,
+        parentId: sessionKey,
+        stepCount: subInfo.stepCount > 0 ? subInfo.stepCount : null,
+        summary: subSummary,
+      });
     }
 
     // Surface in-flight / recent Cowork background tasks from `audit.jsonl` not already covered by a subagent JSONL.
     if (effectiveAuditTail) {
-      const tasks = extractClaudeAuditTasks(effectiveAuditTail, primaryMtime);
+      const tasks = extractClaudeAuditTasks(effectiveAuditTail, activeMs);
       for (const task of tasks) {
         if (task.toolUseId && seenToolUseIds.has(task.toolUseId)) continue;
         const ageMs = Math.max(0, now - task.updatedAt);
@@ -1270,13 +1393,11 @@ async function scanClaudeCoworkSessions(
         let tReason: string;
         let tUnread = false;
         if (task.status === 'running') {
-          if (ageMs <= RUNNING_MS || (live && ageMs < stallMinutes * 60_000)) {
+          // A thread reports only now and then: while its session's log still moves, silence is not a hang.
+          const quietMs = Math.min(ageMs, Math.max(0, now - activeMs));
+          if (ageMs <= RUNNING_MS || (proc.live && quietMs < Math.min(stallMinutes * 60_000, stallMaxAgeMs(stallMinutes)))) {
             tState = 'running';
             tReason = task.lastToolName ? `Running (${task.lastToolName})` : 'Running Cowork thread';
-          } else if (live && ageMs <= stallMaxAgeMs(stallMinutes)) {
-            tState = 'stalled';
-            tReason = `No task progress for ${Math.round(ageMs / 60_000)}m`;
-            tUnread = true;
           } else {
             tState = 'idle';
             tReason = `Last active ${Math.max(1, Math.round(ageMs / 60_000))}m ago`;
@@ -1302,7 +1423,7 @@ async function scanClaudeCoworkSessions(
           updatedAt: Math.round(task.updatedAt),
           idleMinutes: Math.max(0, Math.round(ageMs / 60_000)),
           sourcePath: c.auditFile ?? c.file,
-          pid: parentPid,
+          pid: proc.pid,
           unread: tUnread,
           parentId: sessionKey,
           stepCount: null,
@@ -1345,31 +1466,24 @@ async function scanClaudeCodeSessions(
   }
 
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const live = groups.some(g => g.family === 'claude');
-  const picked = candidates.slice(0, 24);
+  const liveIndex = await loadClaudeLiveIndex(configDirs, groups, now);
+  const picked = await readActive(candidates.slice(0, 24), tellsClaudeTurn, now);
   const scannedCliIds = new Set(picked.map(c => path.basename(c.file, '.jsonl')));
   const sessions: AgentSession[] = [];
 
   for (const c of picked) {
-    const tail = await readTail(c.file);
-    const info = classifyClaudeTail(tail, c.mtimeMs, now, live, stallMinutes);
+    const { tail, activeMs } = c;
     const id = path.basename(c.file, '.jsonl');
     const dm = codeMeta.byCli.get(id);
+    const subagents = await recentSubagents(path.join(c.subDir, id, 'subagents'), now);
+    const proc = claudeCodeLiveness(liveIndex, groups, id, tailCwd(tail) ?? dm?.cwd ?? null, activeMs, now);
+    const info = classifyClaudeTail(tail, activeMs, now, proc.live, stallMinutes, { ...proc, helperWriteMs: subagents[0]?.mtimeMs });
 
-    // If tail didn't capture a title (common on long transcripts), peek the first 8KB for the opening prompt.
-    let headTitle: string | null = null;
-    let headCwd: string | null = null;
-    if (!info.title && !dm?.title) {
-      const head = await readHead(c.file);
-      const parsed = extractClaudeHeadTitle(head);
-      headTitle = parsed.title;
-      headCwd = parsed.cwd;
-    }
-
-    const cwd = info.cwd ?? dm?.cwd ?? headCwd;
+    // A session without a name of its own is listed by its opening prompt, not by whatever was said last.
+    const opening = dm?.title || info.storedTitle ? null : await readOpening(c.file, claudeOpening);
+    const cwd = info.cwd ?? dm?.cwd ?? opening?.cwd ?? null;
     const sessionId = `claude:${id}`;
     const project = cwd ? path.basename(cwd) : c.dirName.replace(/^-/, '').split('-').slice(-2).join('/');
-    const parentPid = matchPid('claude', cwd, groups);
 
     // Resolve Claude Desktop lineage (dispatched from Cowork, or forked / side-session from another Code session).
     let parentId: string | null = null;
@@ -1388,7 +1502,7 @@ async function scanClaudeCodeSessions(
     let state = info.state;
     let reason = info.reason;
     let unread = info.unread;
-    if (dm?.interruptedAwaitingPerson && state !== 'running' && now - c.mtimeMs <= DONE_MS) {
+    if (dm?.interruptedAwaitingPerson && state !== 'running' && now - activeMs <= DONE_MS) {
       state = 'waiting';
       reason = 'Interrupted — awaiting your input';
       unread = true;
@@ -1399,39 +1513,32 @@ async function scanClaudeCodeSessions(
       family: 'claude',
       appLabel: 'Claude',
       appName: 'Claude',
-      title: cleanTitle(dm?.title ?? info.title ?? headTitle, project || id.slice(0, 12)),
+      title: cleanTitle(dm?.title ?? info.storedTitle ?? opening?.title ?? info.title, project || id.slice(0, 12)),
       project,
       cwd,
       state,
       stateReason: reason,
-      updatedAt: Math.round(c.mtimeMs),
-      idleMinutes: Math.max(0, Math.round(Math.max(0, now - c.mtimeMs) / 60_000)),
+      updatedAt: Math.round(activeMs),
+      idleMinutes: Math.max(0, Math.round(Math.max(0, now - activeMs) / 60_000)),
       sourcePath: c.file,
-      pid: parentPid,
+      pid: proc.pid,
       unread,
       parentId,
       stepCount: info.stepCount > 0 ? info.stepCount : null,
       summary: info.summary,
     });
 
-    // Discover child subagent transcripts under `<sessionId>/subagents/*.jsonl` (+ sibling `.meta.json`).
-    const subagentsDir = path.join(c.subDir, id, 'subagents');
-    const subFiles = await readdir(subagentsDir, { withFileTypes: true }).catch(() => []);
-    const subCandidates: { file: string; mtimeMs: number }[] = [];
-    for (const sf of subFiles) {
-      if (!sf.isFile() || !sf.name.endsWith('.jsonl')) continue;
-      const full = path.join(subagentsDir, sf.name);
-      const st = await stat(full).catch(() => null);
-      if (st && now - st.mtimeMs <= RECENT_MS) subCandidates.push({ file: full, mtimeMs: st.mtimeMs });
-    }
-    subCandidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const sc of subCandidates.slice(0, 8)) {
-      const [subTail, meta] = await Promise.all([readTail(sc.file, 24 * 1024), readSubagentMeta(sc.file)]);
-      const subAge = Math.max(0, now - sc.mtimeMs);
-      const subLive = live && (state === 'running' || state === 'waiting' || subAge <= RUNNING_MS);
-      const subInfo = classifyClaudeTail(subTail, sc.mtimeMs, now, subLive, stallMinutes);
+    // Child subagent transcripts under `<sessionId>/subagents/*.jsonl` (+ sibling `.meta.json`).
+    for (const sc of subagents.slice(0, 8)) {
+      const [{ tail: subTail, activeMs: subMs }, meta] = await Promise.all([
+        readTurnTail(sc.file, sc.mtimeMs, tellsClaudeTurn, 24 * 1024),
+        readSubagentMeta(sc.file),
+      ]);
+      const subAge = Math.max(0, now - subMs);
+      const subLive = proc.live && subagentMayRun(info, subAge, stallMinutes);
+      const subInfo = classifyClaudeTail(subTail, subMs, now, subLive, stallMinutes, { commands: proc.commands });
       const subId = path.basename(sc.file, '.jsonl');
-      const subTitle = cleanTitle(meta?.description || subInfo.title || meta?.agentType || subInfo.summary, subId);
+      const subTitle = cleanTitle(await subagentTitle(sc.file, meta) ?? subInfo.summary, subId);
       const subSummary = subInfo.summary && cleanTitle(subInfo.summary, '') !== subTitle ? subInfo.summary : null;
       sessions.push({
         id: `claude:${id}:${subId}`,
@@ -1443,10 +1550,10 @@ async function scanClaudeCodeSessions(
         cwd: subInfo.cwd ?? cwd,
         state: subInfo.state,
         stateReason: subInfo.reason,
-        updatedAt: Math.round(sc.mtimeMs),
+        updatedAt: Math.round(subMs),
         idleMinutes: Math.max(0, Math.round(subAge / 60_000)),
         sourcePath: sc.file,
-        pid: parentPid,
+        pid: proc.pid,
         unread: subInfo.unread,
         parentId: sessionId,
         stepCount: subInfo.stepCount > 0 ? subInfo.stepCount : null,
@@ -1541,57 +1648,62 @@ async function scanAntigravitySessions(home: string, now: number, groups: AgentP
 
 interface CodexThreadMeta {
   threadId: string;
+  name: string | null;
   title: string | null;
   cwd: string | null;
-  rolloutPath: string | null;
   parentThreadId: string | null;
 }
 
-async function loadCodexStateMeta(home: string, cutoffMs: number): Promise<{
-  byRollout: Map<string, CodexThreadMeta>;
-  byThreadId: Map<string, CodexThreadMeta>;
-}> {
-  const byRollout = new Map<string, CodexThreadMeta>();
-  const byThreadId = new Map<string, CodexThreadMeta>();
+/** The names Codex shows, as versions without a `threads.name` column kept them. */
+async function loadCodexIndexNames(codexDir: string): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  const raw = await readFile(path.join(codexDir, 'session_index.jsonl'), 'utf8').catch(() => '');
+  for (const line of raw.split(/\r?\n/)) {
+    const rec = line ? safeJson(line) : null;
+    const id = str(rec?.id);
+    const name = str(rec?.thread_name);
+    if (id && name) names.set(id, name);
+  }
+  return names;
+}
+
+/** What Codex's own records say about the threads of these rollout logs, by log file. */
+async function loadCodexThreads(home: string, files: string[]): Promise<Map<string, CodexThreadMeta>> {
+  const found = new Map<string, CodexThreadMeta>();
   const codexDir = path.join(home, '.codex');
-  const entries = await readdir(codexDir).catch(() => []);
-  let best: { n: number; file: string } | null = null;
-  for (const name of entries) {
-    const m = /^state_(\d+)\.sqlite$/.exec(name);
-    if (m && (!best || Number(m[1]) > best.n)) best = { n: Number(m[1]), file: path.join(codexDir, name) };
-  }
-  if (!best) return { byRollout, byThreadId };
+  const db = (await readdir(codexDir).catch(() => []))
+    .map(name => ({ name, n: Number(/^state_(\d+)\.sqlite$/.exec(name)?.[1] ?? NaN) }))
+    .filter(d => d.n >= 0)
+    .sort((a, b) => b.n - a.n)[0]?.name;
 
-  const [threads, edges] = await Promise.all([
-    runSqliteJson(
-      best.file,
-      `SELECT id, title, cwd, rollout_path FROM threads WHERE updated_at_ms >= ${Math.floor(cutoffMs)} ORDER BY updated_at_ms DESC LIMIT 80;`,
-    ),
-    runSqliteJson(best.file, 'SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges;'),
+  const threadOf = (file: string) => /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(path.basename(file, '.jsonl'))?.[1] ?? null;
+  const list = (values: (string | null)[]) => values.filter(v => v !== null).map(v => `'${v.replaceAll("'", "''")}'`).join(', ');
+  const read = async (columns: string) => (db
+    ? runSqliteJson(path.join(codexDir, db), `SELECT id, substr(title, 1, 400) AS title, cwd, rollout_path${columns} FROM threads
+        WHERE id IN (${list(files.map(threadOf))}) OR rollout_path IN (${list(files)});`)
+    : []);
+  let rows = await read(', name, agent_nickname');
+  const named = rows.length > 0;
+  if (!named) rows = await read(''); // older versions have neither column
+  const [names, edges] = await Promise.all([
+    named ? new Map<string, string>() : loadCodexIndexNames(codexDir),
+    rows.length ? runSqliteJson(path.join(codexDir, db!), 'SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges;') : [],
   ]);
+  const parentByChild = new Map(edges.map(e => [str(e.child_thread_id), str(e.parent_thread_id)]));
 
-  const parentByChild = new Map<string, string>();
-  for (const e of edges) {
-    const p = str(e.parent_thread_id);
-    const c = str(e.child_thread_id);
-    if (p && c) parentByChild.set(c, p);
+  for (const file of files) {
+    const row = rows.find(r => r.id === threadOf(file) || r.rollout_path === file);
+    const threadId = str(row?.id) ?? threadOf(file);
+    if (!threadId || (!row && !names.has(threadId))) continue;
+    found.set(file, {
+      threadId,
+      name: str(row?.name) ?? names.get(threadId) ?? null,
+      title: str(row?.title) ?? str(row?.agent_nickname),
+      cwd: str(row?.cwd),
+      parentThreadId: parentByChild.get(threadId) ?? null,
+    });
   }
-
-  for (const r of threads) {
-    const tid = str(r.id);
-    if (!tid) continue;
-    const rolloutPath = str(r.rollout_path);
-    const meta: CodexThreadMeta = {
-      threadId: tid,
-      title: str(r.title),
-      cwd: str(r.cwd),
-      rolloutPath,
-      parentThreadId: parentByChild.get(tid) ?? null,
-    };
-    byThreadId.set(tid, meta);
-    if (rolloutPath) byRollout.set(rolloutPath, meta);
-  }
-  return { byRollout, byThreadId };
+  return found;
 }
 
 async function scanCodexSessions(home: string, now: number, stallMinutes: number, groups: AgentProcessGroup[]): Promise<AgentSession[]> {
@@ -1610,42 +1722,36 @@ async function scanCodexSessions(home: string, now: number, stallMinutes: number
       }
     }
   };
-  const [, stateMeta] = await Promise.all([
-    walk(root, 0),
-    loadCodexStateMeta(home, now - RECENT_MS),
-  ]);
+  await walk(root, 0);
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const live = groups.some(g => g.family === 'codex');
-  const picked = candidates.slice(0, 20);
+  const picked = await readActive(candidates.slice(0, 20), tellsCodexTurn, now);
+  if (!picked.length) return [];
+  const threads = await loadCodexThreads(home, picked.map(c => c.file));
 
-  // Map threadId -> session id so sub-agent threads can nest under their parent rollout session.
+  // Threads by id, so sub-agent threads can nest under their parent, which itself stays silent while they work.
   const sessionIdByThreadId = new Map<string, string>();
-  const resolvedMetas: (CodexThreadMeta | undefined)[] = picked.map(c => {
-    const base = path.basename(c.file, '.jsonl');
-    const byPath = stateMeta.byRollout.get(c.file);
-    if (byPath) {
-      sessionIdByThreadId.set(byPath.threadId, `codex:${base}`);
-      return byPath;
-    }
-    const uuidMatch = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(base);
-    if (uuidMatch) {
-      const byId = stateMeta.byThreadId.get(uuidMatch[1]);
-      if (byId) {
-        sessionIdByThreadId.set(byId.threadId, `codex:${base}`);
-        return byId;
-      }
-    }
-    return undefined;
-  });
+  const childWriteMs = new Map<string, number>();
+  for (const c of picked) {
+    const meta = threads.get(c.file);
+    if (!meta) continue;
+    sessionIdByThreadId.set(meta.threadId, `codex:${path.basename(c.file, '.jsonl')}`);
+    const parent = meta.parentThreadId;
+    if (parent) childWriteMs.set(parent, Math.max(childWriteMs.get(parent) ?? 0, c.activeMs));
+  }
 
   const sessions: AgentSession[] = [];
-  for (let i = 0; i < picked.length; i++) {
-    const c = picked[i];
-    const meta = resolvedMetas[i];
-    const tail = await readTail(c.file);
-    const info = classifyCodexTail(tail, c.mtimeMs, now, live, stallMinutes);
+  for (const c of picked) {
+    const meta = threads.get(c.file);
+    const known = meta?.name ?? meta?.title;
+    const { tail, activeMs } = c;
+    const opening = known ? null : await readOpening(c.file, codexOpening);
+    const cwd = meta?.cwd ?? opening?.cwd ?? tailCwd(tail);
+    const proc = appLiveness(groups, 'codex', cwd, activeMs, now);
+    const info = classifyCodexTail(tail, activeMs, now, proc.live, stallMinutes, {
+      ...proc,
+      helperWriteMs: meta ? childWriteMs.get(meta.threadId) : undefined,
+    });
     const id = path.basename(c.file, '.jsonl');
-    const cwd = info.cwd ?? meta?.cwd ?? null;
     const project = cwd ? path.basename(cwd) : null;
     const parentId = meta?.parentThreadId ? (sessionIdByThreadId.get(meta.parentThreadId) ?? null) : null;
     sessions.push({
@@ -1653,15 +1759,15 @@ async function scanCodexSessions(home: string, now: number, stallMinutes: number
       family: 'codex',
       appLabel: 'Codex',
       appName: 'Codex',
-      title: cleanTitle(meta?.title ?? info.title, project || id.slice(0, 24)),
+      title: cleanTitle(known ?? opening?.title ?? info.title, project || id.slice(0, 24)),
       project,
       cwd,
       state: info.state,
       stateReason: info.reason,
-      updatedAt: Math.round(c.mtimeMs),
-      idleMinutes: Math.max(0, Math.round(Math.max(0, now - c.mtimeMs) / 60_000)),
+      updatedAt: Math.round(activeMs),
+      idleMinutes: Math.max(0, Math.round(Math.max(0, now - activeMs) / 60_000)),
       sourcePath: c.file,
-      pid: matchPid('codex', cwd, groups),
+      pid: proc.pid,
       unread: info.unread,
       parentId: parentId && parentId !== `codex:${id}` ? parentId : null,
       stepCount: info.stepCount > 0 ? info.stepCount : null,
@@ -1846,13 +1952,13 @@ async function scanCursorSessions(home: string, now: number, stallMinutes: numbe
   if (!candidates.length) return [];
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   const meta = await loadCursorMetadata(home);
-  const live = groups.some(g => g.family === 'cursor');
   const sessions: AgentSession[] = [];
 
   for (const c of candidates.slice(0, 16)) {
     const tail = await readTail(c.file);
-    const info = classifyCursorTail(tail, c.mtimeMs, now, live, stallMinutes);
     const cwd = meta.cwdById.get(c.id) ?? meta.folderBySlug.get(c.slug.toLowerCase()) ?? null;
+    const proc = appLiveness(groups, 'cursor', cwd, c.mtimeMs, now);
+    const info = classifyCursorTail(tail, c.mtimeMs, now, proc.live, stallMinutes, proc);
     const project = cwd ? path.basename(cwd) : c.slug.split('-').slice(-2).join('-');
     const pid = matchPid('cursor', cwd, groups);
     const sessionId = `cursor:${c.id}`;
@@ -1891,8 +1997,8 @@ async function scanCursorSessions(home: string, now: number, stallMinutes: numbe
         if (!st || now - st.mtimeMs > RECENT_MS) continue;
         const subTail = await readTail(full, 24 * 1024);
         const subAge = Math.max(0, now - st.mtimeMs);
-        const subLive = live && (info.state === 'running' || subAge <= RUNNING_MS);
-        const subInfo = classifyCursorTail(subTail, st.mtimeMs, now, subLive, stallMinutes);
+        const subLive = proc.live && (info.state === 'running' || subAge <= RUNNING_MS);
+        const subInfo = classifyCursorTail(subTail, st.mtimeMs, now, subLive, stallMinutes, proc);
         const subId = path.basename(sf.name, '.jsonl');
         sessions.push({
           id: `${sessionId}:${subId}`,
@@ -1973,13 +2079,13 @@ async function scanGeminiSessions(home: string, now: number, stallMinutes: numbe
   }
 
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const live = groups.some(g => g.family === 'gemini');
   const sessions: AgentSession[] = [];
 
   for (const c of candidates.slice(0, 14)) {
     const raw = await readFile(c.file, 'utf8').catch(() => '');
     if (!raw) continue;
-    const info = classifyGeminiSession(raw, c.isJsonl, c.mtimeMs, now, live, stallMinutes);
+    const proc = appLiveness(groups, 'gemini', c.folder, c.mtimeMs, now);
+    const info = classifyGeminiSession(raw, c.isJsonl, c.mtimeMs, now, proc.live, stallMinutes, proc);
     if (!info || info.kind === 'subagent') continue;
     const cwd = c.folder && c.folder !== '/' && c.folder !== home ? c.folder : null;
     const project = cwd ? path.basename(cwd) : c.slug;
@@ -2012,7 +2118,6 @@ async function scanGeminiSessions(home: string, now: number, stallMinutes: numbe
 async function scanOpenCodeSessions(home: string, now: number, stallMinutes: number, groups: AgentProcessGroup[]): Promise<AgentSession[]> {
   const dataDir = path.join(home, '.local', 'share', 'opencode');
   const dbPath = path.join(dataDir, 'opencode.db');
-  const live = groups.some(g => g.family === 'opencode');
   const sessions: AgentSession[] = [];
 
   if ((await stat(dbPath).catch(() => null))?.isFile()) {
@@ -2036,7 +2141,8 @@ async function scanOpenCodeSessions(home: string, now: number, stallMinutes: num
     for (const r of rows) {
       if (Number(r.msg_count ?? 0) <= 0) continue;
       const cwd = str(r.directory) ?? str(r.worktree);
-      const sess = classifyOpenCodeRow(r as OpenCodeSessionRow, now, live, stallMinutes, matchPid('opencode', cwd, groups), dbPath);
+      const proc = appLiveness(groups, 'opencode', cwd, parseTimeMs(r.time_updated) ?? 0, now);
+      const sess = classifyOpenCodeRow(r as OpenCodeSessionRow, now, proc.live, stallMinutes, matchPid('opencode', cwd, groups), dbPath, proc);
       if (sess) sessions.push(sess);
     }
     if (sessions.length > 0) return sessions;
@@ -2068,6 +2174,7 @@ async function scanOpenCodeSessions(home: string, now: number, stallMinutes: num
     if (!j) continue;
     const id = str(j.id) ?? path.basename(f.file, '.json');
     const cwd = str(j.directory) ?? str(j.project);
+    const proc = appLiveness(groups, 'opencode', cwd, f.mtimeMs, now);
     const sess = classifyOpenCodeRow({
       id,
       parent_id: str(j.parentID) ?? str(j.parent_id),
@@ -2076,7 +2183,7 @@ async function scanOpenCodeSessions(home: string, now: number, stallMinutes: num
       time_updated: parseTimeMs(j.time?.updated ?? j.updatedAt) ?? f.mtimeMs,
       time_created: parseTimeMs(j.time?.created ?? j.createdAt),
       msg_count: 1,
-    }, now, live, stallMinutes, matchPid('opencode', cwd, groups), f.file);
+    }, now, proc.live, stallMinutes, matchPid('opencode', cwd, groups), f.file, proc);
     if (sess) sessions.push(sess);
   }
   return sessions;
@@ -2084,17 +2191,19 @@ async function scanOpenCodeSessions(home: string, now: number, stallMinutes: num
 
 // ------------------------------------------------------------------ Process Fallback & Aggregator
 
-/** Synthesizes live entries only for genuinely active Agent process groups (CPU >= 2% or stalled) that didn't emit a JSONL file. */
+/**
+ * Synthesizes live entries only for genuinely active Agent process groups (CPU >= 2%) whose sessions we cannot read. Where
+ * we can, the sessions are listed under their own names, and an app that is merely open uses this much CPU too.
+ */
 function synthesizeFromProcesses(existing: AgentSession[], groups: AgentProcessGroup[], now: number): AgentSession[] {
-  const familiesPresent = new Set(existing.filter(s => s.state === 'running' || s.state === 'waiting' || s.state === 'stalled').map(s => s.family));
+  const familiesPresent = new Set(existing.map(s => s.family));
   const extra: AgentSession[] = [];
   for (const g of groups) {
     if (familiesPresent.has(g.family)) continue;
     const primary = g.roots[0];
     if (!primary) continue;
     // Skip idle background apps/daemons so Overview only highlights real active work.
-    if (g.stalledCount === 0 && g.totalCpu < 2.0) continue;
-    const state: SessionState = g.stalledCount > 0 ? 'stalled' : 'running';
+    if (g.totalCpu < 2.0) continue;
     const cwdName = primary.cwd && primary.cwd !== '/' ? path.basename(primary.cwd) : null;
     extra.push({
       id: `proc-session:${g.family}:${primary.pid}`,
@@ -2104,13 +2213,13 @@ function synthesizeFromProcesses(existing: AgentSession[], groups: AgentProcessG
       title: cwdName ? `${g.label} · ${cwdName}` : `${g.label} (PID ${primary.pid})`,
       project: cwdName,
       cwd: primary.cwd,
-      state,
-      stateReason: g.stalledCount > 0 ? `${g.stalledCount} stalled task(s)` : `CPU ${g.totalCpu}% · ${g.processCount} proc(s)`,
+      state: 'running',
+      stateReason: `CPU ${g.totalCpu}% · ${g.processCount} proc(s)`,
       updatedAt: now,
       idleMinutes: 0,
       sourcePath: primary.cwd ?? '',
       pid: primary.pid,
-      unread: g.stalledCount > 0,
+      unread: false,
       parentId: null,
       stepCount: null,
       summary: null,
