@@ -44,7 +44,7 @@ Medeo 按 `about.json` 里 `repository` 所属的 GitHub 账号显示开发者
 官方签名发布由本仓库（`JunWeiUp/medeo-plugins`）通过
 [`.github/workflows/release-plugins.yml`](.github/workflows/release-plugins.yml) 直接构建并发布到 npm
 （`@medeo-plugin/plugin-<slug>`）。升级对应插件 `manifest.json` 的 `version` 后合入 `main`
-（或手动触发该 workflow）即可发布。
+（或手动触发该 workflow）即可发布。改了内容却没升版本的插件会在运行结果里提醒，npm 上保持原样。
 
 ## 许可证
 

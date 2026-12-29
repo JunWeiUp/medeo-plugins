@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateKeyPairSync, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { noteRelease, releaseNotes, changes, catalogCard, build, compare, plan, PUBLISHER, prepare, packageMetadata, assertMetadata, registryPackage, releaseOne, needsLatest, verifyPublished, describe } from './release-plugins.mjs';
+import { noteRelease, releaseNotes, changes, catalogCard, build, compare, plan, PUBLISHER, prepare, packageMetadata, assertMetadata, registryPackage, releaseEach, releaseOne, needsLatest, verifyPublished, describe } from './release-plugins.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -101,6 +101,21 @@ test('migration dry-run and existing package comparison do not publish', async (
   assert.equal((await releaseOne(item, { ...deps, lookup: async () => doc({ '1.0.0': metadata }) })).action, 'verified-existing');
   assert.equal(calls.length, 1);
   await assert.rejects(releaseOne({ ...item, migrate: false }, { ...deps, migrationOnly: true }), /cannot rebuild/);
+});
+
+test('releasing all names a plugin changed without a new version and goes on; asked for by name it fails', async () => {
+  const items = ['a', 'b', 'c'].map(name => ({ ...item, name }));
+  const changed = (() => { try { assertMetadata({ ...metadata, medeo: { ...metadata.medeo, catalog: { signed: 'old' } } }, { ...metadata, medeo: { ...metadata.medeo, catalog: { signed: 'new' } } }); } catch (error) { return error; } })();
+  const release = async ({ name }) => {
+    if (name === 'b') throw changed;
+    return { name, action: name === 'c' ? 'pending' : 'published' };
+  };
+  const lines = [];
+  assert.deepEqual(await releaseEach(items, {}, { all: true, release, log: line => lines.push(line) }), ['c@1.0.0']);
+  assert.deepEqual(lines.map(line => line.slice(0, 24)), ['{"name":"a","action":"pu', '::warning title=b@1.0.0 ', '{"name":"c","action":"pe']);
+  await assert.rejects(releaseEach(items, {}, { release, log() {} }), /metadata conflict/);
+  // Anything else that is wrong with a published package stops the run.
+  await assert.rejects(releaseEach(items, {}, { all: true, release: async () => { throw Error('npm tarball integrity mismatch'); }, log() {} }), /integrity/);
 });
 
 test('retry after a partial publish verifies the existing version and repairs latest', async () => {
