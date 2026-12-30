@@ -555,3 +555,63 @@ test('on Windows the window the user was in gets the keyboard back after a form,
   t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
   await desktop({}, async desk => assert.deepEqual(await edit(desk), ['a']));
 });
+
+test('a command can ask for the side panel beside a window: it has the keyboard and stays when the pointer is elsewhere', async () => {
+  const beside = { x: 100, y: 60, width: 900, height: 700 };
+  await desktop({ pointer: { x: 20, y: 90, modifiers: [] }, ...kept({ id: 'box', slot: 1, name: 'Work', rules: [{ app: 'Chrome', ids: ['id.Chrome'] }] }) }, async desk => {
+    const run = () => desk.host.api.run('window-switcher.open', { beside });
+    assert.deepEqual(await run(), { ok: true });
+    const show = desk.last('show');
+    assert.deepEqual([show.mode, show.side, show.stays, show.selected, show.boxes.map(b => b.name)], ['edge', 'left', true, null, ['Work']]);
+    assert.deepEqual([desk.panel.bounds.x, desk.panel.focusable, desk.panel.hide_on_blur], [1000, true, true]);
+    desk.say({ type: 'leave' });
+    await sleep(900);
+    assert.equal(desk.panel.visible, true, 'the pointer was never on it');
+    // The keys go through the lines as they are drawn: the container first, then the rest.
+    const chosen = [];
+    for (const by of [1, 1, 1, 1, -1]) { desk.say({ type: 'move', by }); await sleep(5); chosen.push(desk.last('select').selected); }
+    assert.deepEqual(chosen, ['a', 'c', 'b', 'a', 'b']);
+    desk.say({ type: 'commit' });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['b'], false]);
+    await run();
+    desk.say({ type: 'move', by: -1 });
+    await until(() => desk.last('select').session === desk.last('show').session, 'the choice');
+    assert.equal(desk.last('select').selected, 'b', 'up from nowhere is the last line');
+  });
+});
+
+test('the button that opened the side panel closes it, and a form in it leaves it open', async () => {
+  const beside = { x: 100, y: 60, width: 900, height: 700 };
+  await desktop({}, async desk => {
+    const run = () => desk.host.api.run('window-switcher.open', { beside });
+    await run();
+    desk.say({ type: 'edit', window: 'b' });
+    await until(() => desk.last('show').edit, 'the form');
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    assert.deepEqual([desk.panel.visible, desk.panel.focusable, desk.panel.bounds.x, desk.activated()], [true, true, 1000, []]);
+    desk.say({ type: 'cancel' }); // the click took the keyboard first
+    await until(() => !desk.panel.visible, 'the panel to go');
+    await run();
+    await sleep(200);
+    assert.equal(desk.panel.visible, false, 'the same click does not open it again');
+    await run();
+    assert.equal(desk.panel.visible, true, 'the next one does');
+    await run();
+    await until(() => !desk.panel.visible, 'the panel to go, where the click did not take the keyboard');
+  });
+});
+
+test('beside a window without the permission, and with a place that makes no sense, the list comes in the middle', async () => {
+  await desktop({ state: 'denied' }, async desk => {
+    await desk.host.api.run('window-switcher.open', { beside: { x: 0, y: 40, width: 800, height: 600 } });
+    assert.deepEqual([desk.last('show').mode, desk.last('show').state, desk.panel.visible], ['list', 'denied', true]);
+  });
+  await desktop({}, async desk => {
+    for (const args of [undefined, null, 'x', {}, { beside: 1 }, { beside: { x: 0, y: 0, width: 0, height: 9 } }, { beside: { x: 'a', y: 0, width: 9, height: 9 } }]) {
+      await desk.host.api.run('window-switcher.open', args);
+      assert.equal(desk.last('show').mode, 'list', JSON.stringify(args));
+    }
+  });
+});

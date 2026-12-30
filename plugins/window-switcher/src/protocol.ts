@@ -10,6 +10,8 @@ export interface Show {
   /** Why a switch did not work; shown instead of the list. */
   notice?: string;
   edit?: Edit;
+  /** The side panel beside a window: it has the keyboard, and stays until a window is chosen, Esc, or a click elsewhere. */
+  stays?: boolean;
 }
 export type FromWorker =
   | Show

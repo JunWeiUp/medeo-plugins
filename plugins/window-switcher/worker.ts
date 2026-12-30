@@ -5,7 +5,7 @@
 import { appWindows, applications, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
 import type { DesktopWindow, DesktopWindows, ManagedScreen, PointerEdge, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import * as containers from './src/containers.ts';
-import { SIZE, cardHeight, covers, displayAt, keepOrder, place, rowsOf, search, wrap, type Box, type Mode, type Side } from './src/model.ts';
+import { SIZE, besideOf, cardHeight, covers, displayAt, keepOrder, place, placeBeside, rowsOf, search, sections, wrap, type Box, type Mode, type Side } from './src/model.ts';
 import type { FromPage, FromWorker, Show } from './src/protocol.ts';
 
 const PANEL = 'panel';
@@ -14,6 +14,8 @@ const WINDOWS = /Windows/.test(navigator.userAgent), KEY = WINDOWS ? '`' : 'Tab'
 const KEYS = { next: `Alt+${KEY}`, previous: `Alt+Shift+${KEY}` };
 /** How long the pointer rests at the edge, and how long it may stay off the panel. */
 const REST_MS = 120, AWAY_MS = 260, SLIDE_MS = 150, NOTICE_MS = 2600;
+/** A click on the button that opened the panel first takes the keyboard from it, and then runs the command again. */
+const CLICK_MS = 500;
 /** A switch is over long before this, unless its app hangs. */
 const SWITCH_MS = 400;
 /** How long an app that was opened may take to show its window. */
@@ -35,6 +37,8 @@ interface View {
   edit?: { window: DesktopWindow } | { container: string };
   /** The window the user was in when the form took the keyboard. */
   from?: string;
+  /** The window a command asked the side panel to be beside. */
+  beside?: WindowFrame;
 }
 let view: View | undefined, sessions = 0, stopped = false;
 /** The last answer, or the question still under way: two who ask at once get the same list. */
@@ -69,12 +73,18 @@ const containerOf = (window: DesktopWindow) => containers.containerOf(window, ke
 const boxes = (): Box[] => kept.containers.map(({ id, slot, name, rules }) => ({
   id, slot, name, key: containers.chord(settings.numbers, WINDOWS, slot)?.label ?? '', blocked: blocked.has(slot), rules: rules.map(({ app, title }) => title ? { app, title } : { app }),
 }));
+const drawn = (v: View, windows = v.windows) => rowsOf(windows, v.screens, v.screen?.id ?? '', w => containerOf(w)?.id);
+/** The windows in the order the keys go through them. */
+function inOrder(v: View): DesktopWindow[] {
+  if (!v.beside) return v.windows;
+  const at = new Map(v.windows.map(w => [w.id, w]));
+  return sections(drawn(v), boxes()).flatMap(s => s.rows.map(r => at.get(r.id)!));
+}
 function message(v: View): Show {
-  const rowsFor = (windows: DesktopWindow[]) => rowsOf(windows, v.screens, v.screen?.id ?? '', w => containerOf(w)?.id);
-  const edit = v.edit && ('container' in v.edit ? v.edit : { window: rowsFor([v.edit.window])[0], title: containers.lasting(v.edit.window), slot: containerOf(v.edit.window)?.slot ?? 0 });
+  const edit = v.edit && ('container' in v.edit ? v.edit : { window: drawn(v, [v.edit.window])[0], title: containers.lasting(v.edit.window), slot: containerOf(v.edit.window)?.slot ?? 0 });
   return {
-    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: rowsFor(v.windows), boxes: v.mode === 'edge' ? boxes() : [],
-    selected: selected(v)?.id ?? null, notice: v.notice, edit,
+    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: drawn(v), boxes: v.mode === 'edge' ? boxes() : [],
+    selected: selected(v)?.id ?? null, notice: v.notice, edit, stays: !!v.beside,
   };
 }
 function height(v: View): number {
@@ -83,10 +93,18 @@ function height(v: View): number {
   if (!edit) return cardHeight(v.mode, rows, boxes);
   return 'container' in edit ? SIZE.box + Math.max(1, boxes.find(b => b.id === edit.container)?.rules.length ?? 0) * SIZE.row : SIZE.put + (edit.slot ? SIZE.tall : 0);
 }
-const selected = (v: View) => v.mode === 'edge' ? undefined : v.windows[wrap(v.index, v.windows.length)];
+/** At the side nothing is chosen, unless the panel has the keyboard and an arrow key was pressed (`index` 0 and up). */
+function selected(v: View): DesktopWindow | undefined {
+  if (v.mode === 'edge' && (!v.beside || v.index < 0)) return undefined;
+  const windows = inOrder(v);
+  return windows[wrap(v.index, windows.length)];
+}
 function measure(v: View): WindowFrame {
   const area = v.screen?.visible_frame ?? { x: 0, y: 0, width: 1280, height: 800 };
-  return place(v.mode, v.side, height(v), area, v.pointerY);
+  if (!v.beside) return place(v.mode, v.side, height(v), area, v.pointerY);
+  const { bounds, side } = placeBeside(v.beside, height(v), area);
+  v.side = side;
+  return bounds;
 }
 /** Its content became longer or shorter. The side panel grows downwards only: what is under the pointer stays there. */
 async function resize(v: View): Promise<void> {
@@ -105,7 +123,7 @@ async function present(v: View): Promise<void> {
     id: PANEL, entry: 'ui/panel.html', title, width: v.bounds.width, height: v.bounds.height, bounds: v.bounds,
     panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: true,
     // Sliding out under the pointer must not take the keyboard from the app the user types in.
-    focusable: (v.mode !== 'edge' || !!v.edit) && !v.notice,
+    focusable: (v.mode !== 'edge' || !!v.edit || !!v.beside) && !v.notice,
   });
   if (!view) { void appWindows.hide(PANEL).catch(() => {}); return; }
   void loadIcons(v.windows).catch(() => {});
@@ -130,7 +148,7 @@ async function refresh(): Promise<void> {
   const before = v.windows.length, chosen = selected(v)?.id, state = v.state;
   v.state = now.state;
   v.windows = keepOrder(v.windows.map(w => w.id), now.windows);
-  if (chosen) v.index = Math.max(0, v.windows.findIndex(w => w.id === chosen));
+  if (chosen) v.index = Math.max(0, inOrder(v).findIndex(w => w.id === chosen));
   if (state !== v.state) return present(v); // Accessibility was just allowed
   const { rows, selected: id } = message(v);
   await post({ type: 'rows', session: v.session, rows, selected: id });
@@ -174,7 +192,7 @@ async function stayWhilePointed(v: View): Promise<void> {
   while (view === v) { await pause(700); await leaveIfAway(v); }
 }
 async function leaveIfAway(v: View): Promise<void> {
-  if (view !== v || v.mode !== 'edge' || !v.bounds || v.edit) return;
+  if (view !== v || v.mode !== 'edge' || !v.bounds || v.edit || v.beside) return;
   const pointer = await pointerNow().catch(() => undefined);
   if (view === v && !v.edit && v.bounds && pointer && !covers(v.bounds, pointer)) close(true);
 }
@@ -215,6 +233,22 @@ async function openList(): Promise<void> {
     await present(v);
   } catch (error) { if (view === v) close(); throw error; }
 }
+/** Medeo's own button: the side panel beside its window. The same button closes it. */
+async function openBeside(beside: WindowFrame): Promise<void> {
+  course++;
+  if (view?.beside || Date.now() - besideLeft < CLICK_MS) { besideLeft = 0; close(true); return; }
+  if (view) close();
+  const v: View = view = { session: ++sessions, mode: 'edge', side: 'left', state: 'starting', windows: [], index: -1, screens: [], beside };
+  try {
+    const [now, screens] = await Promise.all([read(), screensNow()]);
+    if (view !== v) return;
+    // What to do about a missing permission needs the room of the centred list.
+    if (now.state !== 'ready') { view = undefined; return openList(); }
+    Object.assign(v, { state: now.state, windows: now.windows, screens, screen: displayAt(screens, { x: beside.x + beside.width / 2, y: beside.y + beside.height / 2 }) });
+    await present(v);
+  } catch (error) { if (view === v) close(); throw error; }
+}
+let besideLeft = 0;
 /** Reads what a centred list needs. It opens on the display the pointer is on, wherever the window in use is. */
 async function fill(v: View): Promise<boolean> {
   const [now, screens, pointer] = await Promise.all([read(), screensNow(), pointerNow()]);
@@ -223,6 +257,7 @@ async function fill(v: View): Promise<boolean> {
   return true;
 }
 function move(v: View, by: number): void {
+  if (v.beside && v.index < 0 && by < 0) v.index = 0; // up from nowhere is the last one
   v.index = v.windows.length ? wrap(v.index + by, v.windows.length) : v.index + by;
   if (v.bounds) void post({ type: 'select', session: v.session, selected: selected(v)?.id ?? null });
 }
@@ -343,7 +378,7 @@ async function turn(v: View, edit: View['edit']): Promise<void> {
   if (pointer) v.pointerY = pointer.y;
   await present(v);
   // macOS gives the keyboard back by itself. On Windows no window at all has it once the panel lets go.
-  if (WINDOWS && back && v.from && view === v) await wait(windowManagement.activate(v.from)).catch(error => console.warn('focus', code(error)));
+  if (WINDOWS && back && v.from && !v.beside && view === v) await wait(windowManagement.activate(v.from)).catch(error => console.warn('focus', code(error)));
 }
 const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 
@@ -429,7 +464,7 @@ export const { activate, deactivate } = definePlugin({
       if (!stopped) await welcome();
     })().catch(error => console.warn('start', code(error)));
 
-    context.commands.register('window-switcher.open', async () => { await openList(); return { ok: true }; });
+    context.commands.register('window-switcher.open', async args => { const beside = besideOf(args); await (beside ? openBeside(beside) : openList()); return { ok: true }; });
     const on = (dispose: () => void) => { context.subscriptions.push({ dispose }); };
     // The first answer after Medeo starts is often still empty: the list itself comes with this signal.
     on(events.onSignal('windows', () => { stale = true; return view || !started || icons.size ? refresh() : warmUp(); }));
@@ -459,7 +494,7 @@ export const { activate, deactivate } = definePlugin({
         case 'pick': if (v.windows.some(w => w.id === m.id)) void go(m.id, v); break;
         case 'move': move(v, m.by); break;
         case 'commit': void commit(v); break;
-        case 'cancel': close(); break;
+        case 'cancel': if (v.beside) besideLeft = Date.now(); close(); break;
         case 'jump': jump(m.slot); break;
         case 'edit':
           if (v.mode !== 'edge') break;

@@ -37,6 +37,7 @@ function line(row: Row, first: boolean): HTMLElement {
   e.id = `w-${row.id}`; e.dataset.id = row.id; e.dataset.testid = 'window-switcher.row';
   // An option hides what is inside it from assistive technology, and at the side a row has a button.
   e.setAttribute('role', view?.mode === 'edge' ? 'listitem' : 'option');
+  if (view?.stays) e.tabIndex = -1;
   e.classList.toggle('current', row.current); e.classList.toggle('away', row.state !== '');
   e.append(first ? icon(row) : el('span', 'ic'), el('span', 't', row.title));
   if (view?.mode === 'edge') e.append(more('window-switcher.put', tr('container.put'), { window: row.id }));
@@ -193,12 +194,16 @@ function draw(): void {
     }));
     card.scrollTop = top;
     if (v.mode !== 'edge') choose(v.selected);
+    else if (v.stays) choose(v.selected);
   }
 }
 function choose(id: string | null): void {
   for (const e of card.querySelectorAll<HTMLElement>('.row')) {
     const on = e.dataset.id === id;
-    e.classList.toggle('sel', on); e.setAttribute('aria-selected', String(on));
+    e.classList.toggle('sel', on);
+    // At the side these are lines of lists, not options: the focus itself says which one it is.
+    if (view?.stays) { if (on) e.focus(); continue; }
+    e.setAttribute('aria-selected', String(on));
     if (on) { e.scrollIntoView({ block: 'nearest' }); card.setAttribute('aria-activedescendant', e.id); }
   }
 }
@@ -249,11 +254,11 @@ window.addEventListener('keydown', event => {
   if (by) { event.preventDefault(); send({ type: 'move', session, by }); }
   else if (event.key === 'Escape') send({ type: 'cancel', session });
   // Return on the button of a message is the button's.
-  else if (event.key === 'Enter' && view.rows.length) send({ type: 'commit', session });
+  else if (event.key === 'Enter' && view.rows.length && (!view.stays || view.selected)) send({ type: 'commit', session });
 });
 window.addEventListener('keyup', event => { if (event.key === 'Alt' && view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
 // A click elsewhere: Medeo hides the window, the worker has to know.
-window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit)) { flush(); send({ type: 'cancel', session: view.session }); } });
+window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit || view.stays)) { flush(); send({ type: 'cancel', session: view.session }); } });
 
 const load = async () => { strings = await i18n.catalog(); document.title = tr('plugin.name'); draw(); };
 i18n.onDidChangeLocale(() => void load().catch(() => {}));

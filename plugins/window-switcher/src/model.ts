@@ -89,6 +89,20 @@ export function place(mode: Mode, side: Side, height: number, area: WindowFrame,
   const width = Math.min(SIZE.center + m * 2, area.width);
   return round({ x: area.x + (area.width - width) / 2, y: area.y + Math.max(m, (area.height - card) * 0.4) - m, width, height: card + m * 2 });
 }
+/** The side panel beside a window: at its right edge and level with its top. Without room there it lies over the
+ * window, at the edge of the display. `side` is where it slides out of. */
+export function placeBeside(window: WindowFrame, height: number, area: WindowFrame): { bounds: WindowFrame; side: Side } {
+  const m = SIZE.shadow, width = SIZE.inset + SIZE.edge + m, card = Math.min(height, area.height - m * 2);
+  const right = window.x + window.width, end = area.x + area.width, fits = right >= area.x && right + width <= end;
+  const top = clamp(window.y, area.y + m, area.y + area.height - m - card);
+  return { side: fits ? 'left' : 'right', bounds: round({ x: fits ? right : clamp(right, area.x + width, end) - width, y: top - m, width, height: card + m * 2 }) };
+}
+/** Where a command wants the panel: `{ beside: { x, y, width, height } }`. Anybody can run it, so it may be anything. */
+export function besideOf(args: unknown): WindowFrame | undefined {
+  const at = (args as { beside?: Partial<WindowFrame> } | null | undefined)?.beside;
+  const { x, y, width, height } = at ?? {};
+  return [x, y, width, height].every(Number.isFinite) && width! > 0 && height! > 0 ? { x: x!, y: y!, width: width!, height: height! } : undefined;
+}
 const round = (f: WindowFrame): WindowFrame => ({ x: Math.round(f.x), y: Math.round(f.y), width: Math.round(f.width), height: Math.round(f.height) });
 /** The pointer is on the panel, or pressed against the display edge it hangs from. */
 export const covers = (f: WindowFrame, p: { x: number; y: number }) =>

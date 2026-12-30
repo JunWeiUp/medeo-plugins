@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, rowsOf, search, sections, wrap } from '../src/model.ts';
+import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, placeBeside, rowsOf, search, sections, wrap } from '../src/model.ts';
 
 const win = (id, app, title, more = {}) => ({
   id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,
@@ -64,6 +64,20 @@ test('the side panel hangs on the edge, in the middle, and always under the poin
   }
   const tall = place('edge', 'left', 5000, area, 100);
   assert.deepEqual([tall.y, tall.height], [area.y, area.height], 'a long list scrolls inside the display');
+});
+
+test('beside a window the panel is at its right edge, and never off the display', () => {
+  const area = { x: 0, y: 30, width: 1500, height: 900 }, width = SIZE.inset + SIZE.edge + SIZE.shadow;
+  const at = (x, y, w, h = 600, height = 300) => placeBeside({ x, y, width: w, height: h }, height, area);
+  assert.deepEqual(at(100, 200, 900), { side: 'left', bounds: { x: 1000, y: 200 - SIZE.shadow, width, height: 300 + SIZE.shadow * 2 } });
+  assert.deepEqual([at(100, 200, 1300).side, at(100, 200, 1300).bounds.x], ['right', 1400 - width], 'no room beside it: over it');
+  assert.equal(at(0, 30, 1500).bounds.x, 1500 - width, 'a window as large as the display');
+  assert.equal(at(700, 200, 1200).bounds.x, 1500 - width, 'a window half off the display');
+  assert.equal(at(-900, 200, 800).bounds.x, 0, 'a window off to the left');
+  for (const [y, height] of [[0, 300], [30, 300], [900, 300], [200, 5000]]) {
+    const { bounds: f } = at(100, y, 900, 600, height);
+    assert.ok(f.y >= area.y && f.y + f.height <= area.y + area.height, `${y} ${height}: ${JSON.stringify(f)}`);
+  }
 });
 
 test('a centred list fits its rows and any display', () => {

@@ -23,6 +23,7 @@ html, body { height: 100%; background: transparent; color: var(--text); overflow
 [data-mode=switch] .row, [data-mode=list] .row { height: 36px; }
 .row.current { background: var(--now); }
 .row:hover, .row.sel { background: var(--sel); }
+.row:focus { outline: none; } /* it is .sel then */
 /* Where a row is chosen with the keys, pointing at another one must not look like choosing it. */
 [data-mode=switch] .row:hover:not(.sel), [data-mode=list] .row:hover:not(.sel) { background: var(--now); }
 .ic { flex: none; width: 20px; height: 20px; border-radius: var(--shape-radius-4); }
