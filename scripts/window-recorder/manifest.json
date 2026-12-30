@@ -1,0 +1,17 @@
+{
+  "id": "app.medeo.window-recorder",
+  "name": "Window Recorder",
+  "description": "For developers: writes down how windows come, change and go, without a single title, for the tests of Window Switcher.",
+  "icon": "icon.svg",
+  "version": "0.0.1",
+  "api_version": 1,
+  "engines": { "medeo": ">=0.1.89" },
+  "platforms": ["macos", "windows"],
+  "worker": "worker.js",
+  "permissions": ["window_management"],
+  "commands": [
+    { "id": "recorder.start", "title": "Start Recording Windows" },
+    { "id": "recorder.stop", "title": "Stop Recording Windows" },
+    { "id": "recorder.read", "title": "Read the Next Part of the Recording" }
+  ]
+}

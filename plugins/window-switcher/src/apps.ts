@@ -91,6 +91,8 @@ export function identify(id: string): { system: System; key: string } {
   if (program) return { system: 'windows', key: program[1] ? file(program[1]) : id };
   return { system: 'mac', key: id.toLowerCase() };
 }
+/** An id as it is written in a list, in the form of `identify`. */
+export const appKey = (id: string) => listed(id);
 const listed = (id: string) => /\.exe$/i.test(id) ? file(id.slice(0, -4)) : id.toLowerCase();
 
 // ---------------------------------------------------------------- which are one

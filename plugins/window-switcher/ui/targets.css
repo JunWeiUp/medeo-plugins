@@ -1,0 +1,16 @@
+/* The window to choose what a container opens. Colours, type and radii are One2X's, from the theme Medeo serves. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+main { display: flex; flex-direction: column; gap: var(--space-s2); height: 100%; box-sizing: border-box; padding: var(--space-s4); }
+p { margin: 0; color: var(--color-surface-on-surface-variant); }
+.items { flex: 1; min-height: 0; overflow: hidden auto; border: 1px solid var(--color-surface-outline-variant); border-radius: var(--shape-radius-8); padding: var(--space-s1); }
+.item { display: flex; align-items: center; gap: var(--space-s2); height: 32px; padding: 0 var(--space-s1) 0 var(--space-s2); }
+.item .kind { flex: none; min-width: 48px; color: var(--color-surface-on-surface-variant); font-size: var(--type-label-medium-size); }
+.item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.none { display: grid; place-items: center; height: 100%; color: var(--color-surface-on-surface-variant); }
+.line { display: flex; gap: var(--space-s2); }
+.line input { flex: 1; min-width: 0; box-sizing: border-box; height: 32px; padding: 0 var(--space-s2); border: 1px solid var(--color-surface-outline-variant); border-radius: var(--shape-radius-8); background: transparent; }
+.line button { min-height: 32px; height: 32px; margin: 0; padding: 0 var(--space-s4); }
+.line button.grow { flex: 1; }
+button.drop { flex: none; width: 24px; min-height: 24px; height: 24px; margin: 0; padding: 0; border: 0; background: none; color: var(--color-surface-on-surface-variant); font-size: 16px; line-height: 1; }
+.note { min-height: 20px; }
+.note:not(:empty) { color: var(--color-surface-on-surface); }

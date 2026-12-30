@@ -9,16 +9,17 @@ import type { DesktopWindow, DesktopWindows, ManagedScreen, PointerEdge, WindowF
 import * as apps from './src/apps.ts';
 import * as choices from './src/choices.ts';
 import * as containers from './src/containers.ts';
-import { keeper, type Hiding, type Row as Answer } from './src/keeper.ts';
+import { isReal, keeper, type Hiding, type Row as Answer } from './src/keeper.ts';
 import { label } from './src/keys.ts';
 import { SIZE, besideOf, cardHeight, covers, displayAt, keepOrder, place, placeBeside, rowsOf, sections, wrap, type Box, type Mode, type Row, type Side, type Tab } from './src/model.ts';
 import type { Edit, FromPage, FromWorker, Place, Show } from './src/protocol.ts';
 import { isArea, keysOf, regionOf } from './src/regions.ts';
 import { search } from './src/search.ts';
 import { shelf } from './src/store.ts';
+import * as targets from './src/targets.ts';
 import * as workspaces from './src/workspaces.ts';
 
-const PANEL = 'panel';
+const PANEL = 'panel', TARGETS = 'targets';
 /** Windows keeps Alt+Tab for its own switcher and gives it to nobody. */
 const WINDOWS = /Windows/.test(navigator.userAgent), KEY = WINDOWS ? '`' : 'Tab', SYSTEM: workspaces.System = WINDOWS ? 'windows' : 'mac';
 const KEYS = { next: `Alt+${KEY}`, previous: `Alt+Shift+${KEY}` };
@@ -28,8 +29,6 @@ const REST_MS = 120, AWAY_MS = 260, SLIDE_MS = 150, NOTICE_MS = 2600;
 const CLICK_MS = 500;
 /** A switch is over long before this, unless its app hangs. */
 const SWITCH_MS = 400;
-/** How long an app that was opened may take to show its window. */
-const OPEN_MS = 15_000;
 /** Windows that change while nobody looks at the panel are looked at so much later, and what was learned is stored. */
 const LOOK_MS = 300, KEEP_MS = 3000;
 /** Where the containers are stored, and the ids of their keys: `slot-1`; for a workspace `ws-` and its id. */
@@ -62,10 +61,12 @@ let view: View | undefined, sessions = 0, stopped = false;
 let list: Promise<DesktopWindows> | undefined, stale = true;
 let settings = { side: 'left' as Side, edge: true, shortcut: true, numbers: 'auto' as containers.Numbers, hide: 'auto' as Hiding };
 /** The containers, and what was put by hand since Medeo started. `loaded`: never write over what could not be read. */
-interface Kept extends containers.Change { workspaces: workspaces.Workspaces; apps: apps.App[] }
-let kept: Kept = { containers: [], pins: new Map(), workspaces: workspaces.NONE, apps: [] }, loaded = false;
+interface Kept extends containers.Change { workspaces: workspaces.Workspaces; apps: apps.App[]; files: targets.Files }
+let kept: Kept = { containers: [], pins: new Map(), workspaces: workspaces.NONE, apps: [], files: targets.NONE }, loaded = false;
 /** What came after the containers. Where one could not be read, or a later version wrote it, it is off and left alone. */
-const disk = shelf(storage), usable = { workspaces: false, apps: false, choices: false };
+const disk = shelf(storage), usable = { workspaces: false, apps: false, choices: false, files: false };
+/** This Medeo opens files and addresses with an app. */
+let opens = false;
 let book = apps.BUILT_IN, appsFile: Record<string, unknown> = {};
 /** The workspace switched to last, where the keeper does not know. */
 let current: string | undefined;
@@ -113,8 +114,11 @@ function members(recent: DesktopWindow[], id: string): DesktopWindow[] { const a
 const grouping = () => kept.workspaces.workspaces.length > 0;
 const boxes = (): Box[] => kept.containers.map(({ id, slot, name, rules }) => ({
   id, slot, name, key: containers.chord(settings.numbers, WINDOWS, slot)?.label ?? '', blocked: blocked.has(`${SLOT}${slot}`), rules: rules.map(({ app, title }) => title ? { app, title } : { app }),
-  ...(grouping() ? { capacity: kept.workspaces.extras[id]?.capacity ?? 0, overflow: kept.workspaces.extras[id]?.overflow ?? 'stash', main: kept.workspaces.extras[id]?.role === 'main' } : {}),
+  ...(grouping() ? { capacity: kept.workspaces.extras[id]?.capacity ?? 0, overflow: kept.workspaces.extras[id]?.overflow ?? 'stash', main: kept.workspaces.extras[id]?.role === 'main', ...(attaching() ? { opens: attached(id).length } : {}) } : {}),
 }));
+/** What is attached to containers counts, like everything of workspaces, only where there is one. */
+const attaching = () => opens && usable.files && usable.workspaces && grouping();
+const attached = (id: string) => attaching() ? targets.itemsOf(id, kept.files, kept.workspaces.extras) : [];
 const tabs = (): Tab[] => kept.workspaces.workspaces.map(({ id, name, containers, hotkey }) => ({
   id, name, active: id === (keep.on() ? keep.current() : current), key: hotkey[SYSTEM] ? label(hotkey[SYSTEM], WINDOWS) : '', blocked: blocked.has(`${SPACE}${id}`), containers,
 }));
@@ -166,7 +170,7 @@ function height(v: View): number {
   if (v.notice) return SIZE.note;
   const { rows, boxes, tabs, tools, edit } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
   if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode === 'list' && rows.length > 0)), !!tools);
-  if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0);
+  if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0) + (attaching() ? SIZE.tall : 0);
   if ('region' in edit) return SIZE.region + (edit.region.displays.length > 1 ? SIZE.row : 0);
   if ('workspace' in edit) return SIZE.workspace + lines(boxes.length);
   if ('create' in edit) return SIZE.create + lines(edit.create.boxes.length) + (edit.create.left.length ? SIZE.row : 0);
@@ -280,10 +284,12 @@ async function displaysChanged(): Promise<void> {
   const now = await read();
   if (now.state === 'ready' && (await keep.displays(now.windows))?.suggested) await tell(await i18n.t('region.suggested'));
 }
-/** Whether this Medeo can hide windows and arrange many of them at once. An older one says so by not naming the methods. */
-async function able(): Promise<boolean> {
-  const methods = (await capabilities.list().catch(() => [])).find(c => c.permission === 'window_management')?.available_methods ?? [];
-  return ['set_frames', 'hide', 'show'].every(m => methods.includes(`window_management.${m}`));
+/** Whether this Medeo can hide windows and arrange many of them at once, and open files with an app. An older one says that it
+ * cannot by not naming the methods. */
+async function able(): Promise<{ arrange: boolean; open: boolean }> {
+  const all = await capabilities.list().catch(() => []);
+  const has = (permission: string, ...methods: string[]) => { const known = all.find(c => c.permission === permission)?.available_methods ?? []; return methods.every(m => known.includes(`${permission}.${m}`)); };
+  return { arrange: has('window_management', 'set_frames', 'hide', 'show'), open: has('applications', 'pick', 'open') };
 }
 
 // ---------------------------------------------------------------- the edge of the display
@@ -516,8 +522,52 @@ function setRegion(v: View, container: string, region: (windows: DesktopWindow[]
     await renew(v);
   }).catch(async error => { console.warn('region', code(error)); if (view === v) close(); await tell(await i18n.t('workspace.failed')); }).catch(() => {});
 }
-/** Opens the app of a container without a window and goes to the window when it comes, unless the user has gone elsewhere. */
-async function open(container: containers.Container, windows: DesktopWindow[], turn: number): Promise<void> {
+/** Starts the app of a container with what is attached to it. Resolves with the app, and what went wrong as a key of `container.*`.
+ * `empty`: there is nothing to start. `starting` hears of it just before. */
+async function start(container: containers.Container, windows: DesktopWindow[], activate: boolean, starting: (app: string) => Promise<boolean>): Promise<{ app: string; failed?: string }> {
+  const items = attached(container.id);
+  let app = '';
+  // Once more with a new list: the app may have been installed or updated since.
+  for (const again of [false, true]) {
+    let choice: ReturnType<typeof containers.toOpen>;
+    try { const list = await installed(again); choice = items.length ? containers.first(container, list, book) : containers.toOpen(container, windows, list, book); }
+    catch (error) { console.info('applications', code(error)); } // not allowed, or not on this system
+    if (!choice) return { app, failed: 'empty' };
+    app = choice.name;
+    if (!choice.app) { if (again) return { app, failed: 'not_installed' }; continue; }
+    if (!await starting(app)) return { app };
+    const error = await launch(choice.app.id, items.map(i => i.target), activate);
+    // An outcome that is not known may still bring a window.
+    if (!error || error === 'application_outcome_unknown') break;
+    console.warn('open', error);
+    if (error === 'target_missing' || error === 'target_refused') return { app, failed: error };
+    if (error === 'application_busy') return { app, failed: 'busy' };
+    if (again || !['application_changed', 'application_missing'].includes(error)) return { app, failed: 'open_failed' };
+  }
+  return { app };
+}
+/** Waits until every one of these containers has a window, with `fresh` one that is not among `windows`. Resolves with those that
+ * have none, and with undefined when the user has gone on to something else. */
+async function arrived(ids: string[], known: DesktopWindow[], turn: number, fresh = false): Promise<{ windows: DesktopWindow[]; missing: string[]; other: ReadonlySet<string> } | undefined> {
+  const wait = targets.patience(Date.now()), before = new Set(known.map(w => w.id)), seen = new Set(before), other = new Set<string>();
+  for (;;) {
+    const { windows } = await read();
+    if (course !== turn || stopped) return undefined;
+    const found = (id: string) => members(windows, id).some(w => isReal(w) && (!fresh || !before.has(w.id)));
+    const missing = ids.filter(id => kept.containers.some(c => c.id === id) && !found(id));
+    for (const w of windows) {
+      if (seen.has(w.id)) continue;
+      seen.add(w.id);
+      // Something came, if not yet what is waited for.
+      for (const id of missing) if (containers.asksFor(kept.containers.find(c => c.id === id)!, w, book)) { wait.heard(Date.now()); if (isReal(w)) other.add(id); }
+    }
+    if (!missing.length || wait.over(Date.now())) return { windows, missing, other };
+    await pause(150);
+  }
+}
+/** Opens the app of a container without a window and goes to the window when it comes, unless the user has gone elsewhere.
+ * `anyway`: also when it has a window, which the app may use again. */
+async function open(container: containers.Container, windows: DesktopWindow[], turn: number, anyway = false): Promise<void> {
   // What is said last counts: it takes the place of the word that the app is being opened.
   const say = async (key: string, values: Record<string, string>) => {
     const text = await i18n.t(`container.${key}`, values);
@@ -525,41 +575,51 @@ async function open(container: containers.Container, windows: DesktopWindow[], t
     if (view?.notice) close();
     void tell(text).catch(() => {});
   };
-  const from = windows.find(w => w.focused)?.id;
+  const from = windows.find(w => w.focused)?.id, had = anyway && members(windows, container.id).some(isReal);
   const mark = opening = { id: container.id, turn };
   try {
-    let name = '';
-    // Once more with a new list: the app may have been installed or updated since.
-    for (const again of [false, true]) {
-      let choice: ReturnType<typeof containers.toOpen>;
-      try { choice = containers.toOpen(container, windows, await installed(again), book); }
-      catch (error) { console.info('applications', code(error)); } // not allowed, or not on this system
-      if (!choice) return await say('empty', { name: container.name });
-      name = choice.name;
-      if (!choice.app) { if (again) return await say('not_installed', { app: name }); continue; }
-      if (!view?.notice) await say('opening', { app: name });
-      if (course !== turn) return;
-      const error = await launch(choice.app.id);
-      // An outcome that is not known may still bring a window.
-      if (!error || error === 'application_outcome_unknown') break;
-      console.warn('open', error);
-      if (again || !['application_changed', 'application_missing'].includes(error)) return await say('open_failed', { app: name });
-    }
-    for (const end = Date.now() + OPEN_MS; Date.now() < end; await pause(150)) {
-      const now = (await read()).windows, here = kept.containers.find(c => c.id === container.id);
-      if (course !== turn || stopped || !here) return;
-      const focused = now.find(w => w.focused), inside = members(now, here.id);
-      if (inside.length) {
-        if (view?.notice) close();
-        const next = inside.some(w => w.focused) ? undefined : inside[0];
-        // In front may be what was there before, or the app itself. Anything else the user went to meanwhile.
-        const elsewhere = focused && focused.id !== from && !containers.asksFor(here, focused, book);
-        if (next && !elsewhere) void go(next.id);
-        return;
-      }
-    }
-    await say('no_window', { app: name });
+    const { app, failed } = await start(container, windows, true, async app => { if (!view?.notice) await say('opening', { app }); return course === turn; });
+    if (failed) return await say(failed, failed === 'empty' || failed.startsWith('target_') ? { name: container.name } : { app });
+    if (course !== turn) return;
+    const came = await arrived([container.id], windows, turn, had);
+    if (!came) return;
+    if (came.missing.length) { if (!had) await say(came.other.size ? 'other_window' : 'no_window', { app }); return; }
+    if (view?.notice) close();
+    const inside = members(came.windows, container.id).filter(w => isReal(w) && (!had || !windows.some(o => o.id === w.id))), focused = came.windows.find(w => w.focused);
+    if (keep.on() && grouping()) await keep.bring(container.id, inside.map(w => w.id), came.windows, together(container.id)).catch(error => console.warn('place', code(error)));
+    // In front may be what was there before, or the app itself. Anything else the user went to meanwhile.
+    const elsewhere = focused && focused.id !== from && !containers.asksFor(container, focused, book);
+    if (course === turn && !inside.some(w => w.focused) && !elsewhere && inside[0]) void go(inside[0].id);
   } finally { if (opening === mark) opening = undefined; }
+}
+/** Opens every app of a workspace that has no window yet, waits for the windows, and shows the workspace. */
+async function openAll(id: string): Promise<void> {
+  const workspace = kept.workspaces.workspaces.find(w => w.id === id);
+  if (!workspace) return;
+  const turn = ++course;
+  if (view) close();
+  const { state, windows } = await read();
+  if (state !== 'ready') return openList();
+  const empty = kept.containers.filter(c => workspace.containers.includes(c.id) && c.rules.length && !members(windows, c.id).some(isReal));
+  const failed: { id: string; key: string; name: string; app: string }[] = [], names = new Map<string, string>();
+  if (empty.length) void tell(await i18n.t('workspace.opening', { name: workspace.name })).catch(() => {});
+  for (const container of empty) {
+    const { app, failed: key } = await start(container, (await read()).windows, false, async () => course === turn);
+    if (course !== turn) return;
+    names.set(container.id, app);
+    if (key && key !== 'empty') failed.push({ id: container.id, key, name: container.name, app });
+  }
+  const came = await arrived(empty.map(c => c.id).filter(id => !failed.some(f => f.id === id)), windows, turn);
+  if (!came) return;
+  for (const id of came.missing) failed.push({ id, key: came.other.has(id) ? 'other_window' : 'no_window', name: kept.containers.find(c => c.id === id)!.name, app: names.get(id) ?? '' });
+  if (view?.notice) close();
+  goTo(id);
+  await jumps;
+  if (!failed.length) return;
+  const { key, name, app } = failed[0];
+  const text = failed.length > 1 ? await i18n.t('workspace.not_opened', { names: failed.map(f => f.app || f.name).join(', ') }) : await i18n.t(`container.${key}`, key.startsWith('target_') ? { name } : { app });
+  if (view?.notice) close();
+  void tell(text).catch(() => {});
 }
 async function installed(again: boolean): Promise<containers.Installed[]> {
   let list = await applications.list(again);
@@ -568,9 +628,13 @@ async function installed(again: boolean): Promise<containers.Installed[]> {
   return list.entries;
 }
 /** Resolves with what went wrong. */
-async function launch(id: string): Promise<string | undefined> {
+async function launch(id: string, items: string[], activate: boolean): Promise<string | undefined> {
+  // The SDK this is built with does not know `open` yet.
+  const ask = () => opens && (items.length || !activate) ? capabilities.invoke<{ id: string }>('applications.open', { id, targets: items, activate }) : applications.launch(id);
   try {
-    const job = await applications.launch(id);
+    let job: { id: string } | undefined;
+    // One app at a time: the one before may still be starting.
+    for (let n = 0; !job; n++) try { job = await ask(); } catch (error) { if (code(error) !== 'application_busy' || n > 9) throw error; await pause(200); }
     for (let n = 0; n < 250; n++) {
       const { launch } = await applications.state();
       if (launch?.id !== job.id || launch.status === 'completed') return undefined;
@@ -581,7 +645,7 @@ async function launch(id: string): Promise<string | undefined> {
   } catch (error) { return code(error); }
 }
 /** One change after the other, each stored before it counts; then `after` shows it. */
-function change(v: View, make: (now: Kept) => Partial<Kept>, after: () => Promise<void> | void, failed = 'container.failed', then?: () => Promise<void>): void {
+function change(v: View | undefined, make: (now: Kept) => Partial<Kept>, after: () => Promise<void> | void, failed = 'container.failed', then?: () => Promise<void>): void {
   edits = edits.then(async () => {
     if (!loaded) throw Error('storage_failed');
     const before = kept.pins, next = { ...kept, ...make(kept) };
@@ -592,21 +656,22 @@ function change(v: View, make: (now: Kept) => Partial<Kept>, after: () => Promis
     await then?.();
     await applyKeys();
     if (watching()) lookLater(0);
-    if (view === v) await after();
+    if (v && view === v) await after();
   }).catch(async error => {
     console.warn('containers', code(error));
-    if (view === v) close();
+    if (v && view === v) close();
     await tell(await i18n.t(failed));
   }).catch(() => {});
 }
 /** All of it or nothing. What is new goes to keys of its own, after a copy of the containers as they were. */
 async function store(next: Kept): Promise<void> {
-  const boxes = next.containers !== kept.containers, spaces = next.workspaces !== kept.workspaces, names = next.apps !== kept.apps;
-  if (spaces || names) await disk.copy();
+  const boxes = next.containers !== kept.containers, spaces = next.workspaces !== kept.workspaces, names = next.apps !== kept.apps, files = next.files !== kept.files;
+  if (spaces || names || files) await disk.copy();
   if (boxes) await storage.set(STORE, containers.stored(next.containers));
   try {
     if (spaces) await disk.save('workspaces', next.workspaces);
     if (names) await disk.save('apps', { ...appsFile, ...apps.stored(next.apps) });
+    if (files) await disk.save('files', next.files);
   } catch (error) {
     if (boxes) await storage.set(STORE, containers.stored(kept.containers)).catch(() => {});
     throw error;
@@ -614,15 +679,17 @@ async function store(next: Kept): Promise<void> {
 }
 async function load(): Promise<void> {
   const boxes = containers.parse(await storage.get(STORE));
-  const [spaces, names, lessons] = await Promise.all([
-    disk.load('workspaces', workspaces.parse, workspaces.NONE), disk.load('apps', value => { appsFile = value; return apps.parse(value); }, []), disk.load('choices', choices.parse, choices.NONE),
+  const [spaces, names, lessons, files] = await Promise.all([
+    disk.load('workspaces', workspaces.parse, workspaces.NONE), disk.load('apps', value => { appsFile = value; return apps.parse(value); }, []), disk.load('choices', choices.parse, choices.NONE), disk.load('files', targets.parse, targets.NONE),
   ]);
-  Object.assign(usable, { workspaces: spaces.usable, apps: names.usable, choices: lessons.usable });
+  Object.assign(usable, { workspaces: spaces.usable, apps: names.usable, choices: lessons.usable, files: files.usable });
   for (const [key, on] of Object.entries(usable)) if (!on) console.warn('not read, left alone:', key);
   book = apps.book(names.value);
   learned = lessons.value;
-  kept = { containers: boxes, pins: new Map(), workspaces: spaces.value, apps: names.value };
-  await keep.load(await able()).catch(error => console.warn('keeper', code(error)));
+  kept = { containers: boxes, pins: new Map(), workspaces: spaces.value, apps: names.value, files: files.value };
+  const can = await able();
+  opens = can.open;
+  await keep.load(can.arrange).catch(error => console.warn('keeper', code(error)));
   loaded = true;
 }
 /** The panel changes from the list to a form or back. It is placed anew, under the pointer. */
@@ -657,6 +724,38 @@ function create(v: View, name: string, save: boolean): void {
     close();
     void tell(await i18n.t('workspace.saved', { name })).catch(() => {});
   }, 'workspace.failed', async () => { if (!made) return; current = made; if (keep.on()) await keep.adopt(members, v.recent, made); });
+}
+// ---------------------------------------------------------------- files and addresses of a container
+let attachingTo: string | undefined;
+/** The window to choose them in. The panel goes: it could not stay behind the system's dialog. */
+async function attach(container: string): Promise<void> {
+  if (!attaching()) return;
+  attachingTo = container;
+  if (view) close();
+  await showTargets();
+  await appWindows.open({ id: TARGETS, entry: 'ui/targets.html', title: await i18n.t('target.title'), width: 440, height: 420 });
+}
+async function showTargets(note?: string): Promise<void> {
+  const container = kept.containers.find(c => c.id === attachingTo);
+  if (container) await post({ type: 'targets', container: container.id, name: container.name, app: container.rules[0]?.app ?? '', items: attached(container.id), ...(note ? { note } : {}) });
+}
+function addTarget(id: string, entry: unknown, typed: unknown): void {
+  const file = targets.target(entry), url = typeof typed === 'string' ? targets.address(typed) : undefined;
+  if (!file && !url) { void showTargets('target.bad_address').catch(() => {}); return; }
+  if (attached(id).length >= targets.MOST) return;
+  change(undefined, now => file ? { files: targets.add(now.files, id, file) } : { workspaces: workspaces.setUrls(now.workspaces, id, [...new Set([...targets.urlsOf(now.workspaces.extras[id]), url!])]) }, () => {}, 'workspace.failed', () => showTargets());
+}
+function dropTarget(id: string, item: string): void {
+  change(undefined, now => now.files.files[id]?.some(t => t.id === item) ? { files: targets.drop(now.files, id, item) } : { workspaces: workspaces.setUrls(now.workspaces, id, targets.urlsOf(now.workspaces.extras[id]).filter(url => url !== item)) }, () => {}, 'workspace.failed', () => showTargets());
+}
+/** The messages of that window. */
+function fromTargets(m: Extract<FromPage, { type: `target-${string}` | 'hello-targets' }>): void {
+  if (m.type === 'hello-targets') { void showTargets().catch(() => {}); return; }
+  const container = kept.containers.find(c => c.id === m.container);
+  if (!container || !attaching()) return;
+  if (m.type === 'target-add') addTarget(container.id, m.target, m.address);
+  else if (m.type === 'target-drop') dropTarget(container.id, String(m.target));
+  else void read().then(({ windows }) => open(container, windows, ++course, true)).catch(error => console.warn('open', code(error)));
 }
 const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 
@@ -782,6 +881,7 @@ export const { activate, deactivate } = definePlugin({
         void loadIcons(view?.windows ?? []).catch(() => {});
         return;
       }
+      if (m?.type === 'hello-targets' || m?.type === 'target-add' || m?.type === 'target-drop' || m?.type === 'target-open') return fromTargets(m);
       const v = view;
       if (!v || m?.session !== v.session) return;
       const window = 'window' in m ? v.windows.find(w => w.id === m.window) : undefined;
@@ -813,7 +913,7 @@ export const { activate, deactivate } = definePlugin({
         case 'rename': change(v, now => containers.rename(now, m.container, m.name), () => {}); break;
         case 'renumber': change(v, now => containers.renumber(now, m.container, m.slot), () => redraw(v)); break;
         case 'drop-rule': change(v, now => containers.dropRule(now, m.container, m.index), () => redraw(v)); break;
-        case 'remove': change(v, now => ({ ...containers.remove(now, m.container), workspaces: workspaces.forget(now.workspaces, m.container) }), () => turn(v, undefined), undefined, async () => { if (keep.on()) await keep.forget(m.container); }); break;
+        case 'remove': change(v, now => ({ ...containers.remove(now, m.container), workspaces: workspaces.forget(now.workspaces, m.container), files: usable.files ? targets.forget(now.files, m.container) : now.files }), () => turn(v, undefined), undefined, async () => { if (keep.on()) await keep.forget(m.container); }); break;
         case 'add-name': if (window && usable.apps) change(v, now => ({ apps: apps.add(now.apps, window, m.name, newId) }), () => redraw(v), 'workspace.failed'); break;
         case 'drop-app': if (usable.apps) change(v, now => ({ apps: apps.drop(now.apps, m.app) }), () => redraw(v), 'workspace.failed'); break;
         case 'go': goTo(m.workspace); break;
@@ -833,6 +933,8 @@ export const { activate, deactivate } = definePlugin({
           break;
         }
         case 'region-here': setRegion(v, m.container, windows => { const at = members(windows, m.container).find(w => !w.minimized && !w.hidden && !w.fullscreen); return at && regionOf(at.frame, v.screens); }); break;
+        case 'attach': void edits.then(() => attach(m.container)).catch(failed); break;
+        case 'open-all': void edits.then(() => openAll(m.workspace)).catch(error => console.warn('open', code(error))); break;
         case 'tool': tool(v, m.do); break;
         case 'leave-app': if (window && arranging()) { edits = edits.then(async () => { await keep.leave(window.application_id, m.on === true); await redraw(v); }).catch(failed); } break;
       }

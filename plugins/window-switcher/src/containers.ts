@@ -114,6 +114,13 @@ export function toOpen(container: Container, windows: Known[], installed: Instal
   return missing;
 }
 
+/** What to open where something is attached to the container: the first of its apps that is installed, whether or not it has
+ * windows, as what is attached brings the one that is wanted. */
+export function first(container: Container, installed: Installed[], book: Book = BUILT_IN): { name: string; app?: Installed } | undefined {
+  for (const rule of container.rules) { const found = toOpen({ ...container, rules: [rule] }, [], installed, book); if (found?.app) return found; }
+  return container.rules.length ? { name: container.rules[0].app } : undefined;
+}
+
 // ---------------------------------------------------------------- changes the user makes
 export interface Change { containers: Container[]; pins: Pins }
 const sameRule = (a: Rule, b: Rule, book: Book) => fold(a.title ?? '') === fold(b.title ?? '') && (fold(a.app) === fold(b.app) || a.ids.some(id => b.ids.includes(id)) || book.same(a, b));

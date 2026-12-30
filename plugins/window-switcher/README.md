@@ -59,9 +59,16 @@ With a workspace the list has two more places: In no container, and Set aside, f
 - **Changed your mind?** At the top of the list: Undo takes back the last move as a whole, Show all, As before (every window back to where it was before anything was arranged, also after a restart), and Pause.
 - **An app you want to keep for yourself:** tick Never move or hide under ⋯ on its window.
 
+### Open with files and addresses
+
+⋯ on a container, then Files and addresses to open…, attaches up to 8 files, folders and addresses. When the container has no window, its number opens them with the first of its apps that is installed, waits for the window, puts it in place and goes to it. ⋯ on a workspace has Open what is not open: all of it at once, in place, with a single change of the keyboard at the end.
+
+- Only you choose a file, in the system's dialog; the plugin never learns its path. Programs and scripts cannot be attached. Addresses are https, http, obsidian, vscode and slack.
+- Not installed, not opened, busy, a file that is gone, one that is refused, no window, or a window with another title: it says which. When an app asks you to sign in first it waits longer, a minute at most.
+
 Windows move by themselves at four moments only: a workspace is shown, an app was opened again, the displays changed, Medeo was started. Full screens are left alone.
 
-Hiding and arranging need a Medeo that can do it. On an earlier one a workspace only comes to the front, and these choices are not there.
+Hiding, arranging and attaching files need a Medeo that can do it. On an earlier one a workspace only comes to the front, and these choices are not there.
 
 ## Settings
 
@@ -70,13 +77,15 @@ Which side of the screen, and the edge and the shortcut each on or off. When a w
 ## What it does not do
 
 - Containers and workspaces stay on this computer: they are not synced.
-- Switching to a workspace opens no app, and has nothing to do with Spaces or virtual desktops.
+- Switching to a workspace by itself opens no app, and has nothing to do with Spaces or virtual desktops.
 - macOS cannot hide a single window of an app: it goes to a corner of the display, where 1 pixel of it stays in view, or is minimized where the corner borders on another display.
 - Some apps do not become as small as an area. Their windows stay in view.
-- Opening an app opens just the app, without a file, project or address. An app that is open already, only without a window whose title fits, is not opened again.
+- With nothing attached, opening an app opens just the app, and one that is open already, only without a window whose title fits, is not opened again.
+- An app may open a file or address in a window it has. There are no command line arguments, and no choice of a Chrome profile.
+- Attached files are for this computer only.
 - macOS: a window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
 - When the system does not bring a window forward, the list says so. It never switches to a different one instead.
 
 ## Permissions
 
-Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of an empty container), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Nothing is sent.
+Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of a container and what you attached to it), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, the addresses and names of files attached to containers (never a path), what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Nothing is sent.

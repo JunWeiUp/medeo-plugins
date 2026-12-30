@@ -38,6 +38,21 @@ jobs:
           path: dist/*.medeoplugin
           retention-days: 7
 
+  # The rules by which Window Switcher knows windows again are played back on Windows as well (tests/recordings). `verify` does it
+  # on Linux, `verify-macos` on macOS.
+  replay-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test plugins/window-switcher/tests/*.test.mjs scripts/record-windows.test.mjs
+        shell: bash
+
   # macOS-only native integration tests (pbcopy/pbpaste, sips, xcode-select, plutil).
   # Opt-in via workflow_dispatch so GitHub's macos-latest queue never stalls PRs.
   verify-macos:
@@ -51,4 +66,4 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node --test plugins/clipboard/tests/pasteboard.test.mjs plugins/clipboard/tests/store.test.mjs plugins/mac-cleaner/tests/agents.test.mjs plugins/mac-cleaner/tests/cleaner.test.mjs
+      - run: node --test plugins/clipboard/tests/pasteboard.test.mjs plugins/clipboard/tests/store.test.mjs plugins/mac-cleaner/tests/agents.test.mjs plugins/mac-cleaner/tests/cleaner.test.mjs plugins/window-switcher/tests/*.test.mjs scripts/record-windows.test.mjs

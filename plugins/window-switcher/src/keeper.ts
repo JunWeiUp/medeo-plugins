@@ -7,6 +7,7 @@
 import type { ManagedScreen, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import { identify } from './apps.ts';
 import { asleep, batches, moves, plan, type Move, type Window } from './arrange.ts';
+import { traits } from './quirks.ts';
 import * as marks from './recognize.ts';
 import * as regions from './regions.ts';
 import type { shelf } from './store.ts';
@@ -51,6 +52,9 @@ interface Live {
 /** How long a title has to stay the same before it counts; how long an app may take to open its windows again, and a window to
  * get its title; within what time the windows of an app that quits disappear. */
 const SETTLE = 1000, ARRIVE = 15_000, LATE = 60_000, QUIT = 5000, STEPS = 10, DAY = 86400_000;
+/** A window to work in. `isStandard`: one for which being the only one of its app says something. */
+export const isReal = (w: Window) => w.role !== 'dialog' && !traits(w).float;
+const isStandard = (w: Window) => isReal(w) && !traits(w).exact;
 const appOf = (w: Window) => identify(w.application_id).key;
 const seenAs = (w: Window) => `${w.title}\0${w.document_key ?? ''}`;
 
@@ -97,7 +101,7 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
     layouts = next;
   }
   async function printOf(w: Window): Promise<string> {
-    const text = marks.stem(w.title, ports.names(w));
+    const text = traits(w).exact ? w.title.trim() : marks.stem(w.title, ports.names(w));
     if (!text) return '';
     if (prints.size > 2000) prints.clear();
     const known = prints.get(text) ?? await ports.print(text, salt);
@@ -108,7 +112,8 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
   // -------------------------------------------------------------- which window is which
   async function look(windows: Window[]): Promise<void> {
     const now = ports.now(), start = !begun && restarted, count = new Map<string, number>();
-    for (const w of windows) count.set(appOf(w), (count.get(appOf(w)) ?? 0) + 1);
+    // An app that only asks for a password, or shows a picture while it starts, has not opened its windows yet.
+    for (const w of windows) if (isReal(w)) count.set(appOf(w), (count.get(appOf(w)) ?? 0) + 1);
     // Its windows have the ids they had: only the plugin was started again, and the user was here all the time.
     const same = start && windows.some(w => kept.some(m => m.win === w.id));
     for (const w of windows) {
@@ -132,11 +137,11 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
 
     const taken = () => new Set([...live.values()].flatMap(one => one.mark ?? []));
     const standard = new Map<string, number>(), known = new Set(kept.map(m => m.app)), faces: marks.Face[] = [];
-    for (const w of windows) if (w.role !== 'dialog') standard.set(appOf(w), (standard.get(appOf(w)) ?? 0) + 1);
+    for (const w of windows) if (isStandard(w)) standard.set(appOf(w), (standard.get(appOf(w)) ?? 0) + 1);
     for (const w of windows) {
       const one = live.get(w.id)!;
       if (one.mark || !known.has(one.app)) continue;
-      faces.push({ id: w.id, app: one.app, doc: w.document_key ?? '', title: await printOf(w), standard: w.role !== 'dialog', how: one.how === 'back' ? 'back' : 'new' });
+      faces.push({ id: w.id, app: one.app, doc: w.document_key ?? '', title: await printOf(w), standard: isStandard(w), how: one.how === 'back' ? 'back' : 'new' });
     }
     for (const [id, to] of marks.match(kept, faces, { taken: taken(), standard })) {
       const w = windows.find(w => w.id === id)!, one = live.get(id)!, mark = markOf(to)!;
@@ -168,7 +173,7 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
   /** Brings what is remembered of the windows up to date. What does not tell a window from another of its app is left out. */
   async function remember(windows: Window[], now: number): Promise<void> {
     const known = new Set([...live.values()].filter(one => one.mark).map(one => one.app)), next = new Map<string, Look>();
-    for (const w of windows) if (known.has(appOf(w))) next.set(w.id, { id: w.id, app: appOf(w), title: await printOf(w), doc: w.document_key ?? '', standard: w.role !== 'dialog' });
+    for (const w of windows) if (known.has(appOf(w))) next.set(w.id, { id: w.id, app: appOf(w), title: await printOf(w), doc: w.document_key ?? '', standard: isStandard(w) });
     looked = next;
     gone = gone.filter(o => now - o.at < QUIT);
     if (gone.length) ports.later(QUIT);
@@ -213,7 +218,11 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
     }
     await flush();
     const done = await put(list, screens);
-    for (const { id, to } of done.moved) { const mark = markOf(live.get(id)?.mark); if (mark) edit(mark, { at: to }); }
+    for (const { id, to } of done.moved) {
+      const mark = markOf(live.get(id)?.mark), { again } = traits(windows.find(w => w.id === id)!);
+      if (mark) edit(mark, { at: to });
+      if (again) { twice.set(id, { to, due: ports.now() + again }); ports.later(again + 50); }
+    }
     return { moved: done.moved, stubborn: [...new Set(done.stubborn.map(id => windows.find(w => w.id === id)!.application))] };
   }
   const areas = (screens: ManagedScreen[], ids: string[]) => {
@@ -221,7 +230,7 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
     return { suggested, frames: new Map(Object.entries(found).flatMap(([id, region]) => { const f = regions.frameOf(region, screens); return f ? [[id, f] as const] : []; })) };
   };
   const mayMove = (w: Window) => !asleep(w) && !w.fullscreen && w.role !== 'dialog' && !left(w) && !unsure.has(w.id);
-  const left = (w: Window) => layouts.leave.includes(appOf(w));
+  const left = (w: Window) => layouts.leave.includes(appOf(w)) || !!traits(w).leave || !!traits(w).float;
   const settle = (windows: Window[]) => { for (const w of windows) { const one = live.get(w.id); if (one) one.done = true; } };
   function took(step: Step): void { if (step.moved.length || step.hid.length || step.shown.length) { history.push(step); if (history.length > STEPS) history.shift(); } }
   const shapeOf = (screens: ManagedScreen[]) => JSON.stringify(regions.keysOf(screens).map(({ key, screen: { frame: f } }) => [key, f.x, f.y, f.width, f.height]));
@@ -234,6 +243,19 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
     return { moved, suggested: moved.length > 0 && suggested.length > 0 };
   }
   let shown: string[] = [];
+  /** Apps that go back to a place of their own right after they were moved are told once more. */
+  const twice = new Map<string, { to: WindowFrame; due: number }>();
+  async function insist(windows: Window[]): Promise<void> {
+    const now = ports.now(), list: Move[] = [];
+    for (const [id, { to, due }] of twice) {
+      if (now < due) continue;
+      twice.delete(id);
+      const w = windows.find(w => w.id === id);
+      // Much later it is the user who has moved it.
+      if (w && mayMove(w) && now < due + 2 * SETTLE && !regions.close(w.frame, to)) list.push({ id, from: w.frame, to });
+    }
+    if (list.length) await put(list, await ports.screens());
+  }
   const show = async (ids?: string[]) => (await (ids ? inParts(ids, ports.show) : ports.show())).filter(r => r.by).map(r => r.id);
   async function hide(windows: Window[], ids: string[], method: 'auto' | 'minimize') {
     const hid: string[] = [];
@@ -263,6 +285,7 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
       if (!on) return;
       shown = containers;
       await look(windows);
+      await insist(windows);
       const now = ports.now(), coming = (w: Window) => { const one = live.get(w.id)!; return one.how === 'back' && !one.done && now - one.first <= LATE; };
       const ready = windows.filter(w => coming(w) && now - live.get(w.id)!.since >= SETTLE && !unsure.has(w.id));
       if (layouts.current && !layouts.paused && ready.length) {
@@ -279,7 +302,7 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
       const screens = await ports.screens(), containers = workspace.containers;
       shape = shapeOf(screens);
       const { frames, suggested } = areas(screens, containers);
-      const todo = plan({ windows, placed: ports.where(windows), containers, main: ports.main(), frames, leave: left, unsure });
+      const todo = plan({ windows, placed: ports.where(windows), containers, main: ports.main(), frames, leave: left, float: w => !!traits(w).float, unsure });
       if (!todo) return undefined;
       const step: Step = { moved: [], hid: [], shown: [], was: layouts.current, focus: windows.find(w => w.focused)?.id };
       await setLayouts({ ...layouts, current: workspace.id });
@@ -293,6 +316,16 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
         if (hiding !== 'off' && !layouts.paused && wanted()) step.hid = await hide(windows, todo.hide, hiding);
         return { focus: todo.focus, raise: hiding === 'off' || layouts.paused, suggested: moved.length > 0 && suggested.length > 0, stubborn, hid: step.hid.length };
       } finally { took(step); void flush().catch(() => {}); }
+    }),
+    /** Windows that came because their app was opened for this container, to the place it has, whatever workspace is shown. */
+    bring: (container: string, ids: string[], windows: Window[], together: string[] = [container]) => alone(async () => {
+      await look(windows);
+      const mine = windows.filter(w => ids.includes(w.id));
+      settle(mine);
+      if (!on || layouts.paused) return;
+      const screens = await ports.screens(), { frames } = areas(screens, together);
+      const { moved } = await arrange(windows, moves(mine.filter(mayMove), () => frames.get(container)), screens, true);
+      took({ moved, hid: [], shown: [], was: layouts.current });
     }),
     /** The displays changed, or the computer woke up. Undefined where nothing had to be done. */
     displays: (windows: Window[]) => alone(async () => {

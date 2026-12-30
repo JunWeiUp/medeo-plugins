@@ -1,6 +1,7 @@
 // Messages between the worker, which decides everything, and the panel page, which draws it.
 import type { Box, Mode, Row, Side, Tab } from './model.ts';
 import type { Area, Region } from './regions.ts';
+import type { Item, Target } from './targets.ts';
 import type { Overflow } from './workspaces.ts';
 
 /** What the panel shows in place of the list: where to put a window, one container, one workspace, a new workspace, or
@@ -39,7 +40,10 @@ export interface Show {
   /** The side panel beside a window: it has the keyboard, and stays until a window is chosen, Esc, or a click elsewhere. */
   stays?: boolean;
 }
+/** What the window for files and addresses shows. `app`: what they are opened with; `note`: why the last thing was not taken. */
+export interface Attached { type: 'targets'; container: string; name: string; app: string; items: Item[]; note?: string }
 export type FromWorker =
+  | Attached
   | Show
   | { type: 'rows'; session: number; rows: Row[]; selected: string | null; tools?: Tools }
   | { type: 'select'; session: number; selected: string | null }
@@ -89,8 +93,18 @@ export type FromPage =
   | { type: 'region'; session: number; container: string; display: string; area: Area | null }
   /** Where its window is now. */
   | { type: 'region-here'; session: number; container: string }
+  /** Opens the window to attach files and addresses. */
+  | { type: 'attach'; session: number; container: string }
+  /** Opens what is not open yet, then shows the workspace. */
+  | { type: 'open-all'; session: number; workspace: string }
   | { type: 'tool'; session: number; do: 'undo' | 'restore' | 'show' | 'pause' }
   | { type: 'leave-app'; session: number; window: string; on: boolean }
+  // From the window for files and addresses, which has no session.
+  | { type: 'hello-targets' }
+  | { type: 'target-add'; container: string; target?: Target; address?: string }
+  | { type: 'target-drop'; container: string; target: string }
+  /** Opens them now, whether or not the container has a window. */
+  | { type: 'target-open'; container: string }
   // The names of apps.
   | { type: 'add-name'; session: number; window: string; name: string }
   | { type: 'drop-app'; session: number; app: string };

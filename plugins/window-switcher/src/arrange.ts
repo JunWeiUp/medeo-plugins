@@ -1,6 +1,7 @@
 // What happens when a workspace is shown: which windows come, where they go, which are hidden, and which one gets the
 // keyboard. Plain functions; src/keeper.ts carries it out.
 import type { DesktopWindow, WindowFrame } from '@one2x/medeo-plugin-sdk';
+import { traits } from './quirks.ts';
 import { close } from './regions.ts';
 import type { Placed } from './workspaces.ts';
 
@@ -18,14 +19,15 @@ export interface Scene {
   containers: readonly string[]; main: ReadonlySet<string>;
   /** Where the windows of a container go. */
   frames: ReadonlyMap<string, WindowFrame>;
-  /** The user keeps this app for himself. */
+  /** The user keeps this app for himself, or it is no window to work in. */
   leave(window: Window): boolean;
+  float?(window: Window): boolean;
   /** It is not clear which windows these are: they are not moved. */
   unsure: ReadonlySet<string>;
 }
 /** Undefined where no window of the workspace is open. */
-export function plan({ windows, placed, containers, main, frames, leave, unsure }: Scene): Plan | undefined {
-  const boxOf = (w: Window) => placed.get(w.id)?.place ?? '', inside = windows.filter(w => containers.includes(boxOf(w)));
+export function plan({ windows, placed, containers, main, frames, leave, float = () => false, unsure }: Scene): Plan | undefined {
+  const boxOf = (w: Window) => placed.get(w.id)?.place ?? '', inside = windows.filter(w => containers.includes(boxOf(w)) && !float(w));
   if (!inside.length) return undefined;
   const awake = inside.filter(w => !asleep(w)), front = awake.filter(w => !placed.get(w.id)!.behind);
   const focus = [front.filter(w => main.has(boxOf(w))), front, awake, inside].find(list => list.length)![0];
@@ -42,7 +44,7 @@ export function plan({ windows, placed, containers, main, frames, leave, unsure 
 }
 /** The windows that are not where they should be. */
 export const moves = (windows: Window[], to: (w: Window) => WindowFrame | undefined): Move[] =>
-  windows.flatMap(w => { const goal = to(w); return goal && !close(w.frame, goal) ? [{ id: w.id, from: w.frame, to: goal }] : []; });
+  windows.flatMap(w => { const goal = to(w); return goal && !close(w.frame, goal, traits(w).loose) ? [{ id: w.id, from: w.frame, to: goal }] : []; });
 
 /** One call takes 64 windows. Those of one app stay together, as far as they fit: Medeo hides an app as a whole only when it is
  * asked for all of its windows at once. */

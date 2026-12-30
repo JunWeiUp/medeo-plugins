@@ -162,6 +162,11 @@ export function limit(all: Workspaces, container: string, capacity: number | nul
   const { capacity: _, ...rest } = all.extras[container] ?? {};
   return { ...all, extras: { ...all.extras, [container]: { ...rest, ...(capacity === null ? {} : { capacity }), overflow } } };
 }
+/** Addresses that are opened with the app of a container. */
+export function setUrls(all: Workspaces, container: string, urls: string[]): Workspaces {
+  const { urls: _, ...rest } = all.extras[container] ?? {};
+  return { ...all, extras: { ...all.extras, [container]: urls.length ? { ...rest, urls } : rest } };
+}
 /** The window of a main container has the keyboard when its workspace is shown. */
 export function setMain(all: Workspaces, container: string, main: boolean): Workspaces {
   const { role: _, ...rest } = all.extras[container] ?? {};

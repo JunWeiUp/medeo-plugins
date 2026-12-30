@@ -241,6 +241,37 @@ test('paused, nothing moves by itself; an app the user keeps for himself is neit
   assert.ok(w.keeper.state(w.windows).paused);
 });
 
+test('an app that puts its window back to where it wants it is told once more, and not again', async () => {
+  const w = await two();
+  for (const o of w.windows) if (o.application === 'Chrome') o.application_id = 'com.google.Chrome';
+  w.containers[0].rules = [{ app: 'Chrome', ids: ['com.google.Chrome'] }]; w.of('Docs').frame = F(100);
+  await w.go('w1');
+  w.of('Docs').frame = F(77); await w.wait(1500);
+  assert.deepEqual(w.of('Docs').frame, L);
+  w.of('Docs').frame = F(77); await w.wait(5000);
+  assert.deepEqual(w.of('Docs').frame, F(77), 'now it is the user');
+});
+
+test('a small window over everything else is neither hidden nor moved, nor gone to', async () => {
+  const w = await two();
+  w.of('Docs').application_id = 'com.google.Chrome'; w.containers[0].rules = [{ app: 'Chrome', ids: ['com.google.Chrome'] }];
+  const small = w.open('Chrome', 'Picture in Picture', { application_id: 'com.google.Chrome', frame: F(900) });
+  assert.notEqual((await w.go('w1')).focus, small.id);
+  await w.go('w2');
+  assert.deepEqual([small.frame, small.parked, w.of('Docs').parked], [F(900), false, true]);
+});
+
+test('the window of an app that was opened for a container goes to its place, in whatever workspace', async () => {
+  const w = await two();
+  await w.go('w2');
+  const late = w.open('Chrome', 'project', { frame: F(5) }); await w.wait(1000);
+  assert.deepEqual(late.frame, F(5));
+  await w.keeper.bring('web', [late.id], w.windows);
+  assert.deepEqual(late.frame, L);
+  await w.keeper.undo(w.windows);
+  assert.deepEqual(late.frame, F(5));
+});
+
 test('removing the workspace that is shown brings back what it hid', async () => {
   const w = await two();
   await w.go('w1'); await w.keeper.ended('w2');

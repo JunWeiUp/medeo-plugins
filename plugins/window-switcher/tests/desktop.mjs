@@ -30,7 +30,7 @@ export async function desktop(options, run) {
     'shortcuts.list': () => [...shortcuts].map(([id, accelerator]) => ({ id, accelerator, open_ui: false })),
     'shortcuts.register': ({ id, accelerator }) => { if (desk.taken?.includes(accelerator)) throw new Error('shortcut_conflict'); shortcuts.set(id, accelerator); return null; },
     'shortcuts.unregister': ({ id }) => { shortcuts.delete(id); return null; },
-    'windows.open': args => { desk.panel = { ...args, visible: true }; return { id: args.id }; },
+    'windows.open': args => { if (args.id !== 'panel') { desk.other = args; return { id: args.id }; } desk.panel = { ...args, visible: true }; return { id: args.id }; },
     'windows.hide': () => { if (desk.panel) desk.panel.visible = false; return null; },
     'windows.setBounds': ({ bounds }) => { desk.panel.bounds = bounds; return null; },
     'i18n.t': ({ key, params }) => params?.app ? `${key} ${params.app}` : key,
@@ -48,7 +48,15 @@ export async function desktop(options, run) {
     return { results: rows };
   });
   const old = ['status', 'request', 'focused', 'set_frame', 'screens', 'pointer', 'list', 'activate', 'icons', 'edges', 'edge_events'], more = ['set_frames', 'hide', 'show'];
-  handlers['capabilities.list'] = () => [{ permission: 'window_management', available_methods: [...old, ...desk.able ? more : []].map(m => `window_management.${m}`) }];
+  // A Medeo that opens files and addresses with an app: `desk.opens`.
+  handlers['applications.open'] = ({ id, targets, activate }) => {
+    if (!desk.opens) throw new Error('unknown_method');
+    if (desk.openError) throw new Error(desk.openError);
+    desk.opened = [...desk.opened ?? [], { id, targets, activate }];
+    return handlers['applications.launch']({ id });
+  };
+  handlers['windows.close'] = () => null;
+  handlers['capabilities.list'] = () => [{ permission: 'applications', available_methods: ['list', 'launch', 'state', 'icons', ...desk.opens ? ['pick', 'open'] : []].map(m => `applications.${m}`) }, { permission: 'window_management', available_methods: [...old, ...desk.able ? more : []].map(m => `window_management.${m}`) }];
   if (desk.able) Object.assign(handlers, {
     'window_management.set_frames': each(a => a.items.map(i => i.id), (one, { items }) => { const { id, ...frame } = items.find(i => i.id === one.id); frame.width = Math.max(frame.width, desk.smallest ?? 0); return { row: { frame, resized: true }, now: { frame } }; }),
     'window_management.hide': each(a => a.ids, one => one.parked ? { row: { by: null } } : { row: { by: 'application' }, now: { parked: true, hidden: true, focused: false } }),

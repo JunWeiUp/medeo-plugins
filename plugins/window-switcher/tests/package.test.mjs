@@ -16,11 +16,11 @@ test('every language has the same texts with the same blanks, and a title for ev
 
 test('every text the code asks for is there', async () => {
   const base = await json('../locales/en.json');
-  const code = (await Promise.all(['../worker.ts', '../ui/entry.ts'].map(p => readFile(new URL(p, import.meta.url), 'utf8')))).join('\n');
+  const code = (await Promise.all(['../worker.ts', '../src/panel-page.ts', '../src/targets-page.ts'].map(p => readFile(new URL(p, import.meta.url), 'utf8')))).join('\n');
   const asked = [...code.matchAll(/(?:\btr|i18n\.t)\('([\w.]+)'/g)].map(m => m[1]);
   assert.ok(asked.length > 40);
   assert.deepEqual(asked.filter(key => !(key in base)), []);
   const { PRESETS } = await import('../src/regions.ts');
-  const made = [...PRESETS.map(p => `region.${p.id}`), ...['undo', 'show', 'restore', 'pause', 'resume'].flatMap(k => [`tool.${k}`, `tool.${k}.detail`]), ...['minimized', 'hidden', 'parked', 'unsure', 'screen'].map(k => `state.${k}`)];
+  const made = [...PRESETS.map(p => `region.${p.id}`), ...['undo', 'show', 'restore', 'pause', 'resume'].flatMap(k => [`tool.${k}`, `tool.${k}.detail`]), ...['file', 'folder', 'address', 'add_file', 'add_folder'].map(k => `target.${k}`), ...['minimized', 'hidden', 'parked', 'unsure', 'screen'].map(k => `state.${k}`)];
   assert.deepEqual(made.filter(key => !(key in base)), []);
 });

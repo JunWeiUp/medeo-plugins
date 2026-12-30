@@ -31,6 +31,8 @@ export interface Box {
   capacity?: number; overflow?: Overflow;
   /** Its window has the keyboard when a workspace is shown. */
   main?: boolean;
+  /** How many files and addresses are opened with its app. Missing where Medeo cannot open any. */
+  opens?: number;
 }
 /** A workspace as the page draws it. `active`: the one switched to last. */
 export interface Tab { id: string; name: string; active: boolean; key: string; blocked: boolean; containers: string[] }
@@ -38,7 +40,7 @@ export interface Tab { id: string; name: string; active: boolean; key: string; b
 export const SIZE = {
   edge: 320, center: 480, row: 32, head: 28, tall: 36, gap: 4, pad: 8, inset: 8, shadow: 24, message: 168, note: 64, put: 332, box: 172,
   /** The line of workspaces, the field to search in; then what the forms have: `limit` of a container, a workspace, saving one, the names of an app. */
-  tabs: 36, find: 40, limit: 120, region: 372, workspace: 212, create: 152, app: 140,
+  tabs: 36, find: 40, limit: 120, region: 372, workspace: 248, create: 152, app: 140,
 };
 /** More rows than this do not help anybody pick one. */
 export const MAX_ROWS = 80;

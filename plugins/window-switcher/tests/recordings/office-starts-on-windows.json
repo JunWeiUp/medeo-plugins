@@ -1,0 +1,348 @@
+{
+ "version": 1,
+ "source": "made-up",
+ "system": "windows",
+ "about": "Excel shows a picture, then its window, then a panel; Outlook asks for a password first. The names of programs carry the number of their folder.",
+ "setup": {
+  "containers": [
+   {
+    "id": "numbers",
+    "slot": 1,
+    "name": "numbers",
+    "rules": [
+     {
+      "app": "Microsoft Excel",
+      "ids": [
+       "excel-00000001"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "post",
+    "slot": 2,
+    "name": "post",
+    "rules": [
+     {
+      "app": "Microsoft Outlook",
+      "ids": [
+       "outlook-00000001"
+      ]
+     }
+    ]
+   }
+  ],
+  "workspaces": {
+   "version": 2,
+   "workspaces": [
+    {
+     "id": "office",
+     "name": "office",
+     "containers": [
+      "numbers",
+      "post"
+     ],
+     "hotkey": {
+      "mac": null,
+      "windows": null
+     }
+    }
+   ],
+   "extras": {}
+  },
+  "regions": {
+   "numbers": {
+    "display": "u1",
+    "area": [
+     0,
+     0,
+     0.5,
+     1
+    ]
+   },
+   "post": {
+    "display": "u1",
+    "area": [
+     0.5,
+     0,
+     0.5,
+     1
+    ]
+   }
+  },
+  "do": [
+   {
+    "at": 100,
+    "show": "office"
+   }
+  ]
+ },
+ "events": [
+  {
+   "at": 0,
+   "screens": [
+    {
+     "id": "d1",
+     "uuid": "u1",
+     "name": "Display 1",
+     "primary": true,
+     "scale": 2,
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1512,
+      "height": 982
+     },
+     "visible_frame": {
+      "x": 0,
+      "y": 38,
+      "width": 1512,
+      "height": 944
+     }
+    }
+   ],
+   "windows": [
+    {
+     "id": "w1",
+     "title": "Title 1",
+     "application": "App 1",
+     "application_id": "app1-00000000",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": true,
+     "parked": false,
+     "role": "standard",
+     "class_name": "Notepad"
+    },
+    {
+     "id": "w2",
+     "title": "Title 2 - Microsoft Excel",
+     "application": "Microsoft Excel",
+     "application_id": "excel-00000001",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard",
+     "class_name": "XLMAIN"
+    }
+   ],
+   "order": [
+    "w1",
+    "w2"
+   ]
+  },
+  {
+   "at": 9000,
+   "gone": [
+    "w2"
+   ],
+   "order": [
+    "w1"
+   ]
+  },
+  {
+   "at": 20000,
+   "windows": [
+    {
+     "id": "w3",
+     "title": "Title 3 - Microsoft Excel",
+     "application": "Microsoft Excel",
+     "application_id": "excel-00000001",
+     "frame": {
+      "x": 500,
+      "y": 300,
+      "width": 480,
+      "height": 280
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard",
+     "class_name": "MsoSplash"
+    }
+   ],
+   "order": [
+    "w3",
+    "w1"
+   ]
+  },
+  {
+   "at": 21500,
+   "windows": [
+    {
+     "id": "w4",
+     "title": "Title 2 - Microsoft Excel",
+     "application": "Microsoft Excel",
+     "application_id": "excel-00000001",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard",
+     "class_name": "XLMAIN"
+    }
+   ],
+   "gone": [
+    "w3"
+   ],
+   "order": [
+    "w4",
+    "w1"
+   ]
+  },
+  {
+   "at": 22000,
+   "windows": [
+    {
+     "id": "w5",
+     "title": "Title 4",
+     "application": "Microsoft Excel",
+     "application_id": "excel-00000001",
+     "frame": {
+      "x": 1200,
+      "y": 300,
+      "width": 260,
+      "height": 400
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard",
+     "class_name": "MsoCommandBar"
+    }
+   ],
+   "order": [
+    "w5",
+    "w4",
+    "w1"
+   ]
+  },
+  {
+   "at": 30000,
+   "windows": [
+    {
+     "id": "w6",
+     "title": "Title 5",
+     "application": "Microsoft Outlook",
+     "application_id": "outlook-00000001",
+     "frame": {
+      "x": 600,
+      "y": 300,
+      "width": 400,
+      "height": 300
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "dialog",
+     "class_name": "Credential Dialog Xaml Host"
+    }
+   ],
+   "order": [
+    "w6",
+    "w5",
+    "w4",
+    "w1"
+   ]
+  },
+  {
+   "at": 45000,
+   "windows": [
+    {
+     "id": "w7",
+     "title": "Title 6 - Microsoft Outlook",
+     "application": "Microsoft Outlook",
+     "application_id": "outlook-00000001",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard",
+     "class_name": "rctrl_renwnd32"
+    }
+   ],
+   "gone": [
+    "w6"
+   ],
+   "order": [
+    "w7",
+    "w5",
+    "w4",
+    "w1"
+   ]
+  }
+ ],
+ "expect": {
+  "acts": [
+   [
+    100,
+    "place",
+    "w2"
+   ],
+   [
+    100,
+    "hide",
+    "w1"
+   ],
+   [
+    22550,
+    "place",
+    "w4"
+   ],
+   [
+    46050,
+    "place",
+    "w7"
+   ]
+  ],
+  "unsure": [],
+  "places": {
+   "w7": "756 38 756 944",
+   "w5": "1200 300 260 400",
+   "w4": "0 38 756 944",
+   "w1": "120 90 1100 760"
+  }
+ }
+}
