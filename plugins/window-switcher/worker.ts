@@ -1,5 +1,5 @@
 // Window Switcher: the windows of every app in a panel at the side of the display, under ⌥Tab
-// and in the launcher, on Medeo's `window_management` capability. Medeo observes the windows and
+// (Alt+` on Windows) and in the launcher, on Medeo's `window_management` capability. Medeo observes the windows and
 // brings exactly one of them forward; this plugin decides what is shown, where, and when it goes.
 import { appWindows, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
 import type { DesktopWindow, DesktopWindows, ManagedScreen, PointerEdge, WindowFrame } from '@one2x/medeo-plugin-sdk';
@@ -7,7 +7,9 @@ import { SIZE, cardHeight, covers, displayAt, keepOrder, place, rowsOf, search, 
 import type { FromPage, FromWorker, Show } from './src/protocol.ts';
 
 const PANEL = 'panel';
-const KEYS = { next: 'Alt+Tab', previous: 'Alt+Shift+Tab' };
+/** Windows keeps Alt+Tab for its own switcher and gives it to nobody. */
+const KEY = /Windows/.test(navigator.userAgent) ? '`' : 'Tab';
+const KEYS = { next: `Alt+${KEY}`, previous: `Alt+Shift+${KEY}` };
 /** How long the pointer rests at the edge, and how long it may stay off the panel. */
 const REST_MS = 120, AWAY_MS = 260, SLIDE_MS = 150, NOTICE_MS = 2600;
 /** A switch is over long before this, unless its app hangs. */

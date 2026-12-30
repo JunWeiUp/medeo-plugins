@@ -39,7 +39,7 @@ function line(row: Row, first: boolean): HTMLElement {
   e.append(first ? icon(row) : el('span', 'ic'), el('span', 't', row.title));
   if (state) e.append(state);
   if (first && row.app !== row.title) e.append(el('span', 'app', row.app));
-  e.title = [row.title, row.app, state?.title].filter(Boolean).join(' · ');
+  e.title = [...new Set([row.title, row.app, state?.title])].filter(Boolean).join(' · ');
   e.setAttribute('aria-label', e.title);
   return e;
 }

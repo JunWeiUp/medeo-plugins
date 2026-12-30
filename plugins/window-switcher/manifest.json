@@ -1,7 +1,7 @@
 {
   "id": "app.medeo.window-switcher",
   "name": "Window Switcher",
-  "description": "See the windows of every app at the side of the screen, and switch to exactly the one you want: rest the pointer at the edge, hold ⌥Tab, or search in the launcher.",
+  "description": "See the windows of every app at the side of the screen, and switch to exactly the one you want: rest the pointer at the edge, hold ⌥Tab (Alt+` on Windows), or search in the launcher.",
   "icon": "icon.svg",
   "version": "0.1.1",
   "api_version": 1,
@@ -9,7 +9,8 @@
     "medeo": ">=0.1.89"
   },
   "platforms": [
-    "macos"
+    "macos",
+    "windows"
   ],
   "worker": "worker.js",
   "permissions": [
@@ -48,8 +49,8 @@
         "shortcut": {
           "type": "boolean",
           "default": true,
-          "title": "Switch with ⌥Tab",
-          "description": "Hold ⌥ and press Tab to choose; let go to switch. ⇧ goes back."
+          "title": "Switch with ⌥Tab (Alt+` on Windows)",
+          "description": "Hold ⌥ or Alt and press the other key to choose; let go to switch. Shift goes back."
         }
       }
     },
