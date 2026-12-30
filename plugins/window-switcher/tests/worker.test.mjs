@@ -97,6 +97,13 @@ test('a pointer that was gone before the panel came does not leave it behind', a
   });
 });
 
+test('on Windows, which keeps Alt+Tab for itself, the key is the one above Tab', async t => {
+  const chords = desk => desk.calls.filter(([n]) => n === 'shortcuts.register').map(([, a]) => a.accelerator);
+  await desktop({}, desk => assert.deepEqual(chords(desk), ['Alt+Tab', 'Alt+Shift+Tab']));
+  t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+  await desktop({}, desk => assert.deepEqual(chords(desk), ['Alt+`', 'Alt+Shift+`']));
+});
+
 test('a tap of ⌥Tab goes to the previous window without showing a list', async () => {
   await desktop({}, async desk => {
     desk.tab();
