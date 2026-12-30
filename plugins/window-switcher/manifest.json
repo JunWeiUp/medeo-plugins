@@ -31,6 +31,10 @@
     {
       "id": "window-switcher.save-workspace",
       "title": "Save Windows as a Workspace"
+    },
+    {
+      "id": "window-switcher.sync",
+      "title": "Same Containers on Every Device"
     }
   ],
   "contributes": {
@@ -103,6 +107,15 @@
           "keywords": [
             "workspace",
             "layout",
+            "container"
+          ]
+        },
+        {
+          "command": "window-switcher.sync",
+          "subtitle": "Containers and workspaces go along with your Medeo account",
+          "keywords": [
+            "sync",
+            "device",
             "container"
           ]
         }

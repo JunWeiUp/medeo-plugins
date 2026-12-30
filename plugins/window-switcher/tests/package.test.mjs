@@ -16,7 +16,7 @@ test('every language has the same texts with the same blanks, and a title for ev
 
 test('every text the code asks for is there', async () => {
   const base = await json('../locales/en.json');
-  const code = (await Promise.all(['../worker.ts', '../src/panel-page.ts', '../src/targets-page.ts'].map(p => readFile(new URL(p, import.meta.url), 'utf8')))).join('\n');
+  const code = (await Promise.all(['../worker.ts', '../src/panel-page.ts', '../src/targets-page.ts', '../src/sync-page.ts'].map(p => readFile(new URL(p, import.meta.url), 'utf8')))).join('\n');
   const asked = [...code.matchAll(/(?:\btr|i18n\.t)\('([\w.]+)'/g)].map(m => m[1]);
   assert.ok(asked.length > 40);
   assert.deepEqual(asked.filter(key => !(key in base)), []);

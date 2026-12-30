@@ -16,10 +16,12 @@ import type { Edit, FromPage, FromWorker, Place, Show } from './src/protocol.ts'
 import { isArea, keysOf, regionOf } from './src/regions.ts';
 import { search } from './src/search.ts';
 import { shelf } from './src/store.ts';
+import type { Outcome } from './src/sync.ts';
+import { syncer } from './src/syncer.ts';
 import * as targets from './src/targets.ts';
 import * as workspaces from './src/workspaces.ts';
 
-const PANEL = 'panel', TARGETS = 'targets';
+const PANEL = 'panel', TARGETS = 'targets', SYNC = 'sync';
 /** Windows keeps Alt+Tab for its own switcher and gives it to nobody. */
 const WINDOWS = /Windows/.test(navigator.userAgent), KEY = WINDOWS ? '`' : 'Tab', SYSTEM: workspaces.System = WINDOWS ? 'windows' : 'mac';
 const KEYS = { next: `Alt+${KEY}`, previous: `Alt+Shift+${KEY}` };
@@ -81,6 +83,11 @@ const keep = keeper({
   main: () => new Set(Object.entries(kept.workspaces.extras).filter(([, extra]) => extra.role === 'main').map(([id]) => id)),
   pins: () => kept.pins, pin: (w, container) => { kept = { ...kept, pins: new Map(kept.pins).set(w.id, { app: w.application_id, container }) }; },
   later: ms => lookLater(ms),
+}, disk);
+/** The same containers on every device, where Medeo can do it and the user has turned it on. */
+const syncing = syncer({
+  now: () => Date.now(), id: () => newId(), call: (method, args) => capabilities.invoke(`storage.${method}`, args), book: () => book, apply: done => fromSync(done),
+  local: () => ({ containers: kept.containers, ...(usable.workspaces ? { workspaces: kept.workspaces } : {}), ...(usable.apps ? { apps: kept.apps } : {}) }),
 }, disk);
 /** Ids of keys that somebody else has. */
 const blocked = new Set<string>();
@@ -162,15 +169,15 @@ const tools = (v: View) => v.mode === 'edge' && arranging() ? keep.state(v.recen
 function message(v: View): Show {
   const side = v.mode === 'edge';
   return {
-    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: drawn(v, v.query ? v.found : v.windows), boxes: side ? boxes() : [], tabs: side ? tabs() : [], tools: tools(v),
+    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: drawn(v, v.query ? v.found : v.windows), boxes: side ? boxes() : [], tabs: side ? tabs() : [], tools: tools(v), ...(side && syncing.on() ? { sync: syncing.state().status === 'needs_confirmation' ? 'asks' : 'ready' } : {}),
     selected: selected(v)?.id ?? null, query: v.query, notice: v.notice, edit: form(v), stays: !!v.beside,
   };
 }
 function height(v: View): number {
   if (v.notice) return SIZE.note;
-  const { rows, boxes, tabs, tools, edit } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
-  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode === 'list' && rows.length > 0)), !!tools);
-  if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0) + (attaching() ? SIZE.tall : 0);
+  const { rows, boxes, tabs, tools, edit, sync } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
+  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode === 'list' && rows.length > 0)), !!tools) + (sync === 'asks' && rows.length ? SIZE.tabs : 0);
+  if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0) + (attaching() ? SIZE.tall : 0) + (sync ? SIZE.tall : 0);
   if ('region' in edit) return SIZE.region + (edit.region.displays.length > 1 ? SIZE.row : 0);
   if ('workspace' in edit) return SIZE.workspace + lines(boxes.length);
   if ('create' in edit) return SIZE.create + lines(edit.create.boxes.length) + (edit.create.left.length ? SIZE.row : 0);
@@ -286,10 +293,10 @@ async function displaysChanged(): Promise<void> {
 }
 /** Whether this Medeo can hide windows and arrange many of them at once, and open files with an app. An older one says that it
  * cannot by not naming the methods. */
-async function able(): Promise<{ arrange: boolean; open: boolean }> {
+async function able(): Promise<{ arrange: boolean; open: boolean; sync: boolean }> {
   const all = await capabilities.list().catch(() => []);
   const has = (permission: string, ...methods: string[]) => { const known = all.find(c => c.permission === permission)?.available_methods ?? []; return methods.every(m => known.includes(`${permission}.${m}`)); };
-  return { arrange: has('window_management', 'set_frames', 'hide', 'show'), open: has('applications', 'pick', 'open') };
+  return { arrange: has('window_management', 'set_frames', 'hide', 'show'), open: has('applications', 'pick', 'open'), sync: has('storage', 'sync_state', 'sync_enable', 'sync_put', 'sync_list') };
 }
 
 // ---------------------------------------------------------------- the edge of the display
@@ -656,6 +663,7 @@ function change(v: View | undefined, make: (now: Kept) => Partial<Kept>, after: 
     await then?.();
     await applyKeys();
     if (watching()) lookLater(0);
+    syncSoon();
     if (v && view === v) await after();
   }).catch(async error => {
     console.warn('containers', code(error));
@@ -690,6 +698,7 @@ async function load(): Promise<void> {
   const can = await able();
   opens = can.open;
   await keep.load(can.arrange).catch(error => console.warn('keeper', code(error)));
+  await syncing.load(can.sync).catch(error => console.warn('sync', code(error)));
   loaded = true;
 }
 /** The panel changes from the list to a form or back. It is placed anew, under the pointer. */
@@ -758,6 +767,60 @@ function fromTargets(m: Extract<FromPage, { type: `target-${string}` | 'hello-ta
   else void read().then(({ windows }) => open(container, windows, ++course, true)).catch(error => console.warn('open', code(error)));
 }
 const redraw = async (v: View) => { await post(message(v)); await resize(v); };
+
+// ---------------------------------------------------------------- the same on every device
+let syncAt: ReturnType<typeof setTimeout> | undefined;
+/** Brings this computer and the account together, a moment after something changed here or there. */
+function syncSoon(ms = 300): void {
+  if (!syncing.on() || stopped || syncAt) return;
+  syncAt = setTimeout(() => { syncAt = undefined; edits = edits.then(syncNow); }, ms);
+}
+async function syncNow(): Promise<void> {
+  if (stopped || !loaded) return;
+  const { status } = syncing.state();
+  // Nothing is lost: the next change, or Medeo's next word, tries again.
+  try { await syncing.round(); } catch (error) { console.warn('sync', code(error)); }
+  await showSync().catch(() => {});
+  if (status !== syncing.state().status) await redrawList().catch(() => {});
+}
+const redrawList = async () => { if (view?.mode === 'edge' && !view.edit && !view.notice && view.bounds) await redraw(view); };
+/** What another device changed. Windows stay where they are; only what was hidden for a workspace that is gone comes back. */
+async function fromSync({ next, renamed, removed, moved }: Outcome): Promise<void> {
+  const { containers: boxes, workspaces: spaces = kept.workspaces, apps: names = kept.apps } = next;
+  if (boxes === kept.containers && spaces === kept.workspaces && names === kept.apps) return;
+  const files = usable.files ? removed.containers.reduce(targets.forget, targets.rename(kept.files, renamed)) : kept.files;
+  const after = { ...kept, containers: boxes, workspaces: spaces, apps: names, files };
+  await disk.copy();
+  await store(after);
+  if (names !== kept.apps) book = apps.book(names);
+  const pins = [...kept.pins].filter(([, { container }]) => !container || !removed.containers.includes(container)).map(([id, pin]) => [id, { ...pin, container: pin.container && (renamed.get(pin.container) ?? pin.container) }] as const);
+  kept = { ...after, pins: new Map(pins) };
+  try {
+    if (keep.on() && renamed.size) await keep.rename(renamed);
+    if (keep.on()) { for (const id of removed.containers) await keep.forget(id); for (const id of removed.workspaces) await keep.ended(id); }
+  } catch (error) { console.warn('keeper', code(error)); }
+  await applyKeys();
+  if (watching()) lookLater(0);
+  const v = view, edit = v?.edit;
+  if (v && edit && (('container' in edit && !boxes.some(c => c.id === edit.container)) || ('region' in edit && !boxes.some(c => c.id === edit.region)) || ('workspace' in edit && !spaces.workspaces.some(w => w.id === edit.workspace)))) await turn(v, undefined).catch(() => {});
+  else await redrawList().catch(() => {});
+  if (moved.length) void tellWhenFree(await i18n.t('sync.moved', { names: moved.map(({ name, slot }) => `${name} → ${slot}`).join(', ') })).catch(() => {});
+}
+/** Nobody asked for it, so it does not take the place of what is on screen. */
+async function tellWhenFree(text: string): Promise<void> {
+  for (let n = 0; view && !stopped && n < 600; n++) await pause(1000);
+  if (!stopped) await tell(text);
+}
+/** The window to turn it on. The panel goes: Medeo's own question could not stay over it. */
+async function openSync(): Promise<void> {
+  for (let n = 0; !loaded && n < 50; n++) await pause(100); // Medeo has only just started
+  if (view) close();
+  if (!syncing.on()) { void tell(await i18n.t('sync.unavailable')).catch(() => {}); return; }
+  edits = edits.then(syncNow);
+  await edits;
+  await appWindows.open({ id: SYNC, entry: 'ui/sync.html', title: await i18n.t('sync.title'), width: 440, height: 400 });
+}
+const showSync = async () => { if (syncing.on()) await post({ type: 'sync', ...syncing.state() }); };
 
 // ---------------------------------------------------------------- switching
 /** Over when the window has the focus, or when the user has meanwhile gone on to another one. Of several, one after the
@@ -848,6 +911,7 @@ export const { activate, deactivate } = definePlugin({
           // Asking for the list starts the observation, so that the order is known when it is needed.
           await warmUp();
           if (watching()) lookLater(0);
+          syncSoon();
           started = true;
           break;
         } catch (error) { console.warn('start', attempt, code(error)); if (/permission_denied/.test(code(error))) break; }
@@ -858,11 +922,13 @@ export const { activate, deactivate } = definePlugin({
 
     context.commands.register('window-switcher.open', async args => { const beside = besideOf(args); await (beside ? openBeside(beside) : openList()); return { ok: true }; });
     context.commands.register('window-switcher.save-workspace', async () => { await openCreate(); return { ok: true }; });
+    context.commands.register('window-switcher.sync', async () => { await openSync(); return { ok: true }; });
     const on = (dispose: () => void) => { context.subscriptions.push({ dispose }); };
     // The first answer after Medeo starts is often still empty: the list itself comes with this signal.
     on(events.onSignal('windows', () => { stale = true; if (watching()) lookLater(LOOK_MS); return view || !started || icons.size ? refresh() : warmUp(); }));
     // The SDK this is built with does not know the name yet. An older Medeo never rings it.
     on(events.onSignal('displays' as 'windows', () => displaysChanged()));
+    on(events.onSignal('sync' as 'windows', () => syncSoon()));
     on(events.onSignal('edges', async () => { const hit = (await windowManagement.edgeEvents()).at(-1); if (hit && settings.edge) await slideOut(hit); }));
     on(events.onSignal('shortcuts', async () => {
       const pressed = await shortcuts.events() as { id: string }[];
@@ -881,6 +947,8 @@ export const { activate, deactivate } = definePlugin({
         void loadIcons(view?.windows ?? []).catch(() => {});
         return;
       }
+      if (m?.type === 'hello-sync') { void showSync().catch(() => {}); return; }
+      if (m?.type === 'sync-changed') { syncSoon(0); return; }
       if (m?.type === 'hello-targets' || m?.type === 'target-add' || m?.type === 'target-drop' || m?.type === 'target-open') return fromTargets(m);
       const v = view;
       if (!v || m?.session !== v.session) return;
@@ -933,6 +1001,7 @@ export const { activate, deactivate } = definePlugin({
           break;
         }
         case 'region-here': setRegion(v, m.container, windows => { const at = members(windows, m.container).find(w => !w.minimized && !w.hidden && !w.fullscreen); return at && regionOf(at.frame, v.screens); }); break;
+        case 'sync': void openSync().catch(failed); break;
         case 'attach': void edits.then(() => attach(m.container)).catch(failed); break;
         case 'open-all': void edits.then(() => openAll(m.workspace)).catch(error => console.warn('open', code(error))); break;
         case 'tool': tool(v, m.do); break;
@@ -957,5 +1026,5 @@ export const { activate, deactivate } = definePlugin({
       },
     }));
   },
-  deactivate() { stopped = true; view = undefined; },
+  deactivate() { stopped = true; view = undefined; for (const timer of [looking, keeping, syncAt]) clearTimeout(timer); },
 });

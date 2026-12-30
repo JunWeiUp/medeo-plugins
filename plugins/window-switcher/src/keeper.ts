@@ -403,6 +403,13 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
     }),
     /** A container or a workspace was removed. */
     forget: (container: string) => alone(() => setLayouts(regions.forget(layouts, container))),
+    /** Containers go by another id: the same ones, as another device has them. */
+    rename: (ids: ReadonlyMap<string, string>) => alone(async () => {
+      for (const mark of kept) if (mark.pin && ids.has(mark.pin)) edit(mark, { pin: ids.get(mark.pin) });
+      shown = shown.map(id => ids.get(id) ?? id);
+      await setLayouts(regions.rename(layouts, ids));
+      await flush();
+    }),
     ended: (workspace: string) => alone(async () => {
       if (layouts.current !== workspace) return;
       took({ moved: [], hid: [], shown: await show(), was: null });

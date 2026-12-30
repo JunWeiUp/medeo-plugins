@@ -62,6 +62,15 @@ export async function desktop(options, run) {
     'window_management.hide': each(a => a.ids, one => one.parked ? { row: { by: null } } : { row: { by: 'application' }, now: { parked: true, hidden: true, focused: false } }),
     'window_management.show': each(a => a.ids ?? desk.windows.filter(w => w.parked).map(w => w.id), one => one.parked ? { row: { by: 'application', frame: one.frame }, now: { parked: false, hidden: false } } : { row: { by: null, frame: one.frame } }),
   });
+  // A Medeo that keeps records on the account, only for tests that have one: `desk.account` with `records`, by id, and `state`.
+  if (desk.account) {
+    const { account } = desk, known = handlers['capabilities.list'];
+    account.state = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5, ...account.state };
+    handlers['capabilities.list'] = () => [...known(), { permission: 'storage', available_methods: ['get', 'set', 'sync_state', 'sync_enable', 'sync_put', 'sync_list'].map(m => `storage.${m}`) }];
+    handlers['storage.sync_state'] = () => ({ ...account.state });
+    handlers['storage.sync_list'] = () => ({ items: [...account.records].map(([id, fields]) => ({ id, fields: structuredClone(fields) })), next: null });
+    handlers['storage.sync_put'] = ({ items }) => { for (const i of items) if (i.deleted) account.records.delete(i.id); else account.records.set(i.id, Object.fromEntries(Object.entries({ ...account.records.get(i.id), ...structuredClone(i.fields) }).filter(([, v]) => v !== null))); return { ...account.state }; };
+  }
   for (const [name, handler] of Object.entries(handlers)) handlers[name] = args => { desk.calls.push([name, args]); return handler(args); };
   await withFakeHost({ handlers, config: { edge: true, side: 'left', shortcut: true, numbers: 'auto', ...options.config } }, async host => {
     const { activate, deactivate } = await import(`../worker.ts?copy=${++copies}`);

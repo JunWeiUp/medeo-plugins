@@ -70,13 +70,28 @@ Windows move by themselves at four moments only: a workspace is shown, an app wa
 
 Hiding, arranging and attaching files need a Medeo that can do it. On an earlier one a workspace only comes to the front, and these choices are not there.
 
+## The same on every device
+
+Off until you turn it on: ⋯ on a container, then Use on my other devices…, or Same Containers on Every Device in the launcher. Click Turn on… and agree in Medeo's own dialog. Every device that is signed in to the same Medeo account and has it turned on then uses one set, and the same number leads to the same container on each.
+
+![The same on every device](media/en/sync.png)
+
+- **Goes along:** containers (number, name, apps, the title text you typed, how many windows they hold, addresses), workspaces (name, containers, order, shortcut; macOS and Windows each have their own shortcut), and names of apps you added.
+- **Stays on this computer:** window titles, attached files, places on the display, and what you typed to find a window.
+- **Changed on two devices at once:** different things are both kept; of the same thing the later change counts. Without a connection everything works as usual and is sent later.
+- **The same number twice:** the container that was made first keeps it, the other gets a free one, and it says so once. If both devices made a container with the same number for the same app, they become one. When all 9 numbers are taken, containers of other devices are not added here and not removed there; the window says how many.
+- **Removing:** what you remove on one device is removed on the others. Before most of what is in your account goes at once (3 or more), Medeo asks you, and keeps it until then.
+- A change from another device changes containers and workspaces and moves none of your windows. When the workspace that is shown is removed elsewhere, the windows it hid come back.
+- A container or workspace can be about 4 KB. One with many long addresses may be more; it stays on this computer only, and the window says so.
+- Turn it off and this computer stops. What both sides have stays.
+
 ## Settings
 
 Which side of the screen, and the edge and the shortcut each on or off. When a workspace is shown, the other windows can be hidden, minimized or left alone. The keys for containers can be ⌃, ⌥ or ⌃⌥ with the number, or off; on Windows they start as Alt, because browsers and editors change tabs with Ctrl and a number. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
 
 ## What it does not do
 
-- Containers and workspaces stay on this computer: they are not synced.
+- Places, attached files and what you typed to find a window do not go to other devices.
 - Switching to a workspace by itself opens no app, and has nothing to do with Spaces or virtual desktops.
 - macOS cannot hide a single window of an app: it goes to a corner of the display, where 1 pixel of it stays in view, or is minimized where the corner borders on another display.
 - Some apps do not become as small as an area. Their windows stay in view.
@@ -88,4 +103,4 @@ Which side of the screen, and the edge and the shortcut each on or off. When a w
 
 ## Permissions
 
-Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of a container and what you attached to it), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, the addresses and names of files attached to containers (never a path), what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Nothing is sent.
+Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of a container and what you attached to it), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, the addresses and names of files attached to containers (never a path), what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Nothing is sent, unless you turn on The same on every device: then what is listed there as going along, and nothing else, is kept in your Medeo account.

@@ -1,6 +1,7 @@
 // Messages between the worker, which decides everything, and the panel page, which draws it.
 import type { Box, Mode, Row, Side, Tab } from './model.ts';
 import type { Area, Region } from './regions.ts';
+import type { Now } from './syncer.ts';
 import type { Item, Target } from './targets.ts';
 import type { Overflow } from './workspaces.ts';
 
@@ -32,6 +33,8 @@ export interface Show {
   tabs: Tab[];
   /** Missing where Medeo cannot arrange windows, or there is no workspace. */
   tools?: Tools;
+  /** Containers can be the same on every device; `asks`: the user has to say whether removals count. Missing where Medeo cannot do it. */
+  sync?: 'ready' | 'asks';
   /** What was typed to find a window. The page has it already, unless it was loaded anew. */
   query: string;
   /** Why a switch did not work; shown instead of the list. */
@@ -42,8 +45,11 @@ export interface Show {
 }
 /** What the window for files and addresses shows. `app`: what they are opened with; `note`: why the last thing was not taken. */
 export interface Attached { type: 'targets'; container: string; name: string; app: string; items: Item[]; note?: string }
+/** What the window about the other devices shows. */
+export interface Synced extends Now { type: 'sync' }
 export type FromWorker =
   | Attached
+  | Synced
   | Show
   | { type: 'rows'; session: number; rows: Row[]; selected: string | null; tools?: Tools }
   | { type: 'select'; session: number; selected: string | null }
@@ -99,7 +105,12 @@ export type FromPage =
   | { type: 'open-all'; session: number; workspace: string }
   | { type: 'tool'; session: number; do: 'undo' | 'restore' | 'show' | 'pause' }
   | { type: 'leave-app'; session: number; window: string; on: boolean }
-  // From the window for files and addresses, which has no session.
+  /** Opens the window about the other devices. */
+  | { type: 'sync'; session: number }
+  // From that window, which has no session. `sync-changed`: Medeo was asked to turn it on or off.
+  | { type: 'hello-sync' }
+  | { type: 'sync-changed' }
+  // From the window for files and addresses, which has none either.
   | { type: 'hello-targets' }
   | { type: 'target-add'; container: string; target?: Target; address?: string }
   | { type: 'target-drop'; container: string; target: string }

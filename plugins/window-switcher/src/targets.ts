@@ -60,6 +60,9 @@ export function drop(all: Files, container: string, id: string): Files {
   const list = (all.files[container] ?? []).filter(t => t.id !== id), { [container]: _, ...others } = all.files;
   return { ...all, files: list.length ? { ...others, [container]: list } : others };
 }
+/** Containers that go by another id now. */
+export const rename = (all: Files, ids: ReadonlyMap<string, string>): Files => Object.keys(all.files).some(id => ids.has(id))
+  ? { ...all, files: Object.fromEntries(Object.entries(all.files).map(([id, list]) => [ids.get(id) ?? id, list])) } : all;
 export function forget(all: Files, container: string): Files {
   const { [container]: gone, ...files } = all.files;
   return gone ? { ...all, files } : all;

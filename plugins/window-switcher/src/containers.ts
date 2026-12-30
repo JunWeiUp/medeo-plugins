@@ -123,7 +123,7 @@ export function first(container: Container, installed: Installed[], book: Book =
 
 // ---------------------------------------------------------------- changes the user makes
 export interface Change { containers: Container[]; pins: Pins }
-const sameRule = (a: Rule, b: Rule, book: Book) => fold(a.title ?? '') === fold(b.title ?? '') && (fold(a.app) === fold(b.app) || a.ids.some(id => b.ids.includes(id)) || book.same(a, b));
+export const sameRule = (a: Rule, b: Rule, book: Book) => fold(a.title ?? '') === fold(b.title ?? '') && (fold(a.app) === fold(b.app) || a.ids.some(id => b.ids.includes(id)) || book.same(a, b));
 
 /** Puts a window into the container with this number, which is made when there is none, and has the container take its
  * like from now on: every window of the app, or with `title` those whose title contains it. */

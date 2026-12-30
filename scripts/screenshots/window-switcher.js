@@ -1,4 +1,4 @@
-/*shots {"shots":[{"name":"containers","page":"panel.html","width":352,"height":452,"dark":false},{"name":"put","page":"panel.html","width":352,"height":380,"dark":true},{"name":"container","page":"panel.html","width":352,"height":284,"dark":false},{"name":"workspaces","page":"panel.html","width":352,"height":580,"dark":false},{"name":"place","page":"panel.html","width":352,"height":420,"dark":true},{"name":"find","page":"panel.html","width":528,"height":176,"dark":false}]} */
+/*shots {"shots":[{"name":"containers","page":"panel.html","width":352,"height":452,"dark":false},{"name":"put","page":"panel.html","width":352,"height":380,"dark":true},{"name":"container","page":"panel.html","width":352,"height":320,"dark":false},{"name":"workspaces","page":"panel.html","width":352,"height":580,"dark":false},{"name":"place","page":"panel.html","width":352,"height":420,"dark":true},{"name":"find","page":"panel.html","width":528,"height":176,"dark":false},{"name":"sync","page":"sync.html","width":440,"height":256,"dark":false}]}*/
 // Made-up windows for the README screenshots, sent as the worker would send them.
 (() => {
   const zh = demoLocale === 'zh-CN';
@@ -37,9 +37,10 @@
   const edits = { put: { window: rows[6], title: 'website', slot: 0 }, container: { container: 'c2' } };
   globalThis.demo = {
     post(message, emit, shot) {
+      if (message.type === 'hello-sync') { emit({ type: 'sync', enabled: true, status: 'up_to_date', pending: false, last_synced_at: Date.UTC(2026, 11, 30, 2, 30), left: 0, refused: 0 }); return; }
       if (message.type !== 'hello') return;
       emit({ type: 'icons', icons });
-      emit({ type: 'show', session: 1, mode: 'edge', side: 'left', state: 'ready', rows, boxes, tabs: [], query: '', selected: null, edit: edits[shot], ...shots[shot] });
+      emit({ type: 'show', session: 1, mode: 'edge', side: 'left', state: 'ready', rows, boxes, tabs: [], query: '', selected: null, edit: edits[shot], ...(shot === 'container' ? { sync: 'ready' } : {}), ...shots[shot] });
     },
   };
 })();

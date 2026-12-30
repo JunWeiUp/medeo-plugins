@@ -142,5 +142,8 @@ export function put(all: Layouts, screens: ManagedScreen[], changes: Record<stri
   const next: Layout = { ...(there ?? { displays, regions: {} }), regions: { ...there?.regions, ...changes }, used: now };
   return { ...all, layouts: [...all.layouts.filter(l => l !== there), next].sort((a, b) => b.used - a.used).slice(0, MAX_LAYOUTS) };
 }
+/** Containers that go by another id now. */
+export const rename = (all: Layouts, ids: ReadonlyMap<string, string>): Layouts => all.layouts.some(l => Object.keys(l.regions).some(id => ids.has(id)))
+  ? { ...all, layouts: all.layouts.map(l => ({ ...l, regions: Object.fromEntries(Object.entries(l.regions).map(([id, region]) => [ids.get(id) ?? id, region])) })) } : all;
 export const forget = (all: Layouts, container: string): Layouts => all.layouts.some(l => container in l.regions)
   ? { ...all, layouts: all.layouts.map(l => { const { [container]: _, ...regions } = l.regions; return { ...l, regions }; }) } : all;

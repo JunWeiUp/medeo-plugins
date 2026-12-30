@@ -58,6 +58,12 @@ function button(cls: string, text: string, testid: string, run: () => void): HTM
   e.addEventListener('click', event => { event.stopPropagation(); run(); });
   return e;
 }
+/** Removals wait for the user's word: Medeo asks for it over a window that stays. */
+function asking(): HTMLElement {
+  const e = el('div', 'tabs');
+  e.append(button('go', tr('sync.asks_short'), 'window-switcher.sync-asks', () => change({ type: 'sync' })));
+  return e;
+}
 /** The dots that come with the pointer at the end of a line. */
 function more(testid: string, label: string, what: { window: string } | { container: string } | { workspace: string }): HTMLElement {
   const e = button('more', '⋯', testid, () => change({ type: 'edit', ...what }));
@@ -323,6 +329,7 @@ function boxForm(v: Show, box: Box): Node[] {
     ...(v.tabs.length ? limits(box) : []),
     ...(box.opens === undefined ? [] : [button('wide', box.opens ? tr('target.some', { n: String(box.opens) }) : tr('target.choose'), 'window-switcher.attach', () => { flush(); change({ type: 'attach', container: box.id }); })]),
     ...(v.tools ? [button('wide', tr('region.choose'), 'window-switcher.region', () => { flush(); change({ type: 'edit', region: box.id }); })] : []),
+    ...(v.sync ? [button('wide', tr('sync.open'), 'window-switcher.sync', () => { flush(); change({ type: 'sync' }); })] : []),
     button('wide danger', tr('container.remove'), 'window-switcher.remove', () => change({ type: 'remove', container: box.id })),
   ];
 }
@@ -368,7 +375,7 @@ function draw(): void {
     const top = list.scrollTop, parts: Section[] = v.mode === 'edge' ? sections(v.rows, v.boxes, v.tabs) : v.rows.map(r => ({ rows: [r] }));
     if (v.mode !== 'edge') list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', tr('plugin.name'));
-    list.replaceChildren(...(v.mode === 'edge' && v.tabs.length ? [strip(v.tabs)] : []), ...(v.tools ? [toolbar(v.tools)] : []), ...parts.map(({ box, place: name, rows }) => {
+    list.replaceChildren(...(v.mode === 'edge' && v.tabs.length ? [strip(v.tabs)] : []), ...(v.tools ? [toolbar(v.tools)] : []), ...(v.sync === 'asks' ? [asking()] : []), ...parts.map(({ box, place: name, rows }) => {
       const group = el('div', 'group');
       group.setAttribute('role', v.mode === 'edge' ? 'list' : 'presentation');
       if (v.mode === 'edge') group.setAttribute('aria-label', box?.name ?? (name ? tr(`workspace.${name}`) : rows[0].app));
