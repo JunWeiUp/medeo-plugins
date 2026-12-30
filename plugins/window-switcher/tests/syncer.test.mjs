@@ -75,6 +75,28 @@ test('signed out in the middle, or the disk fails: nothing is noted, and the nex
   }
 });
 
+test('off for a while, or somebody else was signed in: on again, both sides are put together and nothing is removed there', async () => {
+  const it = setup({ containers: [box(1, 'Code'), box(2, 'Chat')] }), s = await it.start(), on = it.state;
+  await s.round();
+  it.state = { enabled: false, status: 'off', pending: false, last_synced_at: null };
+  it.local = { ...it.local, containers: [box(1, 'Code'), box(3, 'Mail')] };
+  it.log.length = 0;
+  await s.round(); await s.round();
+  assert.deepEqual(it.log, ['sync_state', 'set synced', 'sync_state'], 'noted once');
+  // Medeo is started again, and the user agrees.
+  it.state = on;
+  const again = await it.start();
+  await again.round();
+  assert.deepEqual([slots(it), [...it.records.keys()].sort()], [['1 Code', '2 Chat', '3 Mail'], ['account', 'c-c1', 'c-c2', 'c-c3']]);
+  // Signed out is not off: what is removed then is removed there afterwards.
+  it.state = { ...on, enabled: false, status: 'signed_out', last_synced_at: null };
+  it.local = { ...it.local, containers: it.local.containers.filter(c => c.id !== 'c2') };
+  await again.round();
+  it.state = on;
+  await again.round();
+  assert.deepEqual([slots(it), it.records.has('c-c2')], [['1 Code', '3 Mail'], false]);
+});
+
 test('what a later version noted is left alone, and with it all of this', async () => {
   const it = setup({ containers: [box(1, 'Code')], disk: { synced: { version: 3 } } }), s = await it.start();
   await s.round();

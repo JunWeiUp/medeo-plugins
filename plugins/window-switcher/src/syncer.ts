@@ -61,6 +61,12 @@ export function syncer(ports: Ports, disk: ReturnType<typeof shelf>) {
       if (!on) return undefined;
       const state = await ports.call<State>('sync_state', {});
       now = { ...now, ...state };
+      // The user turned it off, or another account was signed in since: Medeo asks again before it is on. What is removed here until
+      // then may be somebody else's doing, so both sides are put together afterwards, as the first time.
+      if (state.status === 'off' && (base.account || Object.keys(base.records).length)) {
+        const none = { ...base, account: '', records: {}, order: [] };
+        await disk.save(KEY, none); base = none;
+      }
       if (!state.enabled || state.last_synced_at === null) { now = { ...now, left: 0, refused: 0 }; return undefined; }
       const done = sync.reconcile(ports.local(), base, await all(), { now: ports.now(), newId: ports.id, book: ports.book() });
       const refused = await send(done.items);

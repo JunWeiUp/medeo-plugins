@@ -141,7 +141,9 @@ test('more containers than numbers, and two change places elsewhere: no number i
   a.quiet(); b.quiet();
 });
 
-test('another account does not empty this computer, nor does this computer empty it', () => {
+// Only after the user agreed to it: with another account signed in, Medeo turns this off and asks again (src/syncer.ts does nothing
+// while it is off), and its question says that what is on this computer is added to that account.
+test('agreed to for another account: it does not empty this computer, nor does this computer empty it', () => {
   const [a, , account] = pair([[box(1, 'WeChat'), box(2, 'Code')]], [[]]);
   a.round();
   const other = new Account(), c = new Device(other, [box(3, 'Notes', 'z')]);

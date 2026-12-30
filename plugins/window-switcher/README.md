@@ -85,7 +85,8 @@ Off until you turn it on: ⋯ on a container, then Use on my other devices…, o
 - **Removing:** what you remove on one device is removed on the others. Before most of what is in your account goes at once (3 or more), Medeo asks you, and keeps it until then.
 - A change from another device changes containers and workspaces and moves none of your windows. When the workspace that is shown is removed elsewhere, the windows it hid come back.
 - A container or workspace can be about 4 KB. One with many long addresses may be more; it stays on this computer only, and the window says so.
-- Turn it off and this computer stops. What both sides have stays.
+- Turn it off and this computer stops. What both sides have stays. What you remove here while it is off comes back when you turn it on again.
+- **Another account:** when somebody signs in to Medeo with another account on this computer, it is off, also after you come back. Turn it on again; Medeo asks first, because what is on this computer by then is added to your account.
 
 ## Settings
 
