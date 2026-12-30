@@ -51,6 +51,19 @@
           "default": true,
           "title": "Switch with ⌥Tab (Alt+` on Windows)",
           "description": "Hold ⌥ or Alt and press the other key to choose; let go to switch. Shift goes back."
+        },
+        "numbers": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "control",
+            "alt",
+            "control_alt",
+            "off"
+          ],
+          "title": "Keys for containers",
+          "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken."
         }
       }
     },

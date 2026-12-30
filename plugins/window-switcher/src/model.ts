@@ -11,9 +11,18 @@ export interface Row {
   /** The display it is on, counted from the left; 0 when that is this display or there is only one. */
   screen: number;
   current: boolean;
+  /** The container it is in. */
+  box?: string;
 }
-/** Kept in step with `ui/style.css`. */
-export const SIZE = { edge: 320, center: 480, row: 32, tall: 36, gap: 4, pad: 8, inset: 8, shadow: 24, message: 168, note: 64 };
+/** A container as the page draws it. */
+export interface Box {
+  id: string; slot: number; name: string;
+  /** Its key, `⌃1`; empty when the numbers are off. `blocked`: another app or shortcut has that key. */
+  key: string; blocked: boolean;
+  rules: { app: string; title?: string }[];
+}
+/** Kept in step with `ui/style.css`. `put`, `box`: the two forms, without the button to take a window out and without rules. */
+export const SIZE = { edge: 320, center: 480, row: 32, head: 28, tall: 36, gap: 4, pad: 8, inset: 8, shadow: 24, message: 168, note: 64, put: 296, box: 172 };
 /** More rows than this do not help anybody pick one. */
 export const MAX_ROWS = 80;
 const CENTER_ROWS = 14;
@@ -29,13 +38,13 @@ export function displayAt(screens: ManagedScreen[], p: { x: number; y: number })
   const away = ({ frame: f }: ManagedScreen) => off(p.x, f.x, f.width) + off(p.y, f.y, f.height);
   return [...screens].sort((a, b) => away(a) - away(b))[0];
 }
-export function rowsOf(windows: DesktopWindow[], screens: ManagedScreen[], display: string): Row[] {
+export function rowsOf(windows: DesktopWindow[], screens: ManagedScreen[], display: string, box: (w: DesktopWindow) => string | undefined = () => undefined): Row[] {
   const numbers = screens.length > 1 ? screenNumbers(screens) : new Map<string, number>();
   return windows.slice(0, MAX_ROWS).map(w => ({
     id: w.id, title: w.title || w.application, app: w.application, appId: w.application_id,
     state: w.minimized ? 'minimized' : w.hidden ? 'hidden' : '',
     screen: w.display_id && w.display_id !== display ? numbers.get(w.display_id) ?? 0 : 0,
-    current: w.focused,
+    current: w.focused, box: box(w),
   }));
 }
 /** Windows of one app together, apps in the order their first window comes. */
@@ -43,6 +52,14 @@ export function grouped<T extends { appId: string }>(rows: T[]): T[][] {
   const groups = new Map<string, T[]>();
   for (const row of rows) (groups.get(row.appId) ?? groups.set(row.appId, []).get(row.appId)!).push(row);
   return [...groups.values()];
+}
+/** The side panel from top to bottom: the containers by their numbers, also empty ones, then all other windows by app. */
+export function sections(rows: Row[], boxes: Box[]): { box?: Box; rows: Row[] }[] {
+  const known = new Set(boxes.map(b => b.id));
+  return [
+    ...boxes.map(box => ({ box, rows: rows.filter(r => r.box === box.id) })),
+    ...grouped(rows.filter(r => !r.box || !known.has(r.box))).map(rows => ({ rows })),
+  ];
 }
 /** A list on screen must not move under the pointer: known windows keep their place, new ones go last. */
 export function keepOrder(shown: string[], windows: DesktopWindow[]): DesktopWindow[] {
@@ -52,9 +69,9 @@ export function keepOrder(shown: string[], windows: DesktopWindow[]): DesktopWin
 export const wrap = (index: number, count: number) => count ? ((index % count) + count) % count : 0;
 
 /** The height the card needs for its content. */
-export function cardHeight(mode: Mode, rows: Row[]): number {
+export function cardHeight(mode: Mode, rows: Row[], boxes: Box[] = []): number {
   if (!rows.length) return SIZE.message;
-  if (mode === 'edge') return SIZE.pad * 2 + rows.length * SIZE.row + (grouped(rows).length - 1) * SIZE.gap;
+  if (mode === 'edge') return SIZE.pad * 2 + rows.length * SIZE.row + boxes.length * SIZE.head + (sections(rows, boxes).length - 1) * SIZE.gap;
   return SIZE.pad * 2 + Math.min(rows.length, CENTER_ROWS) * SIZE.tall;
 }
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
