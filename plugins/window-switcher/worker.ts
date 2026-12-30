@@ -727,8 +727,9 @@ async function turn(v: View, edit: View['edit']): Promise<void> {
   if (now) { v.windows = keepOrder(v.windows.map(w => w.id), now.windows); v.recent = now.windows; if (v.query) v.found = look(v.recent, v.query); }
   if (pointer) v.pointerY = pointer.y;
   await present(v);
-  // macOS gives the keyboard back by itself. On Windows no window at all has it once the panel lets go.
-  if (WINDOWS && back && v.from && !v.beside && v.mode === 'edge' && view === v) await wait(windowManagement.activate(v.from)).catch(error => console.warn('focus', code(error)));
+  // macOS gives the keyboard back by itself. On Windows no window at all has it once the panel lets go. A panel that keeps it for its
+  // field, or beside a window, would go with it.
+  if (WINDOWS && back && v.from && !keyed(v) && v.mode === 'edge' && view === v) await wait(windowManagement.activate(v.from)).catch(error => console.warn('focus', code(error)));
 }
 const newId = () => crypto.randomUUID();
 /** A change to the workspaces alone. Where there is none, or what is stored is not ours to change, nothing happens. */

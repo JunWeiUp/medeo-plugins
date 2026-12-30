@@ -615,6 +615,21 @@ test('the side panel with its field has the keys of a list: arrows, Return on no
   });
 });
 
+test('on Windows, back from a form: the app in use gets the keyboard again, but not from a panel that keeps it for its field', async t => {
+  t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+  for (const finding of [false, true]) await desktop({}, async desk => {
+    desk.edge();
+    await until(() => desk.panel?.visible, 'the panel');
+    if (finding) { desk.say({ type: 'look' }); await until(() => desk.panel.focusable, 'the keyboard'); }
+    desk.say({ type: 'edit', window: 'c' });
+    await until(() => desk.last('show').edit, 'the form');
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    await sleep(50);
+    assert.deepEqual([desk.activated(), desk.panel.visible, desk.panel.focusable], [finding ? [] : ['a'], true, finding]);
+  });
+});
+
 test('⌥Tab: a click on its field makes it a list that stays when ⌥ is let go', async () => {
   await desktop({}, async desk => {
     desk.pointer = { ...desk.pointer, modifiers: ['Alt'] };
