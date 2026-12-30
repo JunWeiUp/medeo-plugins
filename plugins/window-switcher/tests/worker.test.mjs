@@ -1,67 +1,7 @@
 // The worker against a scripted Medeo: what it shows, when it goes away, and what it switches to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withFakeHost } from '@one2x/medeo-plugin-sdk/testing';
-
-const win = (id, app, title, more = {}) => ({
-  id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,
-  frame: { x: 0, y: 0, width: 800, height: 600 }, display_id: '1', minimized: false, fullscreen: false, hidden: false, focused: false, ...more,
-});
-const SCREENS = [{ id: '1', uuid: 'u1', name: 'Built-in', primary: true, scale: 2, frame: { x: 0, y: 0, width: 1500, height: 980 }, visible_frame: { x: 0, y: 40, width: 1500, height: 940 } }];
-const THREE = [win('a', 'Chrome', 'Docs', { focused: true }), win('b', 'Code', 'worker.ts'), win('c', 'Chrome', 'Mail')];
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function until(check, what) { for (let i = 0; i < 300; i++) { if (check()) return; await sleep(10); } assert.fail(`timed out: ${what}`); }
-
-let copies = 0;
-/** Runs the plugin with a desktop the test changes: `desk.windows`, `desk.pointer`, `desk.activate`. */
-async function desktop(options, run) {
-  const desk = { state: 'ready', windows: THREE, revision: 1, pointer: { x: 0, y: 500, modifiers: [] }, activate: () => ({ focused: true }), queue: { edges: [], shortcuts: [] }, calls: [], ...options };
-  const done = result => ({ id: 'op', status: 'completed', result, released: true });
-  const settle = make => async args => { try { return done(await make(args)); } catch (error) { return { id: 'op', status: 'failed', error: error.message, released: true }; } };
-  const shortcuts = new Map();
-  const handlers = {
-    'window_management.list': async () => { if (desk.slow) await sleep(desk.slow); return { state: desk.state, revision: desk.revision, windows: desk.state === 'ready' ? desk.windows : [], next: null }; },
-    'window_management.screens': settle(() => desk.screens ?? SCREENS),
-    'window_management.pointer': settle(() => desk.pointer),
-    'window_management.icons': settle(({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, 'aWNvbg=='])) })),
-    'window_management.edges': settle(({ edges }) => ({ watching: edges })),
-    'window_management.activate': settle(({ id }) => desk.activate(id)),
-    'window_management.edge_events': () => desk.queue.edges.splice(0),
-    'shortcuts.events': () => desk.queue.shortcuts.splice(0),
-    'shortcuts.list': () => [...shortcuts].map(([id, accelerator]) => ({ id, accelerator, open_ui: false })),
-    'shortcuts.register': ({ id, accelerator }) => { if (desk.taken?.includes(accelerator)) throw new Error('shortcut_conflict'); shortcuts.set(id, accelerator); return null; },
-    'shortcuts.unregister': ({ id }) => { shortcuts.delete(id); return null; },
-    'windows.open': args => { desk.panel = { ...args, visible: true }; return { id: args.id }; },
-    'windows.hide': () => { if (desk.panel) desk.panel.visible = false; return null; },
-    'windows.setBounds': ({ bounds }) => { desk.panel.bounds = bounds; return null; },
-    'i18n.t': ({ key, params }) => params?.app ? `${key} ${params.app}` : key,
-    // Not allowed unless a test has apps: as for whoever has not granted it, and on a system without it.
-    'applications.list': ({ refresh }) => { if (!desk.apps) throw new Error('permission_denied'); if (refresh && desk.appsLater) desk.apps = desk.appsLater; return { status: 'ready', error: null, incomplete: false, total: desk.apps.length, entries: desk.apps }; },
-    'applications.launch': ({ id }) => { desk.launched = { id: `job${id}`, status: 'running', error: null }; void Promise.resolve(desk.onLaunch?.(id)).then(() => { desk.launched = { ...desk.launched, status: 'completed' }; }, error => { desk.launched = { ...desk.launched, status: 'failed', error: error.message }; }); return { id: `job${id}`, status: 'running' }; },
-    'applications.state': () => ({ status: 'ready', error: null, launch: desk.launched ?? null }),
-  };
-  for (const [name, handler] of Object.entries(handlers)) handlers[name] = args => { desk.calls.push([name, args]); return handler(args); };
-  await withFakeHost({ handlers, storage: { welcomed: true, ...options.storage }, config: { edge: true, side: 'left', shortcut: true, numbers: 'auto', ...options.config } }, async host => {
-    const { activate, deactivate } = await import(`../worker.ts?copy=${++copies}`);
-    const seen = [];
-    const off = host.api.onMessage(m => seen.push(m));
-    Object.assign(desk, {
-      host, seen, keys: () => Object.fromEntries([...shortcuts].filter(([id]) => id.startsWith('slot-'))),
-      last: type => seen.filter(m => m.type === type).at(-1),
-      count: name => desk.calls.filter(([n]) => n === name).length,
-      say: message => host.emitMessage({ session: desk.last('show')?.session, ...message }),
-      ring: (channel, ...items) => { desk.queue[channel]?.push(...items); host.emitEvent({ type: 'signal', channel }); },
-      edge: (y = 500) => desk.ring('edges', { edge: 'left', display_id: '1', x: 0, y }),
-      tab: (id = 'next') => desk.ring('shortcuts', { id }),
-      changed: windows => { desk.windows = windows; desk.revision++; desk.ring('windows'); },
-      activated: () => desk.calls.filter(([n]) => n === 'window_management.activate').map(([, a]) => a.id),
-    });
-    await activate(host.context);
-    await until(() => desk.count('window_management.list') > 0 && (options.config?.edge === false || desk.count('window_management.edges') > 0), 'the plugin to start');
-    await sleep(30);
-    try { await run(desk); } finally { deactivate(); off(); }
-  });
-}
+import { SCREENS, THREE, desktop, sleep, until, win } from './desktop.mjs';
 
 test('the panel slides out at the edge without the keyboard, and a click switches to exactly that window', async () => {
   await desktop({}, async desk => {
@@ -536,5 +476,176 @@ test('an app that was removed since the list was read is said to be missing, tho
     assert.deepEqual([notices(desk)[0], launches(desk)], ['container.opening Code', ['7']]);
     await sleep(100);
     assert.equal(desk.panel.visible, true, 'and it is there to be read');
+  });
+});
+
+test('on Windows the window the user was in gets the keyboard back after a form, on macOS it never lost it', async t => {
+  const edit = async desk => {
+    await open(desk);
+    desk.say({ type: 'edit', window: 'b' });
+    await until(() => desk.last('show').edit, 'the form');
+    assert.deepEqual(desk.activated(), []);
+    desk.say({ type: 'put', window: 'b', slot: 2 });
+    await until(() => !desk.last('show').edit, 'the list');
+    await sleep(60);
+    assert.equal(desk.panel.visible, true, 'the list is still there to be seen');
+    return desk.activated();
+  };
+  await desktop({}, async desk => assert.deepEqual(await edit(desk), []));
+  t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+  await desktop({}, async desk => assert.deepEqual(await edit(desk), ['a']));
+});
+
+test('a command can ask for the side panel beside a window: it has the keyboard and stays when the pointer is elsewhere', async () => {
+  const beside = { x: 100, y: 60, width: 900, height: 700 };
+  await desktop({ pointer: { x: 20, y: 90, modifiers: [] }, ...kept({ id: 'box', slot: 1, name: 'Work', rules: [{ app: 'Chrome', ids: ['id.Chrome'] }] }) }, async desk => {
+    const run = () => desk.host.api.run('window-switcher.open', { beside });
+    assert.deepEqual(await run(), { ok: true });
+    const show = desk.last('show');
+    assert.deepEqual([show.mode, show.side, show.stays, show.selected, show.boxes.map(b => b.name)], ['edge', 'left', true, null, ['Work']]);
+    assert.deepEqual([desk.panel.bounds.x, desk.panel.focusable, desk.panel.hide_on_blur], [1000, true, true]);
+    desk.say({ type: 'leave' });
+    await sleep(900);
+    assert.equal(desk.panel.visible, true, 'the pointer was never on it');
+    // The keys go through the lines as they are drawn: the container first, then the rest.
+    const chosen = [];
+    for (const by of [1, 1, 1, 1, -1]) { desk.say({ type: 'move', by }); await sleep(5); chosen.push(desk.last('select').selected); }
+    assert.deepEqual(chosen, ['a', 'c', 'b', 'a', 'b']);
+    desk.say({ type: 'commit' });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['b'], false]);
+    await run();
+    desk.say({ type: 'move', by: -1 });
+    await until(() => desk.last('select').session === desk.last('show').session, 'the choice');
+    assert.equal(desk.last('select').selected, 'b', 'up from nowhere is the last line');
+  });
+});
+
+test('the button that opened the side panel closes it, and a form in it leaves it open', async () => {
+  const beside = { x: 100, y: 60, width: 900, height: 700 };
+  await desktop({}, async desk => {
+    const run = () => desk.host.api.run('window-switcher.open', { beside });
+    await run();
+    desk.say({ type: 'edit', window: 'b' });
+    await until(() => desk.last('show').edit, 'the form');
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    assert.deepEqual([desk.panel.visible, desk.panel.focusable, desk.panel.bounds.x, desk.activated()], [true, true, 1000, []]);
+    desk.say({ type: 'cancel' }); // the click took the keyboard first
+    await until(() => !desk.panel.visible, 'the panel to go');
+    await run();
+    await sleep(200);
+    assert.equal(desk.panel.visible, false, 'the same click does not open it again');
+    await run();
+    assert.equal(desk.panel.visible, true, 'the next one does');
+    await run();
+    await until(() => !desk.panel.visible, 'the panel to go, where the click did not take the keyboard');
+  });
+});
+
+test('beside a window without the permission, and with a place that makes no sense, the list comes in the middle', async () => {
+  await desktop({ state: 'denied' }, async desk => {
+    await desk.host.api.run('window-switcher.open', { beside: { x: 0, y: 40, width: 800, height: 600 } });
+    assert.deepEqual([desk.last('show').mode, desk.last('show').state, desk.panel.visible], ['list', 'denied', true]);
+  });
+  await desktop({}, async desk => {
+    for (const args of [undefined, null, 'x', {}, { beside: 1 }, { beside: { x: 0, y: 0, width: 0, height: 9 } }, { beside: { x: 'a', y: 0, width: 9, height: 9 } }]) {
+      await desk.host.api.run('window-switcher.open', args);
+      assert.equal(desk.last('show').mode, 'list', JSON.stringify(args));
+    }
+  });
+});
+
+test('the field of the side panel: a click gives it the keyboard, the panel stays and finds what is typed', async () => {
+  await desktop({ ...kept({ id: 'box', slot: 1, name: 'Work', rules: [{ app: 'Chrome', ids: ['id.Chrome'] }] }) }, async desk => {
+    desk.edge();
+    await until(() => desk.panel?.visible, 'the panel');
+    const before = desk.panel.bounds, titles = Object.fromEntries(desk.last('show').rows.map(r => [r.id, r.title]));
+    desk.say({ type: 'find', text: titles.b });
+    await sleep(20);
+    assert.equal(desk.last('rows'), undefined, 'without the click nothing is typed here');
+    desk.say({ type: 'look' });
+    await until(() => desk.panel.focusable, 'the keyboard');
+    assert.deepEqual([desk.last('show').finding, desk.last('show').stays, desk.last('show').selected, desk.panel.bounds], [true, false, null, before]);
+    desk.pointer = { x: 900, y: 500, modifiers: [] };
+    desk.say({ type: 'leave' });
+    await sleep(900);
+    assert.equal(desk.panel.visible, true, 'it stays while something is typed');
+    desk.say({ type: 'find', text: titles.b });
+    await until(() => desk.last('rows')?.query, 'what it finds');
+    assert.deepEqual([desk.last('rows').rows.map(r => r.id), desk.last('rows').selected], [['b'], 'b']);
+    await until(() => desk.panel.bounds.height < before.height, 'the panel to be as long as what is found');
+    assert.equal(desk.panel.bounds.y, before.y, 'the field stays where it is');
+    desk.say({ type: 'find', text: '' });
+    await until(() => desk.last('rows').query === '', 'everything again');
+    assert.deepEqual([desk.last('rows').rows.length, desk.last('rows').selected], [3, null]);
+    await until(() => desk.panel.bounds.height === before.height, 'the panel to be as long as before');
+    desk.say({ type: 'find', text: titles.b });
+    desk.say({ type: 'commit' });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['b'], false]);
+    // The next time it slides out as ever: without the keyboard, and gone with the pointer.
+    desk.pointer = { x: 20, y: 90, modifiers: [] };
+    desk.edge();
+    await until(() => desk.panel.visible, 'the panel again');
+    assert.deepEqual([desk.panel.focusable, desk.last('show').finding, desk.last('show').query], [false, false, '']);
+  });
+});
+
+test('the side panel with its field has the keys of a list: arrows, Return on nothing, Esc, and a form in between', async () => {
+  await desktop({}, async desk => {
+    desk.edge();
+    await until(() => desk.panel?.visible, 'the panel');
+    desk.say({ type: 'look' });
+    await until(() => desk.panel.focusable, 'the keyboard');
+    const chosen = [];
+    for (const by of [-1, 1, 1]) { desk.say({ type: 'move', by }); await sleep(5); chosen.push(desk.last('select').selected); }
+    assert.deepEqual(chosen, ['b', 'a', 'c'], 'as the lines are drawn: up from the field is the last one');
+    const title = desk.last('show').rows.find(r => r.id === 'c').title;
+    desk.say({ type: 'find', text: title });
+    await until(() => desk.last('rows')?.query, 'what it finds');
+    desk.say({ type: 'edit', window: 'c' });
+    await until(() => desk.last('show').edit, 'the form');
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    assert.deepEqual([desk.last('show').query, desk.last('show').finding, desk.last('show').rows.map(r => r.id), desk.panel.focusable], [title, true, ['c'], true]);
+    desk.say({ type: 'cancel' });
+    await until(() => !desk.panel.visible, 'the panel to go');
+    assert.deepEqual(desk.activated(), []);
+  });
+});
+
+test('on Windows, back from a form: the app in use gets the keyboard again, but not from a panel that keeps it for its field', async t => {
+  t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+  for (const finding of [false, true]) await desktop({}, async desk => {
+    desk.edge();
+    await until(() => desk.panel?.visible, 'the panel');
+    if (finding) { desk.say({ type: 'look' }); await until(() => desk.panel.focusable, 'the keyboard'); }
+    desk.say({ type: 'edit', window: 'c' });
+    await until(() => desk.last('show').edit, 'the form');
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    await sleep(50);
+    assert.deepEqual([desk.activated(), desk.panel.visible, desk.panel.focusable], [finding ? [] : ['a'], true, finding]);
+  });
+});
+
+test('⌥Tab: a click on its field makes it a list that stays when ⌥ is let go', async () => {
+  await desktop({}, async desk => {
+    desk.pointer = { ...desk.pointer, modifiers: ['Alt'] };
+    desk.tab();
+    await until(() => desk.panel?.visible, 'the list');
+    const { mode, selected, session } = desk.last('show'), before = desk.panel.bounds;
+    assert.equal(mode, 'switch');
+    desk.say({ type: 'look' });
+    await until(() => desk.last('show').mode === 'list', 'the list that stays');
+    desk.pointer = { ...desk.pointer, modifiers: [] };
+    await sleep(400);
+    assert.deepEqual([desk.panel.visible, desk.activated(), desk.last('show').session, desk.last('show').selected, desk.panel.bounds], [true, [], session, selected, before]);
+    desk.say({ type: 'find', text: desk.last('show').rows.find(r => r.id === 'c').title });
+    await until(() => desk.last('rows')?.query, 'what it finds');
+    desk.say({ type: 'commit' });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['c'], false]);
   });
 });

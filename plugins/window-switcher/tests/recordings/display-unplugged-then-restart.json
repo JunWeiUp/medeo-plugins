@@ -1,0 +1,499 @@
+{
+ "version": 1,
+ "source": "made-up",
+ "system": "mac",
+ "about": "A second display is unplugged, macOS moves its windows, and it is plugged in again. Then the computer is started again, with two windows nobody can tell apart.",
+ "setup": {
+  "containers": [
+   {
+    "id": "web",
+    "slot": 1,
+    "name": "web",
+    "rules": [
+     {
+      "app": "Google Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "dev",
+    "slot": 2,
+    "name": "dev",
+    "rules": [
+     {
+      "app": "Visual Studio Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ]
+     }
+    ]
+   }
+  ],
+  "workspaces": {
+   "version": 2,
+   "workspaces": [
+    {
+     "id": "work",
+     "name": "work",
+     "containers": [
+      "web",
+      "dev"
+     ],
+     "hotkey": {
+      "mac": null,
+      "windows": null
+     }
+    }
+   ],
+   "extras": {}
+  },
+  "regions": {
+   "web": {
+    "display": "u2",
+    "area": [
+     0,
+     0,
+     0.5,
+     1
+    ]
+   },
+   "dev": {
+    "display": "u1",
+    "area": [
+     0,
+     0,
+     1,
+     1
+    ]
+   }
+  },
+  "pins": {
+   "w3": "web"
+  },
+  "do": [
+   {
+    "at": 500,
+    "show": "work"
+   }
+  ]
+ },
+ "events": [
+  {
+   "at": 0,
+   "screens": [
+    {
+     "id": "d1",
+     "uuid": "u1",
+     "name": "Display 1",
+     "primary": true,
+     "scale": 2,
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1512,
+      "height": 982
+     },
+     "visible_frame": {
+      "x": 0,
+      "y": 38,
+      "width": 1512,
+      "height": 944
+     }
+    },
+    {
+     "id": "d2",
+     "uuid": "u2",
+     "name": "Display 2",
+     "primary": false,
+     "scale": 1,
+     "frame": {
+      "x": 1512,
+      "y": -200,
+      "width": 2560,
+      "height": 1440
+     },
+     "visible_frame": {
+      "x": 1512,
+      "y": -200,
+      "width": 2560,
+      "height": 1415
+     }
+    }
+   ],
+   "windows": [
+    {
+     "id": "w1",
+     "title": "Title 1 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w2",
+     "title": "Title 2 — Title 3",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": true,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w3",
+     "title": "Title 4 — Title 3",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w4",
+     "title": "Title 5",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w2",
+    "w1",
+    "w3",
+    "w4"
+   ]
+  },
+  {
+   "at": 30000,
+   "windows": [
+    {
+     "id": "w1",
+     "title": "Title 1 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 212,
+      "y": 38,
+      "width": 1280,
+      "height": 944
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "screens": [
+    {
+     "id": "d1",
+     "uuid": "u1",
+     "name": "Display 1",
+     "primary": true,
+     "scale": 2,
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1512,
+      "height": 982
+     },
+     "visible_frame": {
+      "x": 0,
+      "y": 38,
+      "width": 1512,
+      "height": 944
+     }
+    }
+   ]
+  },
+  {
+   "at": 90000,
+   "screens": [
+    {
+     "id": "d1",
+     "uuid": "u1",
+     "name": "Display 1",
+     "primary": true,
+     "scale": 2,
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1512,
+      "height": 982
+     },
+     "visible_frame": {
+      "x": 0,
+      "y": 38,
+      "width": 1512,
+      "height": 944
+     }
+    },
+    {
+     "id": "d2",
+     "uuid": "u2",
+     "name": "Display 2",
+     "primary": false,
+     "scale": 1,
+     "frame": {
+      "x": 1512,
+      "y": -200,
+      "width": 2560,
+      "height": 1440
+     },
+     "visible_frame": {
+      "x": 1512,
+      "y": -200,
+      "width": 2560,
+      "height": 1415
+     }
+    }
+   ]
+  },
+  {
+   "at": 100000,
+   "windows": [
+    {
+     "id": "w3",
+     "title": "Title 5",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ]
+  },
+  {
+   "at": 200000,
+   "restart": true,
+   "screens": [
+    {
+     "id": "d1",
+     "uuid": "u1",
+     "name": "Display 1",
+     "primary": true,
+     "scale": 2,
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1512,
+      "height": 982
+     },
+     "visible_frame": {
+      "x": 0,
+      "y": 38,
+      "width": 1512,
+      "height": 944
+     }
+    },
+    {
+     "id": "d2",
+     "uuid": "u2",
+     "name": "Display 2",
+     "primary": false,
+     "scale": 1,
+     "frame": {
+      "x": 1512,
+      "y": -200,
+      "width": 2560,
+      "height": 1440
+     },
+     "visible_frame": {
+      "x": 1512,
+      "y": -200,
+      "width": 2560,
+      "height": 1415
+     }
+    }
+   ],
+   "windows": [
+    {
+     "id": "w11",
+     "title": "Title 1 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w11"
+   ]
+  },
+  {
+   "at": 203000,
+   "windows": [
+    {
+     "id": "w12",
+     "title": "Title 5",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w13",
+     "title": "Title 5",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w14",
+     "title": "Title 2 — Title 3",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w14",
+    "w13",
+    "w12",
+    "w11"
+   ]
+  }
+ ],
+ "expect": {
+  "acts": [
+   [
+    500,
+    "place",
+    "w2 w1 w3 w4"
+   ],
+   [
+    30000,
+    "place",
+    "w2 w1 w3 w4"
+   ],
+   [
+    90000,
+    "place",
+    "w2 w1 w3 w4"
+   ],
+   [
+    201050,
+    "place",
+    "w11"
+   ],
+   [
+    204050,
+    "place",
+    "w14"
+   ]
+  ],
+  "unsure": [
+   "w13",
+   "w12"
+  ],
+  "places": {
+   "w14": "0 38 1512 944",
+   "w13": "120 90 1100 760",
+   "w12": "120 90 1100 760",
+   "w11": "1512 -200 1280 1415"
+  }
+ }
+}

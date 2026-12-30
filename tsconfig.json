@@ -17,7 +17,8 @@
   },
   "include": [
     "plugins/**/*.ts",
-    "plugins/**/*.tsx"
+    "plugins/**/*.tsx",
+    "scripts/**/*.ts"
   ],
   "exclude": [
     "**/node_modules",

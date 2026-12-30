@@ -1,4 +1,4 @@
-/*shots {"shots":[{"name":"containers","page":"panel.html","width":352,"height":452,"dark":false},{"name":"put","page":"panel.html","width":352,"height":344,"dark":true},{"name":"container","page":"panel.html","width":352,"height":284,"dark":false}]} */
+/*shots {"shots":[{"name":"containers","page":"panel.html","width":352,"height":464,"dark":false},{"name":"put","page":"panel.html","width":352,"height":380,"dark":true},{"name":"container","page":"panel.html","width":352,"height":320,"dark":false},{"name":"workspaces","page":"panel.html","width":352,"height":564,"dark":false},{"name":"place","page":"panel.html","width":352,"height":420,"dark":true},{"name":"find","page":"panel.html","width":528,"height":176,"dark":false},{"name":"sync","page":"sync.html","width":440,"height":256,"dark":false}]}*/
 // Made-up windows for the README screenshots, sent as the worker would send them.
 (() => {
   const zh = demoLocale === 'zh-CN';
@@ -25,12 +25,22 @@
     box(3, zh ? '沟通' : 'Messages', [{ app: names.chat }]),
     box(5, zh ? '音乐' : 'Music', [], { blocked: true }),
   ];
+  const tab = (id, name, containers, key = '', active = false) => ({ id, name, containers, key, active, blocked: false });
+  const tabs = [tab('w1', zh ? '写方案' : 'Writing', ['c1', 'c3'], '⌃⌥1', true), tab('w2', zh ? '写插件' : 'Plugins', ['c1', 'c2'])];
+  // With workspaces a container can be limited to so many windows.
+  const limited = boxes.map(b => ({ ...b, capacity: b.slot === 1 ? 1 : 0, overflow: 'stash' }));
+  const shots = {
+    workspaces: { tabs, boxes: limited, tools: { undo: true, restore: true, hidden: 3, paused: false }, rows: rows.map(r => ({ ...r, ...(r.id === '3' ? { box: 'stash' } : {}), ...(['c1', 'c3'].includes(r.box) && r.id !== '3' ? { current: r.id === '2' } : { state: 'parked', current: false }) })) },
+    place: { tabs, boxes: limited, edit: { region: { container: 'c1', displays: [{ key: 'a', n: 1, width: 1512, height: 944 }], now: { display: 'a', area: [0, 0, 7 / 12, 1] }, suggested: false, others: [{ slot: 3, name: boxes[2].name, display: 'a', area: [7 / 12, 0, 5 / 12, 1] }] } } },
+    find: { mode: 'list', query: zh ? '代码' : 'code', rows: [rows[0], rows[6]], selected: '1' },
+  };
   const edits = { put: { window: rows[6], title: 'website', slot: 0 }, container: { container: 'c2' } };
   globalThis.demo = {
     post(message, emit, shot) {
+      if (message.type === 'hello-sync') { emit({ type: 'sync', enabled: true, status: 'up_to_date', pending: false, last_synced_at: Date.UTC(2026, 11, 30, 2, 30), left: 0, refused: 0 }); return; }
       if (message.type !== 'hello') return;
       emit({ type: 'icons', icons });
-      emit({ type: 'show', session: 1, mode: 'edge', side: 'left', state: 'ready', rows, boxes, selected: null, edit: edits[shot] });
+      emit({ type: 'show', session: 1, mode: 'edge', side: 'left', state: 'ready', rows, boxes, tabs: [], query: '', selected: null, edit: edits[shot], ...(shot === 'container' ? { sync: 'ready' } : {}), ...shots[shot] });
     },
   };
 })();

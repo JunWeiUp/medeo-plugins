@@ -14,7 +14,7 @@ Source for the Medeo desktop plugins. Each plugin lives in `plugins/<name>/` and
 | [Mac Cleaner](plugins/mac-cleaner) | `app.medeo.mac-cleaner` | node | Finds caches, logs and leftovers; moves only what you choose to the Trash |
 | [Screenshot](plugins/screenshot) | `app.medeo.screenshot` | node | Capture part of the screen and annotate it in place |
 | [Window Ring](plugins/window-ring) | `app.medeo.window-ring` | sandbox | Move and resize windows with a ring or keyboard shortcuts |
-| [Window Switcher](plugins/window-switcher) | `app.medeo.window-switcher` | sandbox | Every app's windows at the side of the screen, under ⌥Tab (Alt+` on Windows) and in the launcher; switches to exactly the one you choose (macOS, Windows with Medeo 0.1.91+) |
+| [Window Switcher](plugins/window-switcher) | `app.medeo.window-switcher` | sandbox | Every app's windows at the side of the screen, under ⌥Tab (Alt+` on Windows) and in the launcher; switches to exactly the one you choose (macOS and Windows, Medeo 0.1.91+) |
 | [Netdisk](plugins/netdisk) | `app.medeo.netdisk` | sandbox | File manager for Medeo Drive folders: store, take out, drag, rename, delete, sync state (macOS, Medeo 0.1.44+) |
 | [Offline Pages](plugins/offline-pages) | `app.medeo.offline-pages` | node | Save complete web pages from Chrome into Medeo Drive and replay `.medeoweb` archives offline |
 | [Test Lab](plugins/test-lab) | `app.medeo.test-lab` | sandbox | One tab per permission, for trying every plugin capability |

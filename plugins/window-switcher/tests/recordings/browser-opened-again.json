@@ -1,0 +1,496 @@
+{
+ "version": 1,
+ "source": "made-up",
+ "system": "mac",
+ "about": "Three windows of a browser, two with one title, one put elsewhere by hand. It quits window by window and opens them again; the titles come late, and a window for a film comes as well.",
+ "setup": {
+  "containers": [
+   {
+    "id": "web",
+    "slot": 1,
+    "name": "web",
+    "rules": [
+     {
+      "app": "Google Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "dev",
+    "slot": 2,
+    "name": "dev",
+    "rules": [
+     {
+      "app": "Visual Studio Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ]
+     }
+    ]
+   }
+  ],
+  "workspaces": {
+   "version": 2,
+   "workspaces": [
+    {
+     "id": "work",
+     "name": "work",
+     "containers": [
+      "web",
+      "dev"
+     ],
+     "hotkey": {
+      "mac": null,
+      "windows": null
+     }
+    }
+   ],
+   "extras": {}
+  },
+  "regions": {
+   "web": {
+    "display": "u1",
+    "area": [
+     0,
+     0,
+     0.5,
+     1
+    ]
+   },
+   "dev": {
+    "display": "u1",
+    "area": [
+     0.5,
+     0,
+     0.5,
+     1
+    ]
+   }
+  },
+  "pins": {
+   "w2": "dev"
+  },
+  "do": [
+   {
+    "at": 1000,
+    "show": "work"
+   }
+  ]
+ },
+ "events": [
+  {
+   "at": 0,
+   "screens": [
+    {
+     "id": "d1",
+     "uuid": "u1",
+     "name": "Display 1",
+     "primary": true,
+     "scale": 2,
+     "frame": {
+      "x": 0,
+      "y": 0,
+      "width": 1512,
+      "height": 982
+     },
+     "visible_frame": {
+      "x": 0,
+      "y": 38,
+      "width": 1512,
+      "height": 944
+     }
+    }
+   ],
+   "windows": [
+    {
+     "id": "w1",
+     "title": "Title 1 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": true,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w2",
+     "title": "Title 2 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w3",
+     "title": "Title 3 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w4",
+     "title": "Title 4 — Title 5",
+     "application": "Visual Studio Code",
+     "application_id": "com.microsoft.VSCode",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w5",
+     "title": "Title 6",
+     "application": "App 1",
+     "application_id": "com.example.app1",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w1",
+    "w2",
+    "w3",
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 20000,
+   "gone": [
+    "w3"
+   ],
+   "order": [
+    "w1",
+    "w2",
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 20150,
+   "gone": [
+    "w1"
+   ],
+   "order": [
+    "w2",
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 20320,
+   "gone": [
+    "w2"
+   ],
+   "order": [
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 26000,
+   "windows": [
+    {
+     "id": "w6",
+     "title": "Title 7 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w6",
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 26300,
+   "windows": [
+    {
+     "id": "w7",
+     "title": "Title 7 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    },
+    {
+     "id": "w8",
+     "title": "",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w8",
+    "w7",
+    "w6",
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 26800,
+   "windows": [
+    {
+     "id": "w9",
+     "title": "Picture in picture",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 1100,
+      "y": 700,
+      "width": 380,
+      "height": 214
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w9",
+    "w8",
+    "w7",
+    "w6",
+    "w4",
+    "w5"
+   ]
+  },
+  {
+   "at": 27900,
+   "windows": [
+    {
+     "id": "w7",
+     "title": "Title 2 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ]
+  },
+  {
+   "at": 28400,
+   "windows": [
+    {
+     "id": "w6",
+     "title": "(1) Title 1 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ]
+  },
+  {
+   "at": 31000,
+   "windows": [
+    {
+     "id": "w8",
+     "title": "Title 3 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ]
+  },
+  {
+   "at": 60000,
+   "windows": [
+    {
+     "id": "w10",
+     "title": "Title 7 - Google Chrome",
+     "application": "Google Chrome",
+     "application_id": "com.google.Chrome",
+     "frame": {
+      "x": 120,
+      "y": 90,
+      "width": 1100,
+      "height": 760
+     },
+     "display_id": "d1",
+     "minimized": false,
+     "fullscreen": false,
+     "hidden": false,
+     "focused": false,
+     "parked": false,
+     "role": "standard"
+    }
+   ],
+   "order": [
+    "w10",
+    "w9",
+    "w8",
+    "w7",
+    "w6",
+    "w4",
+    "w5"
+   ]
+  }
+ ],
+ "expect": {
+  "acts": [
+   [
+    1000,
+    "place",
+    "w1 w2 w3 w4"
+   ],
+   [
+    1000,
+    "hide",
+    "w5"
+   ],
+   [
+    29150,
+    "place",
+    "w8 w7"
+   ],
+   [
+    29900,
+    "place",
+    "w6"
+   ]
+  ],
+  "unsure": [],
+  "places": {
+   "w10": "120 90 1100 760",
+   "w9": "1100 700 380 214",
+   "w8": "0 38 756 944",
+   "w7": "756 38 756 944",
+   "w6": "0 38 756 944",
+   "w4": "756 38 756 944",
+   "w5": "120 90 1100 760"
+  }
+ }
+}

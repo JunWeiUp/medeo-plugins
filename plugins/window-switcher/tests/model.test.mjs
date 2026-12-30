@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, rowsOf, search, sections, wrap } from '../src/model.ts';
+import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, placeBeside, rowsOf, sections, single, wrap } from '../src/model.ts';
+import { search } from '../src/search.ts';
 
 const win = (id, app, title, more = {}) => ({
   id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,
@@ -41,7 +42,10 @@ test('containers come first, by number and also when empty; a row whose containe
   const rows = rowsOf([win('a', 'Chrome', '1'), win('b', 'Code', '2'), win('c', 'Chrome', '3'), win('d', 'Code', '4')], [SCREENS[0]], '1', w => of[w.id]);
   const drawn = sections(rows, boxes);
   assert.deepEqual(drawn.map(s => [s.box?.slot, s.rows.map(r => r.id)]), [[1, []], [4, ['a']], [undefined, ['b', 'd']], [undefined, ['c']]]);
-  assert.equal(cardHeight('edge', rows, boxes), SIZE.pad * 2 + 4 * SIZE.row + 2 * SIZE.head + 3 * SIZE.gap);
+  assert.deepEqual(drawn.map(single), [false, true, false, false]);
+  assert.equal(cardHeight('edge', rows, boxes), SIZE.pad * 2 + 4 * SIZE.row + SIZE.head + 3 * SIZE.gap, 'a container with one window has no heading of its own');
+  const two = rows.map(r => r.id === 'c' ? { ...r, box: 'c4' } : r);
+  assert.equal(cardHeight('edge', two, boxes), SIZE.pad * 2 + 4 * SIZE.row + 2 * SIZE.head + 2 * SIZE.gap);
 });
 
 test('a list on screen keeps its order; closed windows go, new ones come last', () => {
@@ -66,10 +70,26 @@ test('the side panel hangs on the edge, in the middle, and always under the poin
   assert.deepEqual([tall.y, tall.height], [area.y, area.height], 'a long list scrolls inside the display');
 });
 
+test('beside a window the panel is at its right edge, and never off the display', () => {
+  const area = { x: 0, y: 30, width: 1500, height: 900 }, width = SIZE.inset + SIZE.edge + SIZE.shadow;
+  const at = (x, y, w, h = 600, height = 300) => placeBeside({ x, y, width: w, height: h }, height, area);
+  assert.deepEqual(at(100, 200, 900), { side: 'left', bounds: { x: 1000, y: 200 - SIZE.shadow, width, height: 300 + SIZE.shadow * 2 } });
+  assert.deepEqual([at(100, 200, 1300).side, at(100, 200, 1300).bounds.x], ['right', 1400 - width], 'no room beside it: over it');
+  assert.equal(at(0, 30, 1500).bounds.x, 1500 - width, 'a window as large as the display');
+  assert.equal(at(700, 200, 1200).bounds.x, 1500 - width, 'a window half off the display');
+  assert.equal(at(-900, 200, 800).bounds.x, 0, 'a window off to the left');
+  for (const [y, height] of [[0, 300], [30, 300], [900, 300], [200, 5000]]) {
+    const { bounds: f } = at(100, y, 900, 600, height);
+    assert.ok(f.y >= area.y && f.y + f.height <= area.y + area.height, `${y} ${height}: ${JSON.stringify(f)}`);
+  }
+});
+
 test('a centred list fits its rows and any display', () => {
   const rows = rowsOf(Array.from({ length: 30 }, (_, i) => win(String(i), 'Code', String(i))), [SCREENS[0]], '1');
   assert.equal(cardHeight('switch', rows), SIZE.pad * 2 + 14 * SIZE.tall);
   assert.equal(cardHeight('edge', rows), SIZE.pad * 2 + 30 * SIZE.row);
+  assert.equal(cardHeight('edge', rows, [], [], true), SIZE.find + SIZE.pad * 2 + 30 * SIZE.row);
+  assert.equal(cardHeight('edge', rows.slice(0, 3), [], [{ id: 't' }], true, true, true), SIZE.find + SIZE.pad * 2 + 3 * SIZE.row, 'what is found: neither headings nor workspaces');
   assert.equal(cardHeight('switch', []), SIZE.message);
   const f = place('switch', 'left', cardHeight('switch', rows.slice(0, 5)), SCREENS[0].visible_frame);
   assert.equal(f.x + f.width / 2, 500);

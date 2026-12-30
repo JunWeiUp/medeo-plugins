@@ -3,13 +3,14 @@
   "name": "Window Switcher",
   "description": "See the windows of every app at the side of the screen, and switch to exactly the one you want: rest the pointer at the edge, hold ⌥Tab (Alt+` on Windows), or search in the launcher.",
   "icon": "icon.svg",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api_version": 1,
   "engines": {
-    "medeo": ">=0.1.89"
+    "medeo": ">=0.1.91"
   },
   "platforms": [
-    "macos"
+    "macos",
+    "windows"
   ],
   "worker": "worker.js",
   "permissions": [
@@ -26,6 +27,14 @@
     {
       "id": "window-switcher.open",
       "title": "Show All Windows"
+    },
+    {
+      "id": "window-switcher.save-workspace",
+      "title": "Save Windows as a Workspace"
+    },
+    {
+      "id": "window-switcher.sync",
+      "title": "Same Containers on Every Device"
     }
   ],
   "contributes": {
@@ -63,7 +72,18 @@
             "off"
           ],
           "title": "Keys for containers",
-          "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken."
+          "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken. If another app reacts to the same keys, choose Control + Option (Alt)."
+        },
+        "hide": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "minimize",
+            "off"
+          ],
+          "title": "Other windows when a workspace is shown",
+          "description": "Where Medeo can hide windows. They come back when you click them, and always when Medeo ends."
         }
       }
     },
@@ -79,6 +99,24 @@
             "window",
             "switch",
             "tab"
+          ]
+        },
+        {
+          "command": "window-switcher.save-workspace",
+          "subtitle": "A container for each app, brought to the front together",
+          "keywords": [
+            "workspace",
+            "layout",
+            "container"
+          ]
+        },
+        {
+          "command": "window-switcher.sync",
+          "subtitle": "Containers and workspaces go along with your Medeo account",
+          "keywords": [
+            "sync",
+            "device",
+            "container"
           ]
         }
       ]
