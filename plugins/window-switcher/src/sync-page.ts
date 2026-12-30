@@ -1,6 +1,6 @@
 // The window to use the same containers on every device. It is a window of its own: Medeo asks over the window that turned it on,
 // and the panel goes when it loses the keyboard. It draws what the worker sends.
-import { capabilities, channel, i18n } from '@one2x/medeo-plugin-sdk';
+import { appWindows, capabilities, channel, i18n } from '@one2x/medeo-plugin-sdk';
 import type { FromPage, FromWorker, Synced } from './protocol.ts';
 
 const root = document.getElementById('sync')!, send = (message: FromPage) => { void channel.post(message); };
@@ -37,8 +37,19 @@ function draw(): void {
     ...(enabled ? [button(tr('sync.turn_off'), 'sync-off', '', () => void turn(false))] : is === 'signed_out' ? [] : [button(tr('sync.turn_on'), 'sync-on', 'primary', () => void turn(true))]),
   ];
   root.replaceChildren(el('p', '', tr('sync.what')), el('p', '', tr('sync.stays')), word, ...buttons);
+  fit();
 }
+/** The window is as high as what it says, in whatever language. It stays on the display. */
+function fit(): void {
+  const height = Math.ceil(root.getBoundingClientRect().height) + window.outerHeight - window.innerHeight;
+  if (!now || !Object.keys(strings).length || Math.abs(height - window.outerHeight) < 2) return;
+  const { availTop = 0 } = screen as Screen & { availTop?: number }, bottom = availTop + screen.availHeight;
+  const y = Math.max(availTop, Math.min(window.screenY, bottom - height));
+  void appWindows.setBounds('sync', { x: window.screenX, y, width: window.outerWidth, height: Math.min(height, screen.availHeight) }).catch(() => {});
+}
+// The font may come later, and the user may make the window wider.
+new ResizeObserver(fit).observe(root);
 channel.onMessage<FromWorker>(m => { if (m?.type === 'sync') { now = m; draw(); } });
-const load = async () => { strings = await i18n.catalog(); draw(); };
+const load = async () => { strings = await i18n.catalog(); document.title = tr('sync.title'); draw(); };
 i18n.onDidChangeLocale(() => void load().catch(() => {}));
 void load().catch(() => {}).finally(() => send({ type: 'hello-sync' }));

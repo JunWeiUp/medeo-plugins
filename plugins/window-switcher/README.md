@@ -30,7 +30,9 @@ A container is a fixed place with a number from 1 to 9 that windows go into by t
 - **Change:** ⋯ after the container's name renames it, gives it another number, removes a rule or the container. The others keep their numbers.
 - A window is in one container at most. A rule with a title comes before one for the whole app, and a window you moved by hand stays there until it closes.
 
-Only numbers that have a container are taken. A key that another app already has is crossed out.
+Only numbers that have a container are taken. A key that is taken already is crossed out: on Windows whichever program has it, on macOS only when Medeo itself or another plugin does.
+
+**Another app reacts to the same keys?** macOS does not say that another app uses them, so both do what they do: ⌃2 goes to container 2 and also takes a screenshot, for example. Set Keys for containers to ⌃⌥ with the number in the plugin's settings. The same goes for the shortcut of a workspace: give it another one.
 
 ### One app, two systems
 
@@ -56,7 +58,7 @@ With a workspace the list has two more places: In no container, and Set aside, f
 
 - **Every set of displays has its own places.** Plug one in or out, and the windows go where they belong with these. A set you have not arranged yet gets a suggestion; change it once and it is kept. Locking and unlocking moves nothing.
 - **After a restart** of an app or of Medeo, windows go back to their containers and places, also those you put somewhere by hand. One that cannot be told from another is not moved: it is listed in no container until you put it somewhere once.
-- **Changed your mind?** At the top of the list: Undo takes back the last move as a whole, Show all, As before (every window back to where it was before anything was arranged, also after a restart), and Pause.
+- **Changed your mind?** At the top of the list: Undo takes back the last move as a whole, Show all, As before (every window back to where it was before anything was arranged, also after a restart), and Pause. Show all and As before leave the workspace: apps you open again and displays you plug in put nothing in place after that, until you go to a workspace again.
 - **An app you want to keep for yourself:** tick Never move or hide under ⋯ on its window.
 
 ### Open with files and addresses

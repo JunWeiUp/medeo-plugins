@@ -14,3 +14,6 @@ p { margin: 0; color: var(--color-surface-on-surface-variant); }
 button.drop { flex: none; width: 24px; min-height: 24px; height: 24px; margin: 0; padding: 0; border: 0; background: none; color: var(--color-surface-on-surface-variant); font-size: 16px; line-height: 1; }
 .note { min-height: 20px; }
 .note:not(:empty) { color: var(--color-surface-on-surface); }
+/* The window about the other devices is as high as this (src/sync-page.ts); only on a very small display it scrolls. */
+#sync { height: auto; }
+body:has(#sync) { overflow: hidden auto; }

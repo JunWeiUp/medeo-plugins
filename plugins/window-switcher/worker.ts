@@ -818,7 +818,7 @@ async function openSync(): Promise<void> {
   if (!syncing.on()) { void tell(await i18n.t('sync.unavailable')).catch(() => {}); return; }
   edits = edits.then(syncNow);
   await edits;
-  await appWindows.open({ id: SYNC, entry: 'ui/sync.html', title: await i18n.t('sync.title'), width: 440, height: 400 });
+  await appWindows.open({ id: SYNC, entry: 'ui/sync.html', title: await i18n.t('sync.title'), width: 440, height: 290 });
 }
 const showSync = async () => { if (syncing.on()) await post({ type: 'sync', ...syncing.state() }); };
 

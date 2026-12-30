@@ -72,7 +72,7 @@
             "off"
           ],
           "title": "Keys for containers",
-          "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken."
+          "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken. If another app reacts to the same keys, choose Control + Option (Alt)."
         },
         "hide": {
           "type": "string",

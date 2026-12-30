@@ -28,7 +28,7 @@ async function pick(kind: Target['kind']): Promise<void> {
 function draw(): void {
   if (!now) return;
   const { container, name, app, items } = now, full = items.length >= MOST;
-  document.title = name;
+  document.title = `${tr('target.title')} · ${name}`;
   const list = el('div', 'items');
   for (const { kind, name, target } of items) {
     const line = el('div', 'item'), text = el('span', 't', name), drop = button('×', 'target-drop', () => send({ type: 'target-drop', container, target }), 'drop');
@@ -53,6 +53,6 @@ channel.onMessage<FromWorker>(m => {
   now = m; note = m.note ? tr(m.note) : '';
   draw();
 });
-const load = async () => { strings = await i18n.catalog(); draw(); };
+const load = async () => { strings = await i18n.catalog(); document.title = tr('target.title'); draw(); };
 i18n.onDidChangeLocale(() => void load().catch(() => {}));
 void load().catch(() => {}).finally(() => send({ type: 'hello-targets' }));
