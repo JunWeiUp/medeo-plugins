@@ -33,6 +33,8 @@ const CLICK_MS = 500;
 const SWITCH_MS = 400;
 /** Windows that change while nobody looks at the panel are looked at so much later, and what was learned is stored. */
 const LOOK_MS = 300, KEEP_MS = 3000;
+/** How often to ask whether somebody has signed in: Medeo does not tell a plugin that asked before anybody was. */
+const SIGNED_OUT_MS = 30_000;
 /** Where the containers are stored, and the ids of their keys: `slot-1`; for a workspace `ws-` and its id. */
 const STORE = 'containers', SLOT = 'slot-', SPACE = 'ws-';
 const wait = <T>(job: Promise<{ id: string; status: string }>) => job.then(j => operations.wait<T>(j));
@@ -786,7 +788,7 @@ function fromTargets(m: Extract<FromPage, { type: `target-${string}` | 'hello-ta
 const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 
 // ---------------------------------------------------------------- the same on every device
-let syncAt: ReturnType<typeof setTimeout> | undefined;
+let syncAt: ReturnType<typeof setTimeout> | undefined, askAgain: ReturnType<typeof setTimeout> | undefined;
 /** Brings this computer and the account together, a moment after something changed here or there. */
 function syncSoon(ms = 300): void {
   if (!syncing.on() || stopped || syncAt) return;
@@ -797,6 +799,8 @@ async function syncNow(): Promise<void> {
   const { status } = syncing.state();
   // Nothing is lost: the next change, or Medeo's next word, tries again.
   try { await syncing.round(); } catch (error) { console.warn('sync', code(error)); }
+  clearTimeout(askAgain);
+  if (!stopped && syncing.state().status === 'signed_out') askAgain = setTimeout(() => syncSoon(0), SIGNED_OUT_MS);
   await showSync().catch(() => {});
   if (status !== syncing.state().status) await redrawList().catch(() => {});
 }
@@ -1044,5 +1048,5 @@ export const { activate, deactivate } = definePlugin({
       },
     }));
   },
-  deactivate() { stopped = true; view = undefined; for (const timer of [looking, keeping, syncAt]) clearTimeout(timer); },
+  deactivate() { stopped = true; view = undefined; for (const timer of [looking, keeping, syncAt, askAgain]) clearTimeout(timer); },
 });

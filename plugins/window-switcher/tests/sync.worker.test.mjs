@@ -39,6 +39,22 @@ test('off: the containers stay here, and a change is not sent', async () => {
   });
 });
 
+test('nobody is signed in when the plugin starts: once somebody is, it goes on by itself, without a word from Medeo', async t => {
+  const wait = globalThis.setTimeout, waits = [];
+  t.mock.method(globalThis, 'setTimeout', (run, ms, ...more) => { if (ms === 30_000) waits.push(ms); return wait(run, ms === 30_000 ? 60 : ms, ...more); });
+  await desktop({ account: account({ 'c-r': theirs(2, 'Code') }, { enabled: false, status: 'signed_out', last_synced_at: null }), storage: { containers: v1(box(1, 'Chrome')) } }, async desk => {
+    await until(() => waits.length > 1, 'it to ask again');
+    assert.equal(desk.count('storage.sync_list'), 0);
+    Object.assign(desk.account.state, { enabled: true, status: 'up_to_date', last_synced_at: 5 });
+    await synced(desk, 'c-c1');
+    await later(async () => (await names(desk)).join() === '1 Chrome,2 Code', 'both here');
+    await sleep(400);
+    const asked = waits.length;
+    await sleep(200);
+    assert.equal(waits.length, asked, 'signed in, Medeo says when there is something');
+  });
+});
+
 test('what is here goes to the account, what is there comes, with its key, and is stored as an older plugin reads it', async () => {
   await desktop({ account: account({ 'c-r': theirs(2, 'Code', { role: 'main', capacity: 2 }), 'w-w': { name: 'Work', containers: ['r', 'c1'], order: 0, mac: 'Control+Alt+1' } }), storage: { containers: v1(box(1, 'Chrome')) } }, async desk => {
     await synced(desk, 'c-c1');
