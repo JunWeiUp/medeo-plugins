@@ -70,7 +70,7 @@
   "error.os_permission_denied": "Accessibility was turned off for Medeo",
   "error.resource_missing": "This window is already closed",
   "error.window_not_focused": "The system did not bring this window forward. Try again",
-  "find.hint": "App or window title",
+  "find.hint": "Search windows and apps",
   "find.none": "No window matches",
   "launcher.switch": "Switch to Window",
   "launcher.window-switcher.open.subtitle": "Every open window, most recent first",

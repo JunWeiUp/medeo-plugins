@@ -42,6 +42,8 @@ export interface Show {
   edit?: Edit;
   /** The side panel beside a window: it has the keyboard, and stays until a window is chosen, Esc, or a click elsewhere. */
   stays?: boolean;
+  /** The side panel after a click on its field: the same, with the keyboard in the field. */
+  finding?: boolean;
 }
 /** What the window for files and addresses shows. `app`: what they are opened with; `note`: why the last thing was not taken. */
 export interface Attached { type: 'targets'; container: string; name: string; app: string; items: Item[]; note?: string }
@@ -51,7 +53,7 @@ export type FromWorker =
   | Attached
   | Synced
   | Show
-  | { type: 'rows'; session: number; rows: Row[]; selected: string | null; tools?: Tools }
+  | { type: 'rows'; session: number; rows: Row[]; selected: string | null; query: string; tools?: Tools }
   | { type: 'select'; session: number; selected: string | null }
   /** `slide`: play the way out before the window is hidden. */
   | { type: 'close'; session: number; slide: boolean }
@@ -62,6 +64,8 @@ export type FromPage =
   | { type: 'leave'; session: number }
   | { type: 'pick'; session: number; id: string }
   | { type: 'move'; session: number; by: number }
+  /** The field of the side panel was clicked. */
+  | { type: 'look'; session: number }
   /** All that is typed by now, to find a window. */
   | { type: 'find'; session: number; text: string }
   /** Return, or ⌥ let go. */

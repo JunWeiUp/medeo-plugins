@@ -555,3 +555,62 @@ test('beside a window without the permission, and with a place that makes no sen
     }
   });
 });
+
+test('the field of the side panel: a click gives it the keyboard, the panel stays and finds what is typed', async () => {
+  await desktop({ ...kept({ id: 'box', slot: 1, name: 'Work', rules: [{ app: 'Chrome', ids: ['id.Chrome'] }] }) }, async desk => {
+    desk.edge();
+    await until(() => desk.panel?.visible, 'the panel');
+    const before = desk.panel.bounds, titles = Object.fromEntries(desk.last('show').rows.map(r => [r.id, r.title]));
+    desk.say({ type: 'find', text: titles.b });
+    await sleep(20);
+    assert.equal(desk.last('rows'), undefined, 'without the click nothing is typed here');
+    desk.say({ type: 'look' });
+    await until(() => desk.panel.focusable, 'the keyboard');
+    assert.deepEqual([desk.last('show').finding, desk.last('show').stays, desk.last('show').selected, desk.panel.bounds], [true, false, null, before]);
+    desk.pointer = { x: 900, y: 500, modifiers: [] };
+    desk.say({ type: 'leave' });
+    await sleep(900);
+    assert.equal(desk.panel.visible, true, 'it stays while something is typed');
+    desk.say({ type: 'find', text: titles.b });
+    await until(() => desk.last('rows')?.query, 'what it finds');
+    assert.deepEqual([desk.last('rows').rows.map(r => r.id), desk.last('rows').selected], [['b'], 'b']);
+    await until(() => desk.panel.bounds.height < before.height, 'the panel to be as long as what is found');
+    assert.equal(desk.panel.bounds.y, before.y, 'the field stays where it is');
+    desk.say({ type: 'find', text: '' });
+    await until(() => desk.last('rows').query === '', 'everything again');
+    assert.deepEqual([desk.last('rows').rows.length, desk.last('rows').selected], [3, null]);
+    await until(() => desk.panel.bounds.height === before.height, 'the panel to be as long as before');
+    desk.say({ type: 'find', text: titles.b });
+    desk.say({ type: 'commit' });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['b'], false]);
+    // The next time it slides out as ever: without the keyboard, and gone with the pointer.
+    desk.pointer = { x: 20, y: 90, modifiers: [] };
+    desk.edge();
+    await until(() => desk.panel.visible, 'the panel again');
+    assert.deepEqual([desk.panel.focusable, desk.last('show').finding, desk.last('show').query], [false, false, '']);
+  });
+});
+
+test('the side panel with its field has the keys of a list: arrows, Return on nothing, Esc, and a form in between', async () => {
+  await desktop({}, async desk => {
+    desk.edge();
+    await until(() => desk.panel?.visible, 'the panel');
+    desk.say({ type: 'look' });
+    await until(() => desk.panel.focusable, 'the keyboard');
+    const chosen = [];
+    for (const by of [-1, 1, 1]) { desk.say({ type: 'move', by }); await sleep(5); chosen.push(desk.last('select').selected); }
+    assert.deepEqual(chosen, ['b', 'a', 'c'], 'as the lines are drawn: up from the field is the last one');
+    const title = desk.last('show').rows.find(r => r.id === 'c').title;
+    desk.say({ type: 'find', text: title });
+    await until(() => desk.last('rows')?.query, 'what it finds');
+    desk.say({ type: 'edit', window: 'c' });
+    await until(() => desk.last('show').edit, 'the form');
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    assert.deepEqual([desk.last('show').query, desk.last('show').finding, desk.last('show').rows.map(r => r.id), desk.panel.focusable], [title, true, ['c'], true]);
+    desk.say({ type: 'cancel' });
+    await until(() => !desk.panel.visible, 'the panel to go');
+    assert.deepEqual(desk.activated(), []);
+  });
+});

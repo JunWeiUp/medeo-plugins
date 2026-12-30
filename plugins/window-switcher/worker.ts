@@ -57,7 +57,11 @@ interface View {
   from?: string;
   /** The window a command asked the side panel to be beside. */
   beside?: WindowFrame;
+  /** The field at the top of the side panel was clicked: the panel has the keyboard and stays, as beside a window. */
+  finding?: boolean;
 }
+/** The side panel, when keys choose in it. */
+const keyed = (v: View) => !!v.beside || !!v.finding;
 let view: View | undefined, sessions = 0, stopped = false;
 /** The last answer, or the question still under way: two who ask at once get the same list. */
 let list: Promise<DesktopWindows> | undefined, stale = true;
@@ -137,7 +141,7 @@ function drawn(v: View, windows = v.windows): Row[] {
 /** The windows in the order the keys go through them. */
 function inOrder(v: View): DesktopWindow[] {
   if (v.query) return v.found;
-  if (!v.beside) return v.windows;
+  if (!keyed(v)) return v.windows;
   const at = new Map(v.windows.map(w => [w.id, w]));
   return sections(drawn(v), boxes(), tabs()).flatMap(s => s.rows.map(r => at.get(r.id)!));
 }
@@ -170,13 +174,13 @@ function message(v: View): Show {
   const side = v.mode === 'edge';
   return {
     type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: drawn(v, v.query ? v.found : v.windows), boxes: side ? boxes() : [], tabs: side ? tabs() : [], tools: tools(v), ...(side && syncing.on() ? { sync: syncing.state().status === 'needs_confirmation' ? 'asks' : 'ready' } : {}),
-    selected: selected(v)?.id ?? null, query: v.query, notice: v.notice, edit: form(v), stays: !!v.beside,
+    selected: selected(v)?.id ?? null, query: v.query, notice: v.notice, edit: form(v), stays: !!v.beside && !v.finding, finding: !!v.finding,
   };
 }
 function height(v: View): number {
   if (v.notice) return SIZE.note;
   const { rows, boxes, tabs, tools, edit, sync } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
-  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode === 'list' && rows.length > 0)), !!tools) + (sync === 'asks' && rows.length ? SIZE.tabs : 0);
+  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode !== 'switch' && rows.length > 0)), !!tools, !!v.query) + (sync === 'asks' && rows.length && !v.query ? SIZE.tabs : 0);
   if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0) + (attaching() ? SIZE.tall : 0) + (sync ? SIZE.tall : 0);
   if ('region' in edit) return SIZE.region + (edit.region.displays.length > 1 ? SIZE.row : 0);
   if ('workspace' in edit) return SIZE.workspace + lines(boxes.length);
@@ -186,7 +190,7 @@ function height(v: View): number {
 }
 /** At the side nothing is chosen, unless the panel has the keyboard and an arrow key was pressed (`index` 0 and up). */
 function selected(v: View): DesktopWindow | undefined {
-  if (v.mode === 'edge' && (!v.beside || v.index < 0)) return undefined;
+  if (v.mode === 'edge' && (!keyed(v) || v.index < 0)) return undefined;
   const windows = inOrder(v);
   return windows[wrap(v.index, windows.length)];
 }
@@ -205,8 +209,8 @@ async function resize(v: View): Promise<void> {
   v.bounds = v.mode === 'edge' || v.home !== undefined ? { ...next, y: v.bounds.y, height: Math.min(next.height, bottom - v.bounds.y) } : next;
   await appWindows.setBounds(PANEL, v.bounds).catch(() => {});
 }
-async function present(v: View): Promise<void> {
-  v.bounds = measure(v);
+async function present(v: View, bounds = measure(v)): Promise<void> {
+  v.bounds = bounds;
   // A loaded page draws it while still hidden; a new one asks with `hello`.
   await post(message(v));
   const title = await i18n.t('plugin.name');
@@ -215,7 +219,7 @@ async function present(v: View): Promise<void> {
     id: PANEL, entry: 'ui/panel.html', title, width: v.bounds.width, height: v.bounds.height, bounds: v.bounds,
     panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: true,
     // Sliding out under the pointer must not take the keyboard from the app the user types in.
-    focusable: (v.mode !== 'edge' || !!v.edit || !!v.beside) && !v.notice,
+    focusable: (v.mode !== 'edge' || !!v.edit || keyed(v)) && !v.notice,
   });
   if (!view) { void appWindows.hide(PANEL).catch(() => {}); return; }
   void loadIcons(v.windows).catch(() => {});
@@ -245,7 +249,7 @@ async function refresh(): Promise<void> {
   if (chosen) v.index = Math.max(0, inOrder(v).findIndex(w => w.id === chosen));
   if (state !== v.state) return present(v); // Accessibility was just allowed
   const { rows, selected: id } = message(v);
-  await post({ type: 'rows', session: v.session, rows, selected: id, tools: tools(v) });
+  await post({ type: 'rows', session: v.session, rows, selected: id, query: v.query, tools: tools(v) });
   if (before !== inOrder(v).length) await resize(v);
   void loadIcons(v.windows).catch(() => {});
 }
@@ -318,9 +322,9 @@ async function stayWhilePointed(v: View): Promise<void> {
   while (view === v) { await pause(700); await leaveIfAway(v); }
 }
 async function leaveIfAway(v: View): Promise<void> {
-  if (view !== v || v.mode !== 'edge' || !v.bounds || v.edit || v.beside) return;
+  if (view !== v || v.mode !== 'edge' || !v.bounds || v.edit || keyed(v)) return;
   const pointer = await pointerNow().catch(() => undefined);
-  if (view === v && !v.edit && v.bounds && pointer && !covers(v.bounds, pointer)) close(true);
+  if (view === v && !v.edit && !keyed(v) && v.bounds && pointer && !covers(v.bounds, pointer)) close(true);
 }
 
 // ---------------------------------------------------------------- ⌥Tab and the command
@@ -394,7 +398,7 @@ async function fill(v: View): Promise<boolean> {
   return true;
 }
 function move(v: View, by: number): void {
-  if (v.beside && v.index < 0 && by < 0) v.index = 0; // up from nowhere is the last one
+  if (v.mode === 'edge' && v.index < 0 && by < 0) v.index = 0; // up from nowhere is the last one
   const count = v.query ? v.found.length : v.windows.length;
   v.index = count ? wrap(v.index + by, count) : v.index + by;
   if (v.bounds) void post({ type: 'select', session: v.session, selected: selected(v)?.id ?? null });
@@ -436,9 +440,17 @@ function learn(text: string, window: DesktopWindow): void {
     learned = next;
   }).catch(error => console.warn('choices', code(error)));
 }
+/** The field of the side panel was clicked. The panel stays where it is, under the pointer, and takes the keyboard. */
+async function lookFor(v: View): Promise<void> {
+  if (v.mode !== 'edge' || v.finding || v.notice || v.edit || v.state !== 'ready') return;
+  course++;
+  v.finding = true; v.index = -1;
+  void print(v.recent).catch(() => {});
+  await present(v, v.bounds);
+}
 /** All that is typed by now. It is done at once: ⌥ let go right after a letter goes by what that letter finds. */
 function find(v: View, typed: string): void {
-  if (v.mode === 'edge' || v.notice || v.edit || v.state !== 'ready') return;
+  if ((v.mode === 'edge' && !v.finding) || v.notice || v.edit || v.state !== 'ready') return;
   const text = typed.trim() ? typed.slice(0, 200) : '';
   v.home ??= v.index;
   v.query = text;
@@ -446,7 +458,7 @@ function find(v: View, typed: string): void {
   v.index = text ? 0 : v.home;
   if (!v.bounds) return;
   const { rows, selected: id } = message(v);
-  void post({ type: 'rows', session: v.session, rows, selected: id });
+  void post({ type: 'rows', session: v.session, rows, selected: id, query: v.query, tools: tools(v) });
   void resize(v);
 }
 
@@ -708,7 +720,7 @@ async function turn(v: View, edit: View['edit']): Promise<void> {
   const back = v.edit && !edit;
   if (edit && !v.edit) v.from = v.windows.find(w => w.focused)?.id;
   v.edit = edit; v.stubborn = undefined;
-  if (now) { v.windows = keepOrder(v.windows.map(w => w.id), now.windows); v.recent = now.windows; }
+  if (now) { v.windows = keepOrder(v.windows.map(w => w.id), now.windows); v.recent = now.windows; if (v.query) v.found = look(v.recent, v.query); }
   if (pointer) v.pointerY = pointer.y;
   await present(v);
   // macOS gives the keyboard back by itself. On Windows no window at all has it once the panel lets go.
@@ -962,6 +974,7 @@ export const { activate, deactivate } = definePlugin({
           if (picked) void go(m.id, v);
           break;
         }
+        case 'look': void lookFor(v).catch(failed); break;
         case 'find': find(v, String(m.text ?? '')); break;
         case 'move': move(v, m.by); break;
         case 'commit': void commit(v); break;

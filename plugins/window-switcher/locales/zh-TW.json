@@ -70,7 +70,7 @@
   "error.os_permission_denied": "Medeo 的「輔助使用」權限已被關閉",
   "error.resource_missing": "這個視窗已經關閉",
   "error.window_not_focused": "系統沒有把這個視窗帶到前面，請再試一次",
-  "find.hint": "輸入應用程式或視窗標題",
+  "find.hint": "搜尋視窗或應用程式",
   "find.none": "沒有符合的視窗",
   "launcher.switch": "切換到此視窗",
   "launcher.window-switcher.open.subtitle": "所有開啟的視窗，最近用過的在前",

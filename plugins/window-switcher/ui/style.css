@@ -22,13 +22,13 @@ html, body { height: 100%; background: transparent; color: var(--text); overflow
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 
 .row { display: flex; align-items: center; gap: var(--space-s2); height: 32px; padding: 0 var(--space-s2); border-radius: var(--shape-radius-8); }
-[data-mode=edge] .group + .group { margin-top: var(--space-s1); }
+[data-mode=edge] .group[role=list] + .group { margin-top: var(--space-s1); }
 [data-mode=switch] .row, [data-mode=list] .row { height: 36px; }
 .row.current { background: var(--now); }
 .row:hover, .row.sel { background: var(--sel); }
 .row:focus { outline: none; } /* it is .sel then */
 /* Where a row is chosen with the keys, pointing at another one must not look like choosing it. */
-[data-mode=switch] .row:hover:not(.sel), [data-mode=list] .row:hover:not(.sel) { background: var(--now); }
+[data-mode=switch] .row:hover:not(.sel), [data-mode=list] .row:hover:not(.sel), .finding .row:hover:not(.sel) { background: var(--now); }
 .ic { flex: none; width: 20px; height: 20px; border-radius: var(--shape-radius-4); }
 .ic img { display: block; width: 100%; height: 100%; }
 .ic.none { background: var(--now); }

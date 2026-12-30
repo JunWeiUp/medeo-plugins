@@ -70,7 +70,7 @@
   "error.os_permission_denied": "Medeo 的「辅助功能」权限已被关闭",
   "error.resource_missing": "这个窗口已经关闭",
   "error.window_not_focused": "系统没有把这个窗口带到前面，请再试一次",
-  "find.hint": "输入应用或窗口标题",
+  "find.hint": "搜索窗口或应用",
   "find.none": "没有匹配的窗口",
   "launcher.switch": "切换到此窗口",
   "launcher.window-switcher.open.subtitle": "所有打开的窗口，最近用过的在前",

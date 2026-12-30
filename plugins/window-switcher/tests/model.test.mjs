@@ -85,6 +85,8 @@ test('a centred list fits its rows and any display', () => {
   const rows = rowsOf(Array.from({ length: 30 }, (_, i) => win(String(i), 'Code', String(i))), [SCREENS[0]], '1');
   assert.equal(cardHeight('switch', rows), SIZE.pad * 2 + 14 * SIZE.tall);
   assert.equal(cardHeight('edge', rows), SIZE.pad * 2 + 30 * SIZE.row);
+  assert.equal(cardHeight('edge', rows, [], [], true), SIZE.find + SIZE.pad * 2 + 30 * SIZE.row);
+  assert.equal(cardHeight('edge', rows.slice(0, 3), [], [{ id: 't' }], true, true, true), SIZE.find + SIZE.pad * 2 + 3 * SIZE.row, 'what is found: neither headings nor workspaces');
   assert.equal(cardHeight('switch', []), SIZE.message);
   const f = place('switch', 'left', cardHeight('switch', rows.slice(0, 5)), SCREENS[0].visible_frame);
   assert.equal(f.x + f.width / 2, 500);

@@ -39,7 +39,7 @@ function line(row: Row, first: boolean): HTMLElement {
   const e = el('div', 'row'), state = mark(row);
   e.id = `w-${row.id}`; e.dataset.id = row.id; e.dataset.testid = 'window-switcher.row';
   // An option hides what is inside it from assistive technology, and at the side a row has a button.
-  e.setAttribute('role', view?.mode === 'edge' ? 'listitem' : 'option');
+  e.setAttribute('role', view && !chosen(view) ? 'listitem' : 'option');
   if (view?.stays) e.tabIndex = -1;
   e.classList.toggle('current', row.current); e.classList.toggle('away', row.state !== ''); e.classList.toggle('behind', !!row.behind);
   e.append(first ? icon(row) : el('span', 'ic'), el('span', 't', row.title));
@@ -355,38 +355,39 @@ function message(title: string, detail = '', action?: { label: string; run: () =
   }
   return box;
 }
+/** One line under the other, of which the keys choose one; otherwise the side panel with all it has. */
+const chosen = (v: Show) => v.mode !== 'edge' || !!v.query;
 function draw(): void {
   const v = view;
   if (!v) return;
-  root.dataset.mode = v.mode; root.dataset.side = v.side; root.classList.toggle('form', !!v.edit);
+  root.dataset.mode = v.mode; root.dataset.side = v.side; root.classList.toggle('form', !!v.edit); root.classList.toggle('finding', !!v.finding);
   for (const name of ['role', 'aria-label', 'aria-activedescendant']) list.removeAttribute(name);
   field.removeAttribute('aria-activedescendant');
   flush = () => {}; record = undefined;
-  // In the list that stays the field is there from the start; while ⌥ is held it comes with the first letter.
+  // The field is there from the start; only while ⌥ is held it comes with the first letter.
   const typed = !!field.value;
-  field.hidden = !!v.notice || !!v.edit || v.state !== 'ready' || !(v.mode === 'list' ? typed || v.rows.length : v.mode === 'switch' && typed);
-  if (v.mode === 'list' && !field.hidden) field.focus();
+  field.hidden = !!v.notice || !!v.edit || v.state !== 'ready' || !(typed || (v.mode !== 'switch' && v.rows.length));
+  if (writes(v) && !field.hidden) field.focus();
   const content = v.edit && !v.notice ? form(v, v.edit) : undefined;
   if (content) list.replaceChildren(...content);
   else if (v.notice) list.replaceChildren(message(v.notice));
   else if (v.state === 'denied') list.replaceChildren(message(tr('denied.title'), tr('denied.detail'), { label: tr('denied.allow'), run: async () => operations.wait(await windowManagement.request()) }));
   else if (!v.rows.length) list.replaceChildren(message(tr(v.state !== 'ready' ? 'starting' : typed ? 'find.none' : 'empty')));
   else {
-    const top = list.scrollTop, parts: Section[] = v.mode === 'edge' ? sections(v.rows, v.boxes, v.tabs) : v.rows.map(r => ({ rows: [r] }));
-    if (v.mode !== 'edge') list.setAttribute('role', 'listbox');
+    const top = list.scrollTop, side = !chosen(v), parts: Section[] = side ? sections(v.rows, v.boxes, v.tabs) : v.rows.map(r => ({ rows: [r] }));
+    if (!side) list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', tr('plugin.name'));
-    list.replaceChildren(...(v.mode === 'edge' && v.tabs.length ? [strip(v.tabs)] : []), ...(v.tools ? [toolbar(v.tools)] : []), ...(v.sync === 'asks' ? [asking()] : []), ...parts.map(({ box, place: name, rows }) => {
+    list.replaceChildren(...(side && v.tabs.length ? [strip(v.tabs)] : []), ...(side && v.tools ? [toolbar(v.tools)] : []), ...(side && v.sync === 'asks' ? [asking()] : []), ...parts.map(({ box, place: name, rows }) => {
       const group = el('div', 'group');
-      group.setAttribute('role', v.mode === 'edge' ? 'list' : 'presentation');
-      if (v.mode === 'edge') group.setAttribute('aria-label', box?.name ?? (name ? tr(`workspace.${name}`) : rows[0].app));
+      group.setAttribute('role', side ? 'list' : 'presentation');
+      if (side) group.setAttribute('aria-label', box?.name ?? (name ? tr(`workspace.${name}`) : rows[0].app));
       if (box) group.append(head(box)); else if (name) group.append(place(name));
       // In a container apps mix: each row says whose it is, unless the one above is of the same app.
       group.append(...rows.map((row, i) => line(row, i === 0 || rows[i - 1].appId !== row.appId)));
       return group;
     }));
     list.scrollTop = top;
-    if (v.mode !== 'edge') choose(v.selected);
-    else if (v.stays) choose(v.selected);
+    if (!side || v.stays || v.finding) choose(v.selected);
   }
 }
 function choose(id: string | null): void {
@@ -414,7 +415,7 @@ channel.onMessage<FromWorker>(m => {
       draw(); enter();
       break;
     }
-    case 'rows': if (view?.session === m.session) { view = { ...view, rows: m.rows, selected: m.selected, tools: m.tools }; draw(); } break;
+    case 'rows': if (view?.session === m.session) { view = { ...view, rows: m.rows, selected: m.selected, query: m.query, tools: m.tools }; draw(); } break;
     case 'select': if (view?.session === m.session) { view = { ...view, selected: m.selected }; choose(m.selected); } break;
     case 'close':
       if (view?.session !== m.session) break;
@@ -442,7 +443,10 @@ window.addEventListener('contextmenu', event => {
 const find = () => { if (view) send({ type: 'find', session: view.session, text: field.value }); };
 field.addEventListener('input', event => { if (!(event as InputEvent).isComposing) find(); });
 field.addEventListener('compositionend', find);
-window.addEventListener('focus', () => { if (view?.mode === 'list' && !field.hidden) field.focus(); });
+/** The letters go into the field by themselves. At the side only after a click on it: until then the app in use has the keyboard. */
+const writes = (v: Show) => v.mode === 'list' || !!v.finding;
+field.addEventListener('pointerdown', () => { if (view?.mode === 'edge' && !view.finding) change({ type: 'look' }); });
+window.addEventListener('focus', () => { if (view && writes(view) && !field.hidden) field.focus(); });
 window.addEventListener('keydown', event => {
   if (!view) return;
   if (record) {
@@ -456,9 +460,9 @@ window.addEventListener('keydown', event => {
   const session = view.session, what = act(event, view.mode === 'switch' ? 'switch' : 'list');
   if (what === 'cancel') send({ type: 'cancel', session });
   // Return on the button of a message is the button's.
-  else if (what === 'commit') { if (view.rows.length && (!view.stays || view.selected)) send({ type: 'commit', session }); }
+  else if (what === 'commit') { if (view.rows.length && (!(view.stays || view.finding) || view.selected)) send({ type: 'commit', session }); }
   else if (typeof what === 'object' && 'move' in what) { event.preventDefault(); send({ type: 'move', session, by: what.move }); }
-  else if (what && view.mode !== 'edge' && view.state === 'ready' && !view.notice) {
+  else if (what && (view.mode !== 'edge' || view.finding) && view.state === 'ready' && !view.notice) {
     event.preventDefault();
     field.value = what === 'erase' ? [...field.value].slice(0, -1).join('') : field.value + what.text;
     find();
@@ -466,7 +470,7 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('keyup', event => { if (event.key === 'Alt' && view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
 // A click elsewhere: Medeo hides the window, the worker has to know.
-window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit || view.stays)) { flush(); send({ type: 'cancel', session: view.session }); } });
+window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit || view.stays || view.finding)) { flush(); send({ type: 'cancel', session: view.session }); } });
 
 const load = async () => { strings = await i18n.catalog(); document.title = tr('plugin.name'); field.placeholder = tr('find.hint'); field.setAttribute('aria-label', field.placeholder); draw(); };
 i18n.onDidChangeLocale(() => void load().catch(() => {}));

@@ -90,13 +90,14 @@ export function keepOrder(shown: string[], windows: DesktopWindow[]): DesktopWin
 }
 export const wrap = (index: number, count: number) => count ? ((index % count) + count) % count : 0;
 
-/** The height the card needs for its content. */
-export function cardHeight(mode: Mode, rows: Row[], boxes: Box[] = [], tabs: Tab[] = [], find = false, tools = false): number {
+/** The height the card needs for its content. `find`: with the field; `found`: only what was found, one under the other. */
+export function cardHeight(mode: Mode, rows: Row[], boxes: Box[] = [], tabs: Tab[] = [], find = false, tools = false, found = false): number {
   const top = find ? SIZE.find : 0;
   if (!rows.length) return find ? top + SIZE.pad * 2 + SIZE.note : SIZE.message;
   if (mode !== 'edge') return top + SIZE.pad * 2 + Math.min(rows.length, CENTER_ROWS) * SIZE.tall;
+  if (found) return top + SIZE.pad * 2 + rows.length * SIZE.row;
   const parts = sections(rows, boxes, tabs);
-  return SIZE.pad * 2 + (tabs.length ? SIZE.tabs : 0) + (tools ? SIZE.tabs : 0) + rows.length * SIZE.row + parts.filter(p => p.box || p.place).length * SIZE.head + (parts.length - 1) * SIZE.gap;
+  return top + SIZE.pad * 2 + (tabs.length ? SIZE.tabs : 0) + (tools ? SIZE.tabs : 0) + rows.length * SIZE.row + parts.filter(p => p.box || p.place).length * SIZE.head + (parts.length - 1) * SIZE.gap;
 }
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 /** The panel window: the card plus a transparent margin for its shadow. */

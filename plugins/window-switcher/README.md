@@ -2,16 +2,15 @@
 
 See the windows of every app at the side of the screen, and switch to exactly the one you want — not just to its app.
 
-## Four ways in
+## Three ways in
 
 - **The edge of the screen.** Rest the pointer at the left side of any display and the list slides out, grouped by app. Click a window to bring it forward; move away and the list is gone. It never takes the keyboard from the app you are typing in.
-- **Beside the Medeo window.** With tabs in Medeo's main window, a button on the tab bar opens the same panel at the right edge of that window. It stays until you choose a window, press Esc, or click elsewhere; the arrow keys and Return work too.
 - **⌥Tab, on Windows Alt+`** (the key above Tab)**.** Hold ⌥ or Alt and press the other key to go through the windows, most recent first; Shift goes back, the arrow keys work too. The list opens on the display the pointer is on. Let go to switch, Esc to stay. A quick tap goes straight back to the window before this one.
 - **The launcher.** Type part of a title or an app's name to find a window, or `windows` to see them all.
 
 ## Find a window by typing
 
-Type while you hold ⌥Tab, or in the list of Show All Windows. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
+Click the field at the top of the list at the side and type; the list then stays until you choose a window, press Esc, or click elsewhere. Or just type while you hold ⌥Tab, or in the list of Show All Windows. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
 
 ![Finding a window by typing](media/en/find.png)
 
