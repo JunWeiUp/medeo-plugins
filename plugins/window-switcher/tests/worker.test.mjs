@@ -34,7 +34,11 @@ async function desktop(options, run) {
     'windows.open': args => { desk.panel = { ...args, visible: true }; return { id: args.id }; },
     'windows.hide': () => { if (desk.panel) desk.panel.visible = false; return null; },
     'windows.setBounds': ({ bounds }) => { desk.panel.bounds = bounds; return null; },
-    'i18n.t': ({ key }) => key,
+    'i18n.t': ({ key, params }) => params?.app ? `${key} ${params.app}` : key,
+    // Not allowed unless a test has apps: as for whoever has not granted it, and on a system without it.
+    'applications.list': ({ refresh }) => { if (!desk.apps) throw new Error('permission_denied'); if (refresh && desk.appsLater) desk.apps = desk.appsLater; return { status: 'ready', error: null, incomplete: false, total: desk.apps.length, entries: desk.apps }; },
+    'applications.launch': ({ id }) => { desk.launched = { id: `job${id}`, status: 'running', error: null }; void Promise.resolve(desk.onLaunch?.(id)).then(() => { desk.launched = { ...desk.launched, status: 'completed' }; }, error => { desk.launched = { ...desk.launched, status: 'failed', error: error.message }; }); return { id: `job${id}`, status: 'running' }; },
+    'applications.state': () => ({ status: 'ready', error: null, launch: desk.launched ?? null }),
   };
   for (const [name, handler] of Object.entries(handlers)) handlers[name] = args => { desk.calls.push([name, args]); return handler(args); };
   await withFakeHost({ handlers, storage: { welcomed: true, ...options.storage }, config: { edge: true, side: 'left', shortcut: true, numbers: 'auto', ...options.config } }, async host => {
@@ -454,5 +458,83 @@ test('a change that cannot be stored does not pretend to have worked', async () 
       await until(() => desk.last('show').notice === 'container.failed', 'the reason');
     } finally { desk.host.api.invoke = invoke; }
     assert.deepEqual([(await stored(desk)).map(c => c.slot), desk.keys()], [[1], { 'slot-1': 'Control+1' }]);
+  });
+});
+
+// ---------------------------------------------------------------- opening the app of an empty container
+const CODE = { id: '7', title: 'Code', path: '/Applications/Code.app', bundle_id: 'id.Code' };
+const NOTES = [win('n', 'Notes', 'n', { focused: true })];
+const launches = desk => desk.calls.filter(([n]) => n === 'applications.launch').map(([, a]) => a.id);
+const notices = desk => desk.seen.filter(m => m.type === 'show' && m.notice).map(m => m.notice);
+
+test('the number of an empty container opens its app and goes to the window when it comes', async () => {
+  await desktop({ windows: NOTES, apps: [CODE], ...kept(box(2, 'Dev', 'Code')) }, async desk => {
+    desk.onLaunch = async () => { setTimeout(() => desk.changed([...NOTES, win('x', 'Code', 'new')]), 400); };
+    desk.tab('slot-2');
+    await until(() => desk.last('show')?.notice, 'the word that it is opening');
+    desk.tab('slot-2'); desk.tab('slot-2'); // impatient
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), launches(desk), notices(desk), desk.panel.visible], [['x'], ['7'], ['container.opening Code'], false]);
+  });
+});
+
+test('an app that comes forward by itself is left as it is, and its number works at once again', async () => {
+  await desktop({ windows: NOTES, apps: [CODE], ...kept(box(2, 'Dev', 'Code')) }, async desk => {
+    desk.onLaunch = async () => { desk.changed([win('x', 'Code', 'new', { focused: true }), { ...NOTES[0], focused: false }]); };
+    desk.tab('slot-2');
+    await until(() => launches(desk).length, 'the launch');
+    await sleep(400);
+    assert.deepEqual([desk.activated(), !!desk.panel?.visible], [[], false], 'and no notice is left behind');
+    desk.changed(NOTES);
+    desk.tab('slot-2');
+    await until(() => launches(desk).length === 2, 'opening it again');
+  });
+});
+
+test('who has gone elsewhere meanwhile is not called back', async () => {
+  await desktop({ windows: [...NOTES, win('c', 'Chrome', 'Mail')], apps: [CODE], ...kept(box(2, 'Dev', 'Code'), box(3, 'Web', 'Chrome')) }, async desk => {
+    desk.tab('slot-2');
+    await until(() => launches(desk).length, 'the launch');
+    desk.tab('slot-3');
+    await until(() => desk.activated().length, 'the other container');
+    desk.changed([win('c', 'Chrome', 'Mail', { focused: true }), win('x', 'Code', 'new')]);
+    await sleep(400);
+    assert.deepEqual(desk.activated(), ['c']);
+  });
+  // The same with the mouse: another window has the focus when the app is ready.
+  await desktop({ windows: [...NOTES, win('c', 'Chrome', 'Mail')], apps: [CODE], ...kept(box(2, 'Dev', 'Code')) }, async desk => {
+    desk.tab('slot-2');
+    await until(() => launches(desk).length, 'the launch');
+    desk.changed([win('c', 'Chrome', 'Mail', { focused: true }), win('x', 'Code', 'new')]);
+    await sleep(400);
+    assert.deepEqual(desk.activated(), []);
+  });
+});
+
+test('what went wrong with opening is said, and nothing is opened that would not help', async () => {
+  const run = (options, check) => desktop({ windows: NOTES, ...kept(box(2, 'Dev', 'Code')), ...options }, async desk => { desk.tab('slot-2'); await check(desk); });
+  await run({ apps: [] }, async desk => { await until(() => notices(desk).length, 'the reason'); assert.deepEqual([notices(desk), launches(desk)], [['container.not_installed Code'], []]); });
+  await run({ apps: [CODE], onLaunch: async () => { throw new Error('application_launch_failed'); } }, async desk => { await until(() => notices(desk).at(-1) === 'container.open_failed Code', 'the reason'); assert.deepEqual(launches(desk), ['7']); });
+  await run({ apps: undefined }, async desk => { await until(() => notices(desk).length, 'the reason'); assert.deepEqual(notices(desk), ['container.empty']); });
+  await run({ apps: [CODE], windows: [...NOTES, win('o', 'Code', 'other')], ...kept(box(2, 'Dev', 'Code', 'medeo')) }, async desk => { await until(() => notices(desk).length, 'the reason'); assert.deepEqual([notices(desk), launches(desk)], [['container.empty'], []]); });
+});
+
+test('an app that was updated since the list was read is found with a new list', async () => {
+  await desktop({ windows: NOTES, apps: [CODE], appsLater: [{ ...CODE, id: '8' }], ...kept(box(2, 'Dev', 'Code')) }, async desk => {
+    desk.onLaunch = async id => { if (id === '7') throw new Error('application_changed'); desk.changed([...NOTES, win('x', 'Code', 'new')]); };
+    desk.tab('slot-2');
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([launches(desk), desk.activated()], [['7', '8'], ['x']]);
+  });
+});
+
+test('an app that was removed since the list was read is said to be missing, though it was about to be opened', async () => {
+  await desktop({ windows: NOTES, apps: [CODE], appsLater: [], ...kept(box(2, 'Dev', 'Code')) }, async desk => {
+    desk.onLaunch = async () => { await sleep(150); throw new Error('application_changed'); };
+    desk.tab('slot-2');
+    await until(() => notices(desk).at(-1) === 'container.not_installed Code', 'the reason');
+    assert.deepEqual([notices(desk)[0], launches(desk)], ['container.opening Code', ['7']]);
+    await sleep(100);
+    assert.equal(desk.panel.visible, true, 'and it is there to be read');
   });
 });

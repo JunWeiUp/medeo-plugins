@@ -2,7 +2,7 @@
 // (Alt+` on Windows) and in the launcher, on Medeo's `window_management` capability. Medeo observes the windows and
 // brings exactly one of them forward; this plugin decides what is shown, where, and when it goes. Windows go into
 // numbered containers by themselves (src/containers.ts), and Control+1 to 9 (Alt on Windows) switches to them.
-import { appWindows, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
+import { appWindows, applications, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
 import type { DesktopWindow, DesktopWindows, ManagedScreen, PointerEdge, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import * as containers from './src/containers.ts';
 import { SIZE, cardHeight, covers, displayAt, keepOrder, place, rowsOf, search, wrap, type Box, type Mode, type Side } from './src/model.ts';
@@ -16,6 +16,8 @@ const KEYS = { next: `Alt+${KEY}`, previous: `Alt+Shift+${KEY}` };
 const REST_MS = 120, AWAY_MS = 260, SLIDE_MS = 150, NOTICE_MS = 2600;
 /** A switch is over long before this, unless its app hangs. */
 const SWITCH_MS = 400;
+/** How long an app that was opened may take to show its window. */
+const OPEN_MS = 15_000;
 /** Where the containers are stored, and the ids of their keys: `slot-1`. */
 const STORE = 'containers', SLOT = 'slot-';
 const wait = <T>(job: Promise<{ id: string; status: string }>) => job.then(j => operations.wait<T>(j));
@@ -95,12 +97,15 @@ async function present(v: View): Promise<void> {
   v.bounds = measure(v);
   // A loaded page draws it while still hidden; a new one asks with `hello`.
   await post(message(v));
+  const title = await i18n.t('plugin.name');
+  if (view !== v) return; // closed before it was there: opening it now would leave it behind
   await appWindows.open({
-    id: PANEL, entry: 'ui/panel.html', title: await i18n.t('plugin.name'), width: v.bounds.width, height: v.bounds.height, bounds: v.bounds,
+    id: PANEL, entry: 'ui/panel.html', title, width: v.bounds.width, height: v.bounds.height, bounds: v.bounds,
     panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: true,
     // Sliding out under the pointer must not take the keyboard from the app the user types in.
     focusable: (v.mode !== 'edge' || !!v.edit) && !v.notice,
   });
+  if (!view) { void appWindows.hide(PANEL).catch(() => {}); return; }
   void loadIcons(v.windows).catch(() => {});
   // Something changed while it was opening: the bell rang before there was a list to update.
   if (stale && view === v) void refresh().catch(() => {});
@@ -175,6 +180,7 @@ async function leaveIfAway(v: View): Promise<void> {
 // ---------------------------------------------------------------- ⌥Tab and the command
 /** ⌥Tab: the first press chooses the window before this one, each further press the next. */
 async function press(by: 1 | -1): Promise<void> {
+  course++;
   if (view?.mode === 'switch' && !view.notice) { move(view, by); return; }
   if (view) close();
   const v: View = view = { session: ++sessions, mode: 'switch', side: settings.side, state: 'starting', windows: [], index: by, screens: [] };
@@ -198,6 +204,7 @@ async function press(by: 1 | -1): Promise<void> {
 const holding = async () => (await pointerNow()).modifiers?.includes('Alt') ?? true;
 /** Opened by a command: it stays until a window is chosen, Esc, or a click elsewhere. */
 async function openList(): Promise<void> {
+  course++;
   if (view) close();
   const v: View = view = { session: ++sessions, mode: 'list', side: settings.side, state: 'starting', windows: [], index: 0, screens: [] };
   try {
@@ -226,18 +233,87 @@ function commit(v: View): Promise<void> | void {
 
 // ---------------------------------------------------------------- containers
 let jumps = Promise.resolve(), edits = Promise.resolve();
+/** Counts what the user does to get to a window. Whoever waits for one gives up when it moved on. */
+let course = 0;
+/** The container whose app is being opened: its key pressed again is the same wish, not a new one. */
+let opening: { id: string; turn: number } | undefined;
 /** To the container with this number. One press after the other: the second goes by the order the first leaves behind. */
 function jump(slot: number): void {
   jumps = jumps.then(async () => {
     const container = kept.containers.find(c => c.slot === slot);
-    if (!container) return;
+    if (!container || (opening?.id === container.id && opening.turn === course)) return;
+    const turn = ++course;
     if (view) close();
     const { state, windows } = await read();
     if (state !== 'ready') return openList(); // says what is missing
     const next = containers.target(windows, container, kept.containers, kept.pins);
     if (next) void go(next.id);
-    else if (!windows.some(w => w.focused && containerOf(w) === container)) void tell(await i18n.t('container.empty', { name: container.name })).catch(() => {});
+    else if (!windows.some(w => w.focused && containerOf(w) === container)) void open(container, windows, turn).catch(error => console.warn('open', code(error)));
   }).catch(error => console.warn('container', slot, code(error)));
+}
+/** Opens the app of a container without a window and goes to the window when it comes, unless the user has gone elsewhere. */
+async function open(container: containers.Container, windows: DesktopWindow[], turn: number): Promise<void> {
+  // What is said last counts: it takes the place of the word that the app is being opened.
+  const say = async (key: string, values: Record<string, string>) => {
+    const text = await i18n.t(`container.${key}`, values);
+    if (course !== turn) return;
+    if (view?.notice) close();
+    void tell(text).catch(() => {});
+  };
+  const from = windows.find(w => w.focused)?.id;
+  const mark = opening = { id: container.id, turn };
+  try {
+    let name = '';
+    // Once more with a new list: the app may have been installed or updated since.
+    for (const again of [false, true]) {
+      let choice: ReturnType<typeof containers.toOpen>;
+      try { choice = containers.toOpen(container, windows, await installed(again)); }
+      catch (error) { console.info('applications', code(error)); } // not allowed, or not on this system
+      if (!choice) return await say('empty', { name: container.name });
+      name = choice.name;
+      if (!choice.app) { if (again) return await say('not_installed', { app: name }); continue; }
+      if (!view?.notice) await say('opening', { app: name });
+      if (course !== turn) return;
+      const error = await launch(choice.app.id);
+      // An outcome that is not known may still bring a window.
+      if (!error || error === 'application_outcome_unknown') break;
+      console.warn('open', error);
+      if (again || !['application_changed', 'application_missing'].includes(error)) return await say('open_failed', { app: name });
+    }
+    for (const end = Date.now() + OPEN_MS; Date.now() < end; await pause(150)) {
+      const now = (await read()).windows, here = kept.containers.find(c => c.id === container.id);
+      if (course !== turn || stopped || !here) return;
+      const focused = now.find(w => w.focused), mine = (w?: DesktopWindow) => !!w && containerOf(w) === here;
+      if (now.some(mine)) {
+        if (view?.notice) close();
+        const next = mine(focused) ? undefined : containers.target(now, here, kept.containers, kept.pins);
+        // In front may be what was there before, or the app itself. Anything else the user went to meanwhile.
+        const elsewhere = focused && focused.id !== from && !here.rules.some(r => r.ids.includes(focused.application_id));
+        if (next && !elsewhere) void go(next.id);
+        return;
+      }
+    }
+    await say('no_window', { app: name });
+  } finally { if (opening === mark) opening = undefined; }
+}
+async function installed(again: boolean): Promise<containers.Installed[]> {
+  let list = await applications.list(again);
+  for (let n = 0; list.status === 'loading' && n < 100; n++) { await pause(100); list = await applications.list(); }
+  if (list.status !== 'ready') throw Error(list.error ?? list.status);
+  return list.entries;
+}
+/** Resolves with what went wrong. */
+async function launch(id: string): Promise<string | undefined> {
+  try {
+    const job = await applications.launch(id);
+    for (let n = 0; n < 250; n++) {
+      const { launch } = await applications.state();
+      if (launch?.id !== job.id || launch.status === 'completed') return undefined;
+      if (launch.status !== 'running') return launch.error ?? 'failed';
+      await pause(100);
+    }
+    return 'application_outcome_unknown';
+  } catch (error) { return code(error); }
 }
 /** One change after the other, each stored before it counts; then `after` shows it. */
 function change(v: View, make: (now: containers.Change) => containers.Change, after: () => Promise<void> | void): void {
@@ -268,6 +344,7 @@ const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 // ---------------------------------------------------------------- switching
 /** Over when the window has the focus, or when the user has meanwhile gone on to another one. */
 function bringForward(id: string): Promise<unknown> {
+  course++;
   const job = wait(windowManagement.activate(id)).catch(error => { if (code(error) !== 'superseded') throw error; });
   const over = () => { stale = true; if (switching === settled) switching = undefined; };
   const settled: Promise<void> = switching = job.then(over, over);
