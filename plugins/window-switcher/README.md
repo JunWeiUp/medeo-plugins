@@ -26,7 +26,8 @@ A container is a fixed place with a number from 1 to 9 that windows go into by t
 
 - **Put a window in:** point at it in the list at the side, click ⋯ (or right-click) and choose a number: for every window of the app, or only those whose title contains a text. Windows like it go there from then on, also after a restart.
 - **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them. With none, it opens the app of the first rule that has no window and goes to the window when it comes; if you have gone elsewhere meanwhile, it leaves you there.
-- **Change:** ⋯ after the container's name renames it, gives it another number, removes a rule or the container. The others keep their numbers.
+- **One line or more:** a container with one window is one line, with its number and key; with several, its name stands above them.
+- **Change:** ⋯ after the container's name (with one window: ⋯, then Edit Container…) renames it, gives it another number, removes a rule or the container. The others keep their numbers.
 - A window is in one container at most. A rule with a title comes before one for the whole app, and a window you moved by hand stays there until it closes.
 
 Only numbers that have a container are taken. A key that is taken already is crossed out: on Windows whichever program has it, on macOS only when Medeo itself or another plugin does.

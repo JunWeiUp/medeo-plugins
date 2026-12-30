@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, placeBeside, rowsOf, sections, wrap } from '../src/model.ts';
+import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, placeBeside, rowsOf, sections, single, wrap } from '../src/model.ts';
 import { search } from '../src/search.ts';
 
 const win = (id, app, title, more = {}) => ({
@@ -42,7 +42,10 @@ test('containers come first, by number and also when empty; a row whose containe
   const rows = rowsOf([win('a', 'Chrome', '1'), win('b', 'Code', '2'), win('c', 'Chrome', '3'), win('d', 'Code', '4')], [SCREENS[0]], '1', w => of[w.id]);
   const drawn = sections(rows, boxes);
   assert.deepEqual(drawn.map(s => [s.box?.slot, s.rows.map(r => r.id)]), [[1, []], [4, ['a']], [undefined, ['b', 'd']], [undefined, ['c']]]);
-  assert.equal(cardHeight('edge', rows, boxes), SIZE.pad * 2 + 4 * SIZE.row + 2 * SIZE.head + 3 * SIZE.gap);
+  assert.deepEqual(drawn.map(single), [false, true, false, false]);
+  assert.equal(cardHeight('edge', rows, boxes), SIZE.pad * 2 + 4 * SIZE.row + SIZE.head + 3 * SIZE.gap, 'a container with one window has no heading of its own');
+  const two = rows.map(r => r.id === 'c' ? { ...r, box: 'c4' } : r);
+  assert.equal(cardHeight('edge', two, boxes), SIZE.pad * 2 + 4 * SIZE.row + 2 * SIZE.head + 2 * SIZE.gap);
 });
 
 test('a list on screen keeps its order; closed windows go, new ones come last', () => {

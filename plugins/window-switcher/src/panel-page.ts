@@ -3,7 +3,7 @@
 import { channel, i18n, operations, windowManagement } from '@one2x/medeo-plugin-sdk';
 import { NAME_LENGTH, SLOTS, TITLE_LENGTH } from './containers.ts';
 import { act, chordOf, composing } from './keys.ts';
-import { sections, type Box, type Row, type Section, type Tab } from './model.ts';
+import { sections, single, type Box, type Row, type Section, type Tab } from './model.ts';
 import type { Edit, FromPage, FromWorker, Place, Show, Tools } from './protocol.ts';
 import { PRESETS, isArea, type Area } from './regions.ts';
 
@@ -81,6 +81,16 @@ function head(box: Box): HTMLElement {
   e.dataset.slot = String(box.slot); e.dataset.testid = 'window-switcher.container';
   e.append(el('span', 'slot', String(box.slot)), el('span', 't', box.name), more('window-switcher.container-edit', tr('container.edit'), { container: box.id }));
   if (keys) e.append(keys);
+  return e;
+}
+/** A container and its only window in one line. The name says something only where it is not the app's or part of the title. */
+function only(box: Box, row: Row): HTMLElement {
+  const e = line(row, true), keys = key(box), own = ![row.title, row.app].some(text => text.toLowerCase().includes(box.name.toLowerCase()));
+  e.prepend(el('span', 'slot', String(box.slot)));
+  e.querySelector('.app')?.remove();
+  if (own) e.append(el('span', 'app', box.name));
+  if (keys) e.append(keys);
+  e.title = [box.name, ...e.title.split(' · ').filter(text => text !== box.name)].join(' · '); e.setAttribute('aria-label', `${box.slot} ${e.title}`);
   return e;
 }
 /** The heading of what is set aside, and of what is in no container. */
@@ -168,7 +178,7 @@ function putForm(v: Show, edit: Extract<Edit, { window: Row }>): Node[] {
     bar(icon(window), el('span', 't', window.title)),
     scope(all, tr('container.all', { app: window.app })), scope(some, tr('container.title'), field),
     el('div', 'label', tr('container.where')), slots,
-    ...(there ? [button('wide', tr('container.out', { name: there.name }), 'window-switcher.out', () => change({ type: 'out', window: window.id }))] : []),
+    ...(there ? [button('wide', tr('container.out', { name: there.name }), 'window-switcher.out', () => change({ type: 'out', window: window.id })), button('wide', tr('container.edit'), 'window-switcher.container-edit', () => change({ type: 'edit', container: there.id }))] : []),
     ...(!v.tabs.length ? [] : edit.aside ? [button('wide', tr('container.out', { name: tr('workspace.stash') }), 'window-switcher.out', () => change({ type: 'out', window: window.id }))]
       : [button('wide', tr('workspace.put_aside'), 'window-switcher.stash', () => change({ type: 'stash', window: window.id }))]),
     button('wide', tr('app.names', { app: window.app }), 'window-switcher.names', () => change({ type: 'edit', window: window.id, names: true })),
@@ -377,10 +387,12 @@ function draw(): void {
     const top = list.scrollTop, side = !chosen(v), parts: Section[] = side ? sections(v.rows, v.boxes, v.tabs) : v.rows.map(r => ({ rows: [r] }));
     if (!side) list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', tr('plugin.name'));
-    list.replaceChildren(...(side && v.tabs.length ? [strip(v.tabs)] : []), ...(side && v.tools ? [toolbar(v.tools)] : []), ...(side && v.sync === 'asks' ? [asking()] : []), ...parts.map(({ box, place: name, rows }) => {
+    list.replaceChildren(...(side && v.tabs.length ? [strip(v.tabs)] : []), ...(side && v.tools ? [toolbar(v.tools)] : []), ...(side && v.sync === 'asks' ? [asking()] : []), ...parts.map(part => {
+      const { box, place: name, rows } = part;
       const group = el('div', 'group');
       group.setAttribute('role', side ? 'list' : 'presentation');
       if (side) group.setAttribute('aria-label', box?.name ?? (name ? tr(`workspace.${name}`) : rows[0].app));
+      if (box && single(part)) { group.append(only(box, rows[0])); return group; }
       if (box) group.append(head(box)); else if (name) group.append(place(name));
       // In a container apps mix: each row says whose it is, unless the one above is of the same app.
       group.append(...rows.map((row, i) => line(row, i === 0 || rows[i - 1].appId !== row.appId)));

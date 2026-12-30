@@ -186,7 +186,7 @@ function height(v: View): number {
   if ('workspace' in edit) return SIZE.workspace + lines(boxes.length);
   if ('create' in edit) return SIZE.create + lines(edit.create.boxes.length) + (edit.create.left.length ? SIZE.row : 0);
   if ('app' in edit) return SIZE.app + lines(edit.own.length);
-  return SIZE.put + (edit.slot ? SIZE.tall : 0) + (tabs.length ? SIZE.tall : 0) + (tools ? SIZE.row : 0);
+  return SIZE.put + (edit.slot ? SIZE.tall * 2 : 0) + (tabs.length ? SIZE.tall : 0) + (tools ? SIZE.row : 0);
 }
 /** At the side nothing is chosen, unless the panel has the keyboard and an arrow key was pressed (`index` 0 and up). */
 function selected(v: View): DesktopWindow | undefined {

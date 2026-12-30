@@ -74,6 +74,8 @@ export function grouped<T extends { appId: string }>(rows: T[]): T[][] {
 }
 /** `place`: one of the two that come with workspaces, for what is set aside and for what is in no container. */
 export interface Section { box?: Box; place?: 'stash' | 'none'; rows: Row[] }
+/** A container with one window is one line: its number and key, and the window. */
+export const single = (s: Section) => !!s.box && s.rows.length === 1;
 /** The side panel from top to bottom: the containers by their numbers, also empty ones, then all other windows by app. With
  * workspaces the containers of the active one come first, and the rest has names. */
 export function sections(rows: Row[], boxes: Box[], tabs: Tab[] = []): Section[] {
@@ -97,7 +99,7 @@ export function cardHeight(mode: Mode, rows: Row[], boxes: Box[] = [], tabs: Tab
   if (mode !== 'edge') return top + SIZE.pad * 2 + Math.min(rows.length, CENTER_ROWS) * SIZE.tall;
   if (found) return top + SIZE.pad * 2 + rows.length * SIZE.row;
   const parts = sections(rows, boxes, tabs);
-  return top + SIZE.pad * 2 + (tabs.length ? SIZE.tabs : 0) + (tools ? SIZE.tabs : 0) + rows.length * SIZE.row + parts.filter(p => p.box || p.place).length * SIZE.head + (parts.length - 1) * SIZE.gap;
+  return top + SIZE.pad * 2 + (tabs.length ? SIZE.tabs : 0) + (tools ? SIZE.tabs : 0) + rows.length * SIZE.row + parts.filter(p => (p.box && !single(p)) || p.place).length * SIZE.head + (parts.length - 1) * SIZE.gap;
 }
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 /** The panel window: the card plus a transparent margin for its shadow. */
