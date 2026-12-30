@@ -3,14 +3,13 @@
   "name": "Window Switcher",
   "description": "See the windows of every app at the side of the screen, and switch to exactly the one you want: rest the pointer at the edge, hold ⌥Tab (Alt+` on Windows), or search in the launcher.",
   "icon": "icon.svg",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "api_version": 1,
   "engines": {
     "medeo": ">=0.1.89"
   },
   "platforms": [
-    "macos",
-    "windows"
+    "macos"
   ],
   "worker": "worker.js",
   "permissions": [
