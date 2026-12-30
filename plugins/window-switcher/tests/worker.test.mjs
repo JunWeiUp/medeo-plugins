@@ -29,7 +29,7 @@ async function desktop(options, run) {
     'window_management.edge_events': () => desk.queue.edges.splice(0),
     'shortcuts.events': () => desk.queue.shortcuts.splice(0),
     'shortcuts.list': () => [...shortcuts].map(([id, accelerator]) => ({ id, accelerator, open_ui: false })),
-    'shortcuts.register': ({ id, accelerator }) => { shortcuts.set(id, accelerator); return null; },
+    'shortcuts.register': ({ id, accelerator }) => { if (desk.taken?.includes(accelerator)) throw new Error('shortcut_conflict'); shortcuts.set(id, accelerator); return null; },
     'shortcuts.unregister': ({ id }) => { shortcuts.delete(id); return null; },
     'windows.open': args => { desk.panel = { ...args, visible: true }; return { id: args.id }; },
     'windows.hide': () => { if (desk.panel) desk.panel.visible = false; return null; },
@@ -37,12 +37,12 @@ async function desktop(options, run) {
     'i18n.t': ({ key }) => key,
   };
   for (const [name, handler] of Object.entries(handlers)) handlers[name] = args => { desk.calls.push([name, args]); return handler(args); };
-  await withFakeHost({ handlers, storage: { welcomed: true }, config: { edge: true, side: 'left', shortcut: true, ...options.config } }, async host => {
+  await withFakeHost({ handlers, storage: { welcomed: true, ...options.storage }, config: { edge: true, side: 'left', shortcut: true, numbers: 'auto', ...options.config } }, async host => {
     const { activate, deactivate } = await import(`../worker.ts?copy=${++copies}`);
     const seen = [];
     const off = host.api.onMessage(m => seen.push(m));
     Object.assign(desk, {
-      host, seen,
+      host, seen, keys: () => Object.fromEntries([...shortcuts].filter(([id]) => id.startsWith('slot-'))),
       last: type => seen.filter(m => m.type === type).at(-1),
       count: name => desk.calls.filter(([n]) => n === name).length,
       say: message => host.emitMessage({ session: desk.last('show')?.session, ...message }),
@@ -309,5 +309,150 @@ test('the settings turn the edge and the shortcut off at once', async () => {
     desk.edge();
     await sleep(60);
     assert.equal(desk.panel, undefined);
+  });
+});
+
+// ---------------------------------------------------------------- containers
+const box = (slot, name, app, title) => ({ id: `c${slot}`, slot, name, rules: app ? [{ app, ids: [`id.${app}`], ...(title ? { title } : {}) }] : [] });
+const kept = (...containers) => ({ storage: { containers: { version: 1, containers } } });
+const stored = async desk => (await desk.host.api.invoke('storage.get', { key: 'containers' }))?.containers;
+const open = async desk => { desk.edge(); await until(() => desk.panel?.visible && desk.last('show'), 'the panel'); };
+/** What the panel shows, as `number name: windows`. */
+const drawn = show => show.boxes.map(b => `${b.slot} ${b.name}: ${show.rows.filter(r => r.box === b.id).map(r => r.id)}`);
+
+test('without containers nothing is different: no number is taken', async () => {
+  await desktop({}, async desk => {
+    assert.deepEqual(desk.keys(), {});
+    await open(desk);
+    assert.deepEqual(desk.last('show').boxes, []);
+  });
+});
+
+test('a number switches to its container, and pressed again goes through its windows', async () => {
+  await desktop({ windows: [win('n', 'Notes', 'n', { focused: true }), win('a', 'Chrome', '1'), win('b', 'Chrome', '2'), win('d', 'Code', 'x')], ...kept(box(1, 'Web', 'Chrome'), box(3, 'Dev', 'Code')) }, async desk => {
+    desk.activate = async id => { await sleep(20); desk.windows = [{ ...desk.windows.find(w => w.id === id), focused: true }, ...desk.windows.filter(w => w.id !== id).map(w => ({ ...w, focused: false }))]; return { focused: true }; };
+    await until(() => Object.keys(desk.keys()).length === 2, 'the keys');
+    assert.deepEqual(desk.keys(), { 'slot-1': 'Control+1', 'slot-3': 'Control+3' });
+    desk.tab('slot-1'); desk.tab('slot-1');
+    await until(() => desk.activated().length === 2, 'both presses');
+    desk.tab('slot-1');
+    await until(() => desk.activated().length === 3, 'the third press');
+    desk.tab('slot-3');
+    await until(() => desk.activated().length === 4, 'the other container');
+    assert.deepEqual(desk.activated(), ['a', 'b', 'a', 'd']);
+    assert.equal(desk.panel, undefined, 'no list flashes by');
+    desk.tab('slot-3');
+    await sleep(80);
+    assert.deepEqual([desk.activated().length, desk.panel], [4, undefined], 'its only window has the focus already');
+  });
+});
+
+test('a new window goes into its container without anybody doing anything', async () => {
+  await desktop({ windows: [win('n', 'Notes', 'n', { focused: true })], ...kept(box(2, 'medeo', 'Code', 'medeo')) }, async desk => {
+    desk.tab('slot-2');
+    await until(() => desk.last('show')?.notice, 'the reason');
+    assert.equal(desk.last('show').notice, 'container.empty');
+    assert.equal(desk.panel.focusable, false);
+    desk.changed([...desk.windows, win('x', 'Code', 'other'), win('y', 'Code', 'a.ts — medeo')]);
+    desk.tab('slot-2');
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual(desk.activated(), ['y']);
+  });
+});
+
+test('putting a window into a container: the panel takes the keyboard and stays, then shows it there', async () => {
+  await desktop({}, async desk => {
+    await open(desk);
+    desk.say({ type: 'edit', window: 'b' });
+    await until(() => desk.last('show').edit, 'the form');
+    assert.deepEqual([desk.last('show').edit.title, desk.last('show').edit.slot, desk.panel.focusable], ['worker.ts', 0, true]);
+    desk.pointer = { x: 900, y: 500, modifiers: [] };
+    desk.say({ type: 'leave' });
+    desk.changed([...THREE]);
+    await sleep(800);
+    assert.equal(desk.panel.visible, true, 'the pointer may leave while something is typed');
+    assert.equal(desk.last('rows'), undefined, 'and nothing is drawn over it');
+    desk.pointer = { x: 10, y: 500, modifiers: [] };
+    desk.say({ type: 'put', window: 'b', slot: 2 });
+    await until(() => !desk.last('show').edit, 'the list');
+    assert.deepEqual([drawn(desk.last('show')), desk.panel.focusable], [['2 Code: b'], false]);
+    assert.deepEqual(desk.last('show').boxes[0], { id: desk.last('show').boxes[0].id, slot: 2, name: 'Code', key: '⌃2', blocked: false, rules: [{ app: 'Code' }] });
+    assert.deepEqual(desk.keys(), { 'slot-2': 'Control+2' });
+    assert.deepEqual((await stored(desk)).map(({ slot, name, rules }) => ({ slot, name, rules })), [{ slot: 2, name: 'Code', rules: [{ app: 'Code', ids: ['id.Code'] }] }]);
+    // Only one of an app's windows, by its title.
+    desk.say({ type: 'put', window: 'c', slot: 5, title: 'Mail' });
+    await until(() => desk.last('show').boxes.length === 2, 'the second one');
+    assert.deepEqual(drawn(desk.last('show')), ['2 Code: b', '5 Mail: c']);
+    assert.ok(!JSON.stringify(await stored(desk)).includes('worker.ts'), 'no title is stored that was not asked for');
+    desk.say({ type: 'out', window: 'b' });
+    await until(() => drawn(desk.last('show'))[0] === '2 Code: ', 'it to be out');
+    assert.deepEqual((await stored(desk))[0].rules, []);
+  });
+});
+
+test('a container is renamed, gets another number and goes, and its key with it', async () => {
+  await desktop(kept(box(1, 'Web', 'Chrome'), box(2, 'Dev', 'Code')), async desk => {
+    await open(desk);
+    desk.say({ type: 'edit', container: 'c1' });
+    await until(() => desk.last('show').edit?.container === 'c1', 'the form');
+    const top = desk.panel.bounds.y;
+    desk.say({ type: 'rename', container: 'c1', name: 'Browser' });
+    desk.say({ type: 'renumber', container: 'c1', slot: 2 });
+    await until(() => desk.last('show').boxes[0].name === 'Dev', 'the numbers to change places');
+    assert.deepEqual(drawn(desk.last('show')), ['1 Dev: b', '2 Browser: a,c']);
+    desk.say({ type: 'drop-rule', container: 'c1', index: 0 });
+    await until(() => !desk.last('show').boxes[1].rules.length, 'the rule to go');
+    assert.equal(desk.panel.bounds.y, top, 'the form stays where it is');
+    desk.say({ type: 'renumber', container: 'c1', slot: 7 });
+    await until(() => desk.keys()['slot-7'], 'the new key');
+    assert.deepEqual(desk.keys(), { 'slot-1': 'Control+1', 'slot-7': 'Control+7' });
+    // Back right after typing: the list has the new name.
+    desk.say({ type: 'rename', container: 'c1', name: 'Sites' });
+    desk.say({ type: 'edit' });
+    await until(() => !desk.last('show').edit, 'the list');
+    assert.deepEqual(desk.last('show').boxes.map(b => b.name), ['Dev', 'Sites']);
+    desk.say({ type: 'remove', container: 'c1' });
+    await until(() => desk.last('show').boxes.length === 1, 'it to go');
+    assert.deepEqual([desk.keys(), (await stored(desk)).map(c => c.name)], [{ 'slot-1': 'Control+1' }, ['Dev']]);
+  });
+});
+
+test('a click on the name of a container does what its key does', async () => {
+  await desktop(kept(box(4, 'Dev', 'Code')), async desk => {
+    await open(desk);
+    desk.say({ type: 'jump', slot: 4 });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['b'], false]);
+  });
+});
+
+test('the keys follow the setting; one that somebody else has says so', async t => {
+  await desktop({ ...kept(box(1, 'Web', 'Chrome'), box(2, 'Dev', 'Code')), taken: ['Control+2'] }, async desk => {
+    await until(() => desk.keys()['slot-1'], 'the keys');
+    await open(desk);
+    assert.deepEqual(desk.last('show').boxes.map(b => [b.key, b.blocked]), [['⌃1', false], ['⌃2', true]]);
+    await desk.host.api.invoke('config.set', { key: 'numbers', value: 'control_alt' });
+    await until(() => desk.keys()['slot-2'], 'the other keys');
+    assert.deepEqual(desk.keys(), { 'slot-1': 'Control+Alt+1', 'slot-2': 'Control+Alt+2' });
+    await desk.host.api.invoke('config.set', { key: 'numbers', value: 'off' });
+    await until(() => !desk.keys()['slot-2'] && !desk.keys()['slot-1'], 'no keys');
+  });
+  t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+  await desktop(kept(box(1, 'Web', 'Chrome')), async desk => {
+    await until(() => desk.keys()['slot-1'], 'the key');
+    assert.deepEqual(desk.keys(), { 'slot-1': 'Alt+1' });
+  });
+});
+
+test('a change that cannot be stored does not pretend to have worked', async () => {
+  await desktop(kept(box(1, 'Web', 'Chrome')), async desk => {
+    await open(desk);
+    const invoke = desk.host.api.invoke;
+    desk.host.api.invoke = (method, args) => method === 'storage.set' ? Promise.reject(new Error('storage_quota')) : invoke(method, args);
+    try {
+      desk.say({ type: 'put', window: 'b', slot: 2 });
+      await until(() => desk.last('show').notice === 'container.failed', 'the reason');
+    } finally { desk.host.api.invoke = invoke; }
+    assert.deepEqual([(await stored(desk)).map(c => c.slot), desk.keys()], [[1], { 'slot-1': 'Control+1' }]);
   });
 });

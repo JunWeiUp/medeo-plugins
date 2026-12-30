@@ -12,15 +12,29 @@ A number says which display a window is on when it is not this one, counted from
 
 On Windows it needs Medeo 0.1.91 or later.
 
+## Containers
+
+A container is a fixed place with a number from 1 to 9 that windows go into by themselves. **⌃1** (Alt+1 on Windows) switches to the window in container 1, wherever it is in the list just now.
+
+![Containers in the list at the side](media/en/containers.png)
+
+- **Put a window in:** point at it in the list at the side, click ⋯ (or right-click) and choose a number: for every window of the app, or only those whose title contains a text. Windows like it go there from then on, also after a restart.
+- **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them; with none, it says so.
+- **Change:** ⋯ after the container's name renames it, gives it another number, removes a rule or the container. The others keep their numbers.
+- A window is in one container at most. A rule with a title comes before one for the whole app, and a window you moved by hand stays there until it closes.
+
+Only numbers that have a container are taken. A key that another app already has is crossed out.
+
 ## Settings
 
-Which side of the screen, and the edge and the shortcut each on or off. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
+Which side of the screen, and the edge and the shortcut each on or off. The keys for containers can be ⌃, ⌥ or ⌃⌥ with the number, or off; on Windows they start as Alt, because browsers and editors change tabs with Ctrl and a number. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
 
 ## What it does not do
 
+- Containers stay on this computer: they are not synced. A container without a window does not open an app for you.
 - macOS: a window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
 - When the system does not bring a window forward, the list says so. It never switches to a different one instead.
 
 ## Permissions
 
-Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), global shortcuts, its own window, and storage for one flag: that the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Nothing about your windows is saved or sent.
+Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed) and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved, and nothing is sent.

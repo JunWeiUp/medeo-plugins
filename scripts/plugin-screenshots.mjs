@@ -47,7 +47,7 @@ globalThis.medeoPlugin={post:m=>{demo.post?.(m,emit,shot);return Promise.resolve
  run:async()=>null,onEvent:()=>()=>{},onLocaleChanged:()=>()=>{}};
 addEventListener('load',()=>setTimeout(()=>demo.after?.(shot),300));})();`);
   // Every page of the plugin gets the stand-in Host; a shot names its page (default index.html).
-  for (const page of new Set(['index.html', ...shots.map(shot => shot.page).filter(Boolean)])) {
+  for (const page of new Set(shots.map(shot => shot.page ?? 'index.html'))) {
     const html = await readFile(path.join(work, page), 'utf8');
     await writeFile(path.join(work, page), html.replace('<script', '<script src="demo-host.js"></script><script'));
   }

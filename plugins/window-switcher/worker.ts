@@ -1,19 +1,23 @@
 // Window Switcher: the windows of every app in a panel at the side of the display, under ⌥Tab
 // (Alt+` on Windows) and in the launcher, on Medeo's `window_management` capability. Medeo observes the windows and
-// brings exactly one of them forward; this plugin decides what is shown, where, and when it goes.
+// brings exactly one of them forward; this plugin decides what is shown, where, and when it goes. Windows go into
+// numbered containers by themselves (src/containers.ts), and Control+1 to 9 (Alt on Windows) switches to them.
 import { appWindows, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
 import type { DesktopWindow, DesktopWindows, ManagedScreen, PointerEdge, WindowFrame } from '@one2x/medeo-plugin-sdk';
-import { SIZE, cardHeight, covers, displayAt, keepOrder, place, rowsOf, search, wrap, type Mode, type Side } from './src/model.ts';
+import * as containers from './src/containers.ts';
+import { SIZE, cardHeight, covers, displayAt, keepOrder, place, rowsOf, search, wrap, type Box, type Mode, type Side } from './src/model.ts';
 import type { FromPage, FromWorker, Show } from './src/protocol.ts';
 
 const PANEL = 'panel';
 /** Windows keeps Alt+Tab for its own switcher and gives it to nobody. */
-const KEY = /Windows/.test(navigator.userAgent) ? '`' : 'Tab';
+const WINDOWS = /Windows/.test(navigator.userAgent), KEY = WINDOWS ? '`' : 'Tab';
 const KEYS = { next: `Alt+${KEY}`, previous: `Alt+Shift+${KEY}` };
 /** How long the pointer rests at the edge, and how long it may stay off the panel. */
 const REST_MS = 120, AWAY_MS = 260, SLIDE_MS = 150, NOTICE_MS = 2600;
 /** A switch is over long before this, unless its app hangs. */
 const SWITCH_MS = 400;
+/** Where the containers are stored, and the ids of their keys: `slot-1`. */
+const STORE = 'containers', SLOT = 'slot-';
 const wait = <T>(job: Promise<{ id: string; status: string }>) => job.then(j => operations.wait<T>(j));
 const code = (error: unknown) => (error instanceof Error ? error.message : String(error)) || 'failed';
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -25,11 +29,17 @@ interface View {
   state: Show['state']; notice?: string;
   windows: DesktopWindow[]; index: number;
   screens: ManagedScreen[]; screen?: ManagedScreen; pointerY?: number; bounds?: WindowFrame;
+  /** The side panel while the user changes something: it has the keyboard and stays when the pointer leaves. */
+  edit?: { window: DesktopWindow } | { container: string };
 }
 let view: View | undefined, sessions = 0, stopped = false;
 /** The last answer, or the question still under way: two who ask at once get the same list. */
 let list: Promise<DesktopWindows> | undefined, stale = true;
-let settings = { side: 'left' as Side, edge: true, shortcut: true };
+let settings = { side: 'left' as Side, edge: true, shortcut: true, numbers: 'auto' as containers.Numbers };
+/** The containers, and what was put by hand since Medeo started. `loaded`: never write over what could not be read. */
+let kept: containers.Change = { containers: [], pins: new Map() }, loaded = false;
+/** Numbers whose key somebody else has. */
+const blocked = new Set<number>();
 /** The switch under way. */
 let switching: Promise<void> | undefined;
 const icons = new Map<string, string>(), sentIcons = new Set<string>();
@@ -51,14 +61,35 @@ const screensNow = () => wait<ManagedScreen[]>(windowManagement.screens());
 const pointerNow = () => wait<{ x: number; y: number; modifiers?: string[] }>(windowManagement.pointer());
 
 // ---------------------------------------------------------------- showing
+const containerOf = (window: DesktopWindow) => containers.containerOf(window, kept.containers, kept.pins);
+const boxes = (): Box[] => kept.containers.map(({ id, slot, name, rules }) => ({
+  id, slot, name, key: containers.chord(settings.numbers, WINDOWS, slot)?.label ?? '', blocked: blocked.has(slot), rules: rules.map(({ app, title }) => title ? { app, title } : { app }),
+}));
 function message(v: View): Show {
-  const rows = rowsOf(v.windows, v.screens, v.screen?.id ?? '');
-  return { type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows, selected: selected(v)?.id ?? null, notice: v.notice };
+  const rowsFor = (windows: DesktopWindow[]) => rowsOf(windows, v.screens, v.screen?.id ?? '', w => containerOf(w)?.id);
+  const edit = v.edit && ('container' in v.edit ? v.edit : { window: rowsFor([v.edit.window])[0], title: containers.lasting(v.edit.window), slot: containerOf(v.edit.window)?.slot ?? 0 });
+  return {
+    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: rowsFor(v.windows), boxes: v.mode === 'edge' ? boxes() : [],
+    selected: selected(v)?.id ?? null, notice: v.notice, edit,
+  };
+}
+function height(v: View): number {
+  if (v.notice) return SIZE.note;
+  const { rows, boxes, edit } = message(v);
+  if (!edit) return cardHeight(v.mode, rows, boxes);
+  return 'container' in edit ? SIZE.box + Math.max(1, boxes.find(b => b.id === edit.container)?.rules.length ?? 0) * SIZE.row : SIZE.put + (edit.slot ? SIZE.tall : 0);
 }
 const selected = (v: View) => v.mode === 'edge' ? undefined : v.windows[wrap(v.index, v.windows.length)];
 function measure(v: View): WindowFrame {
   const area = v.screen?.visible_frame ?? { x: 0, y: 0, width: 1280, height: 800 };
-  return place(v.mode, v.side, v.notice ? SIZE.note : cardHeight(v.mode, message(v).rows), area, v.pointerY);
+  return place(v.mode, v.side, height(v), area, v.pointerY);
+}
+/** Its content became longer or shorter. The side panel grows downwards only: what is under the pointer stays there. */
+async function resize(v: View): Promise<void> {
+  if (!v.bounds) return;
+  const next = measure(v), bottom = v.screen ? v.screen.visible_frame.y + v.screen.visible_frame.height : Infinity;
+  v.bounds = v.mode === 'edge' ? { ...next, y: v.bounds.y, height: Math.min(next.height, bottom - v.bounds.y) } : next;
+  await appWindows.setBounds(PANEL, v.bounds).catch(() => {});
 }
 async function present(v: View): Promise<void> {
   v.bounds = measure(v);
@@ -68,7 +99,7 @@ async function present(v: View): Promise<void> {
     id: PANEL, entry: 'ui/panel.html', title: await i18n.t('plugin.name'), width: v.bounds.width, height: v.bounds.height, bounds: v.bounds,
     panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: true,
     // Sliding out under the pointer must not take the keyboard from the app the user types in.
-    focusable: v.mode !== 'edge' && !v.notice,
+    focusable: (v.mode !== 'edge' || !!v.edit) && !v.notice,
   });
   void loadIcons(v.windows).catch(() => {});
   // Something changed while it was opening: the bell rang before there was a list to update.
@@ -85,9 +116,10 @@ function close(slide = false): void {
 /** The list changed while it is on screen. */
 async function refresh(): Promise<void> {
   const v = view;
-  if (!v || v.notice) return;
+  // What the user is typing into must not be drawn anew; the list is read again when it is back.
+  if (!v || v.notice || v.edit) return;
   const now = await read();
-  if (view !== v || !v.bounds) return;
+  if (view !== v || !v.bounds || v.edit) return;
   const before = v.windows.length, chosen = selected(v)?.id, state = v.state;
   v.state = now.state;
   v.windows = keepOrder(v.windows.map(w => w.id), now.windows);
@@ -95,12 +127,7 @@ async function refresh(): Promise<void> {
   if (state !== v.state) return present(v); // Accessibility was just allowed
   const { rows, selected: id } = message(v);
   await post({ type: 'rows', session: v.session, rows, selected: id });
-  if (before !== v.windows.length) {
-    const next = measure(v);
-    // Growing downwards only: the rows under the pointer stay where they are.
-    v.bounds = v.mode === 'edge' ? { ...next, y: v.bounds.y, height: Math.min(next.height, (v.screen ? v.screen.visible_frame.y + v.screen.visible_frame.height : Infinity) - v.bounds.y) } : next;
-    await appWindows.setBounds(PANEL, v.bounds).catch(() => {});
-  }
+  if (before !== v.windows.length) await resize(v);
   void loadIcons(v.windows).catch(() => {});
 }
 async function loadIcons(windows: DesktopWindow[]): Promise<void> {
@@ -140,9 +167,9 @@ async function stayWhilePointed(v: View): Promise<void> {
   while (view === v) { await pause(700); await leaveIfAway(v); }
 }
 async function leaveIfAway(v: View): Promise<void> {
-  if (view !== v || v.mode !== 'edge' || !v.bounds) return;
+  if (view !== v || v.mode !== 'edge' || !v.bounds || v.edit) return;
   const pointer = await pointerNow().catch(() => undefined);
-  if (view === v && pointer && !covers(v.bounds, pointer)) close(true);
+  if (view === v && !v.edit && v.bounds && pointer && !covers(v.bounds, pointer)) close(true);
 }
 
 // ---------------------------------------------------------------- ⌥Tab and the command
@@ -193,9 +220,50 @@ function move(v: View, by: number): void {
 function commit(v: View): Promise<void> | void {
   if (view !== v) return; // the page and the check of the keys may both hear ⌥ let go
   const window = selected(v);
-  if (window) return go(v, window.id);
+  if (window) return go(window.id, v);
   close();
 }
+
+// ---------------------------------------------------------------- containers
+let jumps = Promise.resolve(), edits = Promise.resolve();
+/** To the container with this number. One press after the other: the second goes by the order the first leaves behind. */
+function jump(slot: number): void {
+  jumps = jumps.then(async () => {
+    const container = kept.containers.find(c => c.slot === slot);
+    if (!container) return;
+    if (view) close();
+    const { state, windows } = await read();
+    if (state !== 'ready') return openList(); // says what is missing
+    const next = containers.target(windows, container, kept.containers, kept.pins);
+    if (next) void go(next.id);
+    else if (!windows.some(w => w.focused && containerOf(w) === container)) void tell(await i18n.t('container.empty', { name: container.name })).catch(() => {});
+  }).catch(error => console.warn('container', slot, code(error)));
+}
+/** One change after the other, each stored before it counts; then `after` shows it. */
+function change(v: View, make: (now: containers.Change) => containers.Change, after: () => Promise<void> | void): void {
+  edits = edits.then(async () => {
+    if (!loaded) throw Error('storage_failed');
+    const next = make(kept);
+    if (next.containers !== kept.containers) await storage.set(STORE, containers.stored(next.containers));
+    kept = next;
+    await applyKeys();
+    if (view === v) await after();
+  }).catch(async error => {
+    console.warn('containers', code(error));
+    if (view === v) close();
+    await tell(await i18n.t('container.failed'));
+  }).catch(() => {});
+}
+/** The panel changes from the list to a form or back. It is placed anew, under the pointer. */
+async function turn(v: View, edit: View['edit']): Promise<void> {
+  const [now, pointer] = await Promise.all([edit ? undefined : read(), pointerNow().catch(() => undefined)]);
+  if (view !== v) return;
+  v.edit = edit;
+  if (now) v.windows = keepOrder(v.windows.map(w => w.id), now.windows);
+  if (pointer) v.pointerY = pointer.y;
+  await present(v);
+}
+const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 
 // ---------------------------------------------------------------- switching
 /** Over when the window has the focus, or when the user has meanwhile gone on to another one. */
@@ -205,19 +273,21 @@ function bringForward(id: string): Promise<unknown> {
   const settled: Promise<void> = switching = job.then(over, over);
   return job;
 }
-async function go(v: View, id: string): Promise<void> {
+async function go(id: string, from?: View): Promise<void> {
   close();
   try { await bringForward(id); }
-  catch (error) { await complain(v, code(error)); }
+  catch (error) { console.warn('switch failed', error); await tell(await reason(code(error)), from); }
 }
 const REASONS = ['resource_missing', 'application_busy', 'window_not_focused', 'os_permission_denied'];
 const reason = (error: string) => i18n.t(`error.${REASONS.includes(error) ? error : 'failed'}`);
-/** Says why the window did not come forward, where the list was. */
-async function complain(from: View, error: string): Promise<void> {
-  console.warn('switch failed', error);
+/** Says why no window came forward: where the list was, or in the middle of the display the pointer is on. */
+async function tell(text: string, from?: View): Promise<void> {
   if (view) return;
-  const v: View = view = { ...from, session: ++sessions, notice: await reason(error), bounds: undefined };
-  await present(v);
+  const v: View = view = { mode: 'list', side: settings.side, state: 'ready', windows: [], index: 0, screens: [], ...from, session: ++sessions, notice: text, edit: undefined, bounds: undefined };
+  try {
+    if (!from && !await fill(v)) return;
+    await present(v);
+  } catch (error) { if (view === v) close(); throw error; }
   await pause(NOTICE_MS);
   if (view === v) close(true);
 }
@@ -225,13 +295,28 @@ async function complain(from: View, error: string): Promise<void> {
 // ---------------------------------------------------------------- settings
 async function applySettings(): Promise<void> {
   const values = await config.all();
-  settings = { side: values.side === 'right' ? 'right' : 'left', edge: values.edge !== false, shortcut: values.shortcut !== false };
+  const numbers = ['control', 'alt', 'control_alt', 'off'].includes(values.numbers as string) ? values.numbers as containers.Numbers : 'auto';
+  settings = { side: values.side === 'right' ? 'right' : 'left', edge: values.edge !== false, shortcut: values.shortcut !== false, numbers };
   await wait(windowManagement.watchEdges(settings.edge ? [settings.side] : [], REST_MS));
-  const held = new Map((await shortcuts.list().catch(() => [])).map(s => [s.id, s.accelerator]));
-  for (const [id, keys] of Object.entries(KEYS)) {
-    if (settings.shortcut && held.get(id) !== keys) await shortcuts.register(id, keys, false).catch(error => console.warn('shortcut', keys, code(error)));
-    if (!settings.shortcut && held.has(id)) await shortcuts.unregister(id).catch(() => {});
-  }
+  await applyKeys();
+}
+let keysJob = Promise.resolve();
+/** Holds exactly the keys in use: a number only while a container has it. Settings and containers may change at once. */
+function applyKeys(): Promise<void> {
+  return keysJob = keysJob.then(async () => {
+    const wanted = new Map(settings.shortcut ? Object.entries(KEYS) : []), slots = new Map<string, number>();
+    for (const { slot } of kept.containers) {
+      const key = containers.chord(settings.numbers, WINDOWS, slot);
+      if (key) { wanted.set(`${SLOT}${slot}`, key.keys); slots.set(`${SLOT}${slot}`, slot); }
+    }
+    const held = new Map((await shortcuts.list().catch(() => [])).map(s => [s.id, s.accelerator]));
+    for (const [id, keys] of held) if (wanted.get(id) !== keys) await shortcuts.unregister(id).catch(() => {});
+    blocked.clear();
+    for (const [id, keys] of wanted) {
+      if (held.get(id) === keys) continue;
+      await shortcuts.register(id, keys, false).catch(error => { console.warn('shortcut', keys, code(error)); if (slots.has(id)) blocked.add(slots.get(id)!); });
+    }
+  });
 }
 /** First start without Accessibility: say what is missing once, instead of a panel that never comes. */
 async function welcome(): Promise<void> {
@@ -249,6 +334,7 @@ export const { activate, deactivate } = definePlugin({
       for (let attempt = 0; attempt < 20 && !stopped; attempt++) {
         await pause(attempt ? 1000 : 50);
         try {
+          if (!loaded) { kept = { containers: containers.parse(await storage.get(STORE)), pins: new Map() }; loaded = true; }
           await applySettings();
           // Asking for the list starts the observation, so that the order is known when it is needed.
           await warmUp();
@@ -267,7 +353,10 @@ export const { activate, deactivate } = definePlugin({
     on(events.onSignal('edges', async () => { const hit = (await windowManagement.edgeEvents()).at(-1); if (hit && settings.edge) await slideOut(hit); }));
     on(events.onSignal('shortcuts', async () => {
       const pressed = await shortcuts.events() as { id: string }[];
-      for (const { id } of pressed) void press(id === 'previous' ? -1 : 1).catch(error => console.warn('shortcut', code(error)));
+      for (const { id } of pressed) {
+        if (id.startsWith(SLOT)) jump(Number(id.slice(SLOT.length)));
+        else void press(id === 'previous' ? -1 : 1).catch(error => console.warn('shortcut', code(error)));
+      }
     }));
     on(events.onSignal('permissions', () => { stale = true; return applySettings(); }));
     on(config.onDidChange(() => { void applySettings().catch(() => {}); }));
@@ -280,12 +369,27 @@ export const { activate, deactivate } = definePlugin({
       }
       const v = view;
       if (!v || m?.session !== v.session) return;
+      const window = 'window' in m ? v.windows.find(w => w.id === m.window) : undefined;
+      const failed = (error: unknown) => { console.warn('panel', code(error)); if (view === v) close(); };
       switch (m.type) {
         case 'leave': setTimeout(() => void leaveIfAway(v), AWAY_MS); break;
-        case 'pick': if (v.windows.some(w => w.id === m.id)) void go(v, m.id); break;
+        case 'pick': if (v.windows.some(w => w.id === m.id)) void go(m.id, v); break;
         case 'move': move(v, m.by); break;
         case 'commit': void commit(v); break;
         case 'cancel': close(); break;
+        case 'jump': jump(m.slot); break;
+        case 'edit':
+          if (v.mode !== 'edge') break;
+          // After what was changed last: a name just typed is on the list it goes back to.
+          void edits.then(() => turn(v, window ? { window } : kept.containers.some(c => c.id === m.container) ? { container: m.container! } : undefined)).catch(failed);
+          break;
+        case 'put': if (window && containers.SLOTS.some(s => s === m.slot)) change(v, now => containers.put(now, window, m.slot, m.title, () => crypto.randomUUID()), () => turn(v, undefined)); break;
+        case 'out': if (window) change(v, now => containers.takeOut(now, window, v.windows), () => turn(v, undefined)); break;
+        // Not drawn again: the field the name was typed into has it already, and may still have the caret.
+        case 'rename': change(v, now => containers.rename(now, m.container, m.name), () => {}); break;
+        case 'renumber': change(v, now => containers.renumber(now, m.container, m.slot), () => redraw(v)); break;
+        case 'drop-rule': change(v, now => containers.dropRule(now, m.container, m.index), () => redraw(v)); break;
+        case 'remove': change(v, now => containers.remove(now, m.container), () => turn(v, undefined)); break;
       }
     }));
     context.subscriptions.push(launcher.provide({

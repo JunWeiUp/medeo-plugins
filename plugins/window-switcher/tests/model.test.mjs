@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, rowsOf, search, wrap } from '../src/model.ts';
+import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, rowsOf, search, sections, wrap } from '../src/model.ts';
 
 const win = (id, app, title, more = {}) => ({
   id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,
@@ -33,6 +33,15 @@ test('the pointer is on exactly one display, also where two of them meet', () =>
 test('windows of one app stand together, most recent app first', () => {
   const rows = rowsOf([win('a', 'Chrome', '1'), win('b', 'Code', '2'), win('c', 'Chrome', '3')], [SCREENS[0]], '1');
   assert.deepEqual(grouped(rows).map(g => g.map(r => r.id)), [['a', 'c'], ['b']]);
+});
+
+test('containers come first, by number and also when empty; a row whose container is gone is not lost', () => {
+  const boxes = [1, 4].map(slot => ({ id: `c${slot}`, slot, name: `n${slot}`, key: '', blocked: false, rules: [] }));
+  const of = { a: 'c4', d: 'gone' };
+  const rows = rowsOf([win('a', 'Chrome', '1'), win('b', 'Code', '2'), win('c', 'Chrome', '3'), win('d', 'Code', '4')], [SCREENS[0]], '1', w => of[w.id]);
+  const drawn = sections(rows, boxes);
+  assert.deepEqual(drawn.map(s => [s.box?.slot, s.rows.map(r => r.id)]), [[1, []], [4, ['a']], [undefined, ['b', 'd']], [undefined, ['c']]]);
+  assert.equal(cardHeight('edge', rows, boxes), SIZE.pad * 2 + 4 * SIZE.row + 2 * SIZE.head + 3 * SIZE.gap);
 });
 
 test('a list on screen keeps its order; closed windows go, new ones come last', () => {
