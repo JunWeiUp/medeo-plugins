@@ -10,7 +10,7 @@ See the windows of every app at the side of the screen, and switch to exactly th
 
 A number says which display a window is on when it is not this one, counted from the left. Minimized windows and windows of hidden apps are greyed and marked, and come back when you choose them.
 
-On Windows it needs Medeo 0.1.91 or later.
+It needs Medeo 0.1.91 or later, on macOS or Windows.
 
 ## Containers
 
@@ -19,7 +19,7 @@ A container is a fixed place with a number from 1 to 9 that windows go into by t
 ![Containers in the list at the side](media/en/containers.png)
 
 - **Put a window in:** point at it in the list at the side, click ⋯ (or right-click) and choose a number: for every window of the app, or only those whose title contains a text. Windows like it go there from then on, also after a restart.
-- **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them. With none, it opens the app of the first rule that has no window and goes to the window when it comes; if you have gone elsewhere meanwhile, it leaves you there (macOS).
+- **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them. With none, it opens the app of the first rule that has no window and goes to the window when it comes; if you have gone elsewhere meanwhile, it leaves you there.
 - **Change:** ⋯ after the container's name renames it, gives it another number, removes a rule or the container. The others keep their numbers.
 - A window is in one container at most. A rule with a title comes before one for the whole app, and a window you moved by hand stays there until it closes.
 
