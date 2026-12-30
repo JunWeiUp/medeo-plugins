@@ -1,20 +1,24 @@
 # Window Switcher
 
-This plugin is no longer developed in this repository. It is one of Medeo's own plugins and now lives with the plugin
-SDK, in a repository only the Medeo team can open.
+See the windows of every app at the side of the screen, and switch to exactly the one you want — not just to its app.
 
-- **Install or update it:** in Medeo's plugin center, under Discover. Nothing changes for an installed copy.
-- **Read its source:** every release on npm carries it in `src/`:
-  [`@medeo-plugin/plugin-window-switcher`](https://www.npmjs.com/package/@medeo-plugin/plugin-window-switcher?activeTab=code).
-  Earlier versions are in this repository's [history](https://github.com/JunWeiUp/medeo-plugins/commits/main/plugins/window-switcher).
-- **Report a problem:** [open an issue here](https://github.com/JunWeiUp/medeo-plugins/issues).
+## Three ways in
 
-## 窗口切换
+- **The edge of the screen.** Rest the pointer at the left side of any display and the list slides out, grouped by app. Click a window to bring it forward; move away and the list is gone. It never takes the keyboard from the app you are typing in.
+- **⌥Tab.** Hold ⌥ and press Tab to go through the windows, most recent first; ⇧ goes back, the arrow keys work too. The list opens on the display the pointer is on. Let go to switch, Esc to stay. A quick tap goes straight back to the window before this one.
+- **The launcher.** Type part of a title or an app's name to find a window, or `windows` to see them all.
 
-这个插件不在本仓库开发了。它是 Medeo 官方插件，源码已搬到插件 SDK 仓库，该仓库只有 Medeo 团队能打开。
+A number says which display a window is on when it is not this one, counted from the left. Minimized windows and windows of hidden apps are greyed and marked, and come back when you choose them.
 
-- **安装和更新**：在 Medeo 插件中心的「发现」页。已安装的不受影响。
-- **看源码**：npm 上的每个版本都带着源码，在 `src/` 目录：
-  [`@medeo-plugin/plugin-window-switcher`](https://www.npmjs.com/package/@medeo-plugin/plugin-window-switcher?activeTab=code)。
-  更早的版本见本仓库的[提交历史](https://github.com/JunWeiUp/medeo-plugins/commits/main/plugins/window-switcher)。
-- **反馈问题**：[在这里提 Issue](https://github.com/JunWeiUp/medeo-plugins/issues)。
+## Settings
+
+Which side of the screen, and the edge and ⌥Tab each on or off. ⌘Tab stays the way macOS has it.
+
+## What it does not do
+
+- A window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
+- When macOS does not bring a window forward, the list says so. It never switches to a different one instead.
+
+## Permissions
+
+Window management (macOS Accessibility, to list other apps' windows and bring one forward), global shortcuts, its own window, and storage for one flag: that the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Nothing about your windows is saved or sent.

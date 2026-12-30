@@ -1,0 +1,8 @@
+{
+  "author": "Medeo",
+  "official": true,
+  "license": "MIT",
+  "homepage": "https://medeo-desktop.play.one2x.ai/",
+  "repository": "https://github.com/JunWeiUp/medeo-plugins/tree/main/plugins/window-switcher",
+  "bugs": "https://github.com/JunWeiUp/medeo-plugins/issues"
+}

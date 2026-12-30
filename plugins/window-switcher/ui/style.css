@@ -1,0 +1,44 @@
+/* Colours, type and radii are One2X's, from the theme Medeo serves (/_medeo/theme.css).
+   The window is transparent and a little larger than the card, for its shadow (`SIZE` in src/model.ts). */
+:root {
+  --card: var(--color-surface-surface-container-lowest);
+  --text: var(--color-surface-on-surface); --sub: var(--color-surface-on-surface-variant);
+  /* The theme's own selection wash is too faint on a dark card to follow with the keys. */
+  --sel: light-dark(color-mix(in srgb, var(--color-schemes-primary) 16%, transparent), color-mix(in srgb, var(--color-schemes-primary) 48%, transparent));
+  --now: var(--medeo-hover);
+}
+html, body { height: 100%; background: transparent; color: var(--text); overflow: hidden; user-select: none; cursor: default; }
+
+.card { position: absolute; inset: 24px; overflow: hidden auto; scrollbar-width: none; padding: var(--space-s2); background: var(--card); border-radius: var(--shape-radius-16);
+  box-shadow: 0 0 0 .5px var(--color-surface-outline), 0 8px 22px light-dark(rgba(0,0,0,.24), rgba(0,0,0,.5)); opacity: 0; transition: transform .16s cubic-bezier(.2,.8,.2,1), opacity .12s linear; }
+.card::-webkit-scrollbar { display: none; }
+[data-mode=edge] .card { inset: 24px 24px 24px 8px; transform: translateX(calc(-100% - 40px)); opacity: 1; }
+[data-mode=edge][data-side=right] .card { inset: 24px 8px 24px 24px; transform: translateX(calc(100% + 40px)); }
+.card.in, [data-mode=edge] .card.in, [data-mode=edge][data-side=right] .card.in { transform: none; opacity: 1; }
+.still .card { transition: none; }
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+
+.row { display: flex; align-items: center; gap: var(--space-s2); height: 32px; padding: 0 var(--space-s2); border-radius: var(--shape-radius-8); }
+[data-mode=edge] .group + .group { margin-top: var(--space-s1); }
+[data-mode=switch] .row, [data-mode=list] .row { height: 36px; }
+.row.current { background: var(--now); }
+.row:hover, .row.sel { background: var(--sel); }
+/* Where a row is chosen with the keys, pointing at another one must not look like choosing it. */
+[data-mode=switch] .row:hover:not(.sel), [data-mode=list] .row:hover:not(.sel) { background: var(--now); }
+.ic { flex: none; width: 20px; height: 20px; border-radius: var(--shape-radius-4); }
+.ic img { display: block; width: 100%; height: 100%; }
+.ic.none { background: var(--now); }
+[data-mode=switch] .ic, [data-mode=list] .ic { width: 24px; height: 24px; }
+.t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.away .t { color: var(--sub); }
+.row.away .ic img { opacity: .5; }
+.mark { flex: none; display: grid; place-items: center; height: 14px; color: var(--sub); }
+.mark svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.mark text { fill: currentColor; stroke: none; font: 600 8.5px var(--font-family-plain); text-anchor: middle; }
+.app { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-medium-size); color: var(--sub); }
+[data-mode=switch] .app, [data-mode=list] .app { max-width: 150px; }
+
+.message { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-s1); height: 100%; padding: 0 var(--space-s4); text-align: center; }
+.message b { font-weight: var(--type-label-large-prominent-weight); }
+.message p { font-size: var(--type-label-medium-size); line-height: var(--type-label-medium-leading); }
+.message button { min-height: 32px; margin-top: var(--space-s2); padding: 0 var(--space-s4); }

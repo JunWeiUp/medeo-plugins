@@ -1,0 +1,14 @@
+{
+  "plugin.name": "Offline Pages",
+  "plugin.description": "Archive complete web pages from Chrome into Medeo and preview .medeoweb files offline.",
+  "command.offline-pages.open-file": "Open Offline Web Archive",
+  "command.offline-pages.status": "Receiver Status",
+  "command.offline-pages.prepare-replay": "Preview Offline Web Archive",
+  "command.offline-pages.delete": "Delete Cached Archive",
+  "window.preview_host": "Offline Pages",
+  "notification.saved_title": "Web page saved offline",
+  "notification.saved_synced_body": "{name} · Saved to Drive",
+  "notification.uploaded_title": "Synced to My assets",
+  "drive.request_reason": "Save offline web pages to your Medeo Drive folder so they sync to My assets.",
+  "ui.allow_drive": "Approve access to your Medeo Drive folder in the prompt to finish saving…"
+}

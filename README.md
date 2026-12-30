@@ -14,11 +14,10 @@ Source for the Medeo desktop plugins. Each plugin lives in `plugins/<name>/` and
 | [Mac Cleaner](plugins/mac-cleaner) | `app.medeo.mac-cleaner` | node | Finds caches, logs and leftovers; moves only what you choose to the Trash |
 | [Screenshot](plugins/screenshot) | `app.medeo.screenshot` | node | Capture part of the screen and annotate it in place |
 | [Window Ring](plugins/window-ring) | `app.medeo.window-ring` | sandbox | Move and resize windows with a ring or keyboard shortcuts |
+| [Window Switcher](plugins/window-switcher) | `app.medeo.window-switcher` | sandbox | Every app's windows at the side of the screen, under ⌥Tab and in the launcher; switches to exactly the one you choose (macOS) |
 | [Netdisk](plugins/netdisk) | `app.medeo.netdisk` | sandbox | File manager for Medeo Drive folders: store, take out, drag, rename, delete, sync state (macOS, Medeo 0.1.44+) |
+| [Offline Pages](plugins/offline-pages) | `app.medeo.offline-pages` | node | Save complete web pages from Chrome into Medeo Drive and replay `.medeoweb` archives offline |
 | [Test Lab](plugins/test-lab) | `app.medeo.test-lab` | sandbox | One tab per permission, for trying every plugin capability |
-
-Medeo's own two, [Offline Pages](plugins/offline-pages) and [Window Switcher](plugins/window-switcher), are developed with
-the plugin SDK instead.
 
 ## Development
 
@@ -50,8 +49,9 @@ there. Logs and commands: `npx medeo-plugin logs <plugin id>`, `npx medeo-plugin
 ### Whose plugin it is
 
 Medeo shows a plugin under the GitHub account that owns `repository` in its `about.json`
-(`https://github.com/JunWeiUp/medeo-plugins/…` → `JunWeiUp`). Medeo's own plugins, which are not in this
-repository, are shown as "Medeo official" instead. Both kinds are published in the same npm organization, `@medeo-plugin`.
+(`https://github.com/JunWeiUp/medeo-plugins/…` → `JunWeiUp`). One of Medeo's own adds `"official": true`
+there and is shown as "Medeo official" instead; the mark counts only in a package signed with the
+official key. Both kinds are published in the same npm organization, `@medeo-plugin`.
 
 Never commit signing keys. Packages signed with a different key than the installed copy are
 treated as a different publisher.

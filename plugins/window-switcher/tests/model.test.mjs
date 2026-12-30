@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, rowsOf, search, wrap } from '../src/model.ts';
+
+const win = (id, app, title, more = {}) => ({
+  id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,
+  frame: { x: 0, y: 0, width: 800, height: 600 }, display_id: '1', minimized: false, fullscreen: false, hidden: false, focused: false, ...more,
+});
+const screen = (id, x, width = 1000, height = 800) => ({ id, uuid: id, name: id, primary: id === '1', scale: 2, frame: { x, y: 0, width, height }, visible_frame: { x, y: 30, width, height: height - 30 } });
+// The main display in the middle, one on each side.
+const SCREENS = [screen('1', 0), screen('2', 1000), screen('3', -2560, 2560, 1440)];
+
+test('a row says what is unusual about its window, and only that', () => {
+  const rows = rowsOf([
+    win('a', 'Chrome', 'Docs', { focused: true }), win('b', 'Chrome', ''), win('c', 'Notes', 'x', { minimized: true, hidden: true }),
+    win('d', 'Mail', 'y', { hidden: true }), win('e', 'Code', 'z', { display_id: '3' }), win('f', 'Code', 'q', { display_id: '2' }), win('g', 'Code', 'r', { display_id: '' }),
+  ], SCREENS, '1');
+  assert.deepEqual(rows.map(r => [r.title, r.state, r.screen, r.current]), [
+    ['Docs', '', 0, true], ['Chrome', '', 0, false], ['x', 'minimized', 0, false], ['y', 'hidden', 0, false],
+    ['z', '', 1, false], ['q', '', 3, false], ['r', '', 0, false],
+  ], 'displays count from the left; a window without a title goes by its app');
+  assert.ok(rowsOf([win('e', 'Code', 'z', { display_id: '9' })], [SCREENS[0]], '1').every(r => r.screen === 0), 'one display needs no number');
+});
+
+test('the pointer is on exactly one display, also where two of them meet', () => {
+  const at = (x, y) => displayAt(SCREENS, { x, y })?.id;
+  assert.deepEqual([at(500, 400), at(999.9, 0), at(1000, 0), at(1999, 799), at(-0.1, 10), at(0, 10), at(-2560, 1439)], ['1', '1', '2', '2', '3', '1', '3']);
+  // Below the shorter displays there is nothing: the nearest one counts.
+  assert.deepEqual([at(500, 801), at(1500, 5000), at(2000, 100)], ['1', '2', '2']);
+  assert.equal(displayAt([], { x: 0, y: 0 }), undefined);
+});
+
+test('windows of one app stand together, most recent app first', () => {
+  const rows = rowsOf([win('a', 'Chrome', '1'), win('b', 'Code', '2'), win('c', 'Chrome', '3')], [SCREENS[0]], '1');
+  assert.deepEqual(grouped(rows).map(g => g.map(r => r.id)), [['a', 'c'], ['b']]);
+});
+
+test('a list on screen keeps its order; closed windows go, new ones come last', () => {
+  const now = [win('new', 'Mail', 'n'), win('c', 'Code', '3'), win('a', 'Code', '1')];
+  assert.deepEqual(keepOrder(['a', 'b', 'c'], now).map(w => w.id), ['a', 'c', 'new']);
+  assert.deepEqual([wrap(-1, 3), wrap(3, 3), wrap(4, 3), wrap(1, 0)], [2, 0, 1, 0]);
+});
+
+test('the side panel hangs on the edge, in the middle, and always under the pointer', () => {
+  const area = SCREENS[2].visible_frame, height = 400;
+  const at = (side, y) => place('edge', side, height, area, y);
+  const middle = at('left', 700);
+  assert.equal(middle.x, -2560);
+  assert.equal(middle.y + SIZE.shadow, Math.round(area.y + (area.height - height) / 2));
+  assert.equal(at('right', 700).x + at('right', 700).width, 0);
+  for (const side of ['left', 'right']) for (const y of [31, 45, 200, 500, 720, 900, 1300, 1420, 1439]) {
+    const f = at(side, y), x = side === 'left' ? -2560 : -0.5;
+    assert.ok(covers(f, { x, y }), `${side} ${y}: ${JSON.stringify(f)}`);
+    assert.ok(f.y >= area.y && f.y + f.height <= area.y + area.height, `${side} ${y} stays on the display`);
+  }
+  const tall = place('edge', 'left', 5000, area, 100);
+  assert.deepEqual([tall.y, tall.height], [area.y, area.height], 'a long list scrolls inside the display');
+});
+
+test('a centred list fits its rows and any display', () => {
+  const rows = rowsOf(Array.from({ length: 30 }, (_, i) => win(String(i), 'Code', String(i))), [SCREENS[0]], '1');
+  assert.equal(cardHeight('switch', rows), SIZE.pad * 2 + 14 * SIZE.tall);
+  assert.equal(cardHeight('edge', rows), SIZE.pad * 2 + 30 * SIZE.row);
+  assert.equal(cardHeight('switch', []), SIZE.message);
+  const f = place('switch', 'left', cardHeight('switch', rows.slice(0, 5)), SCREENS[0].visible_frame);
+  assert.equal(f.x + f.width / 2, 500);
+  const small = place('list', 'left', 900, { x: 0, y: 30, width: 400, height: 300 });
+  assert.ok(small.width === 400 && small.y >= 30 && small.y + small.height <= 330, JSON.stringify(small));
+});
+
+test('search: every word counts, the better match first, then the more recent', () => {
+  const windows = [
+    win('1', 'Google Chrome', 'Release notes – medeo'), win('2', 'Visual Studio Code', 'worker.ts — medeo-plugins'),
+    win('3', '微信', '产品群'), win('4', 'Notes', 'Chrome extensions'), win('5', 'Terminal', 'zsh'), win('6', 'Terminal', 'npm run chrome'),
+  ];
+  const found = query => search(windows, query).map(w => w.id);
+  assert.deepEqual(found('terminal'), ['5', '6']);
+  assert.deepEqual(found('vsc'), ['2'], 'initials');
+  assert.deepEqual(found('chrome'), ['4', '1', '6'], 'start of a title, then words, app name before title');
+  assert.deepEqual(found('chrome rel'), ['1']);
+  assert.deepEqual(found('产品'), ['3']);
+  assert.deepEqual(found('微'), ['3']);
+  assert.deepEqual(found('nothing here'), []);
+  assert.deepEqual(found('  ').length, 6);
+  assert.deepEqual(found('TÉRMINAL zsh'), ['5'], 'case and accents do not matter');
+});
