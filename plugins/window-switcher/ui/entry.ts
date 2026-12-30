@@ -1,12 +1,13 @@
 // Draws what the worker sends and reports what the user does. It keeps no state of its own
-// beyond the last message, so a reload or a new session starts clean.
+// beyond the last message and what is typed, so a reload or a new session starts clean.
 import { channel, i18n, operations, windowManagement } from '@one2x/medeo-plugin-sdk';
 import { NAME_LENGTH, SLOTS, TITLE_LENGTH } from '../src/containers.ts';
-import { sections, type Box, type Row } from '../src/model.ts';
+import { act, chordOf, composing } from '../src/keys.ts';
+import { sections, type Box, type Row, type Section, type Tab } from '../src/model.ts';
 import type { Edit, FromPage, FromWorker, Show } from '../src/protocol.ts';
 
 const send = (message: FromPage) => { void channel.post(message); };
-const card = document.getElementById('card')!, root = document.documentElement;
+const card = document.getElementById('card')!, list = document.getElementById('list')!, field = document.getElementById('find') as HTMLInputElement, root = document.documentElement;
 let view: Show | undefined, strings: Record<string, string> = {};
 const icons = new Map<string, string>();
 const tr = (key: string, values: Record<string, string> = {}) =>
@@ -38,12 +39,12 @@ function line(row: Row, first: boolean): HTMLElement {
   // An option hides what is inside it from assistive technology, and at the side a row has a button.
   e.setAttribute('role', view?.mode === 'edge' ? 'listitem' : 'option');
   if (view?.stays) e.tabIndex = -1;
-  e.classList.toggle('current', row.current); e.classList.toggle('away', row.state !== '');
+  e.classList.toggle('current', row.current); e.classList.toggle('away', row.state !== ''); e.classList.toggle('behind', !!row.behind);
   e.append(first ? icon(row) : el('span', 'ic'), el('span', 't', row.title));
   if (view?.mode === 'edge') e.append(more('window-switcher.put', tr('container.put'), { window: row.id }));
   if (state) e.append(state);
   if (first && row.app !== row.title) e.append(el('span', 'app', row.app));
-  e.title = [...new Set([row.title, row.app, state?.title])].filter(Boolean).join(' · ');
+  e.title = [...new Set([row.title, row.app, state?.title, row.behind ? tr('workspace.behind') : ''])].filter(Boolean).join(' · ');
   e.setAttribute('aria-label', e.title);
   return e;
 }
@@ -56,12 +57,12 @@ function button(cls: string, text: string, testid: string, run: () => void): HTM
   return e;
 }
 /** The dots that come with the pointer at the end of a line. */
-function more(testid: string, label: string, what: { window: string } | { container: string }): HTMLElement {
+function more(testid: string, label: string, what: { window: string } | { container: string } | { workspace: string }): HTMLElement {
   const e = button('more', '⋯', testid, () => change({ type: 'edit', ...what }));
   e.title = label; e.setAttribute('aria-label', label);
   return e;
 }
-function key(box: Box): HTMLElement | null {
+function key(box: Pick<Box, 'key' | 'blocked'>): HTMLElement | null {
   if (!box.key) return null;
   const e = el('kbd', box.blocked ? 'blocked' : '', box.key);
   if (box.blocked) e.title = tr('container.blocked', { key: box.key });
@@ -74,6 +75,28 @@ function head(box: Box): HTMLElement {
   if (keys) e.append(keys);
   return e;
 }
+/** The heading of what is set aside, and of what is in no container. */
+function place(name: 'stash' | 'none'): HTMLElement {
+  const e = el('div', 'head place');
+  e.dataset.testid = `window-switcher.${name}`; e.append(el('span', 't', tr(`workspace.${name}`)));
+  return e;
+}
+/** The workspaces side by side; the last button makes another one. */
+function strip(all: Tab[]): HTMLElement {
+  const e = el('div', 'tabs');
+  e.setAttribute('role', 'group'); e.setAttribute('aria-label', tr('workspace.all'));
+  for (const tab of all) {
+    const box = el('div', 'tab'), go = button('go', tab.name, 'window-switcher.workspace', () => change({ type: 'go', workspace: tab.id }));
+    box.dataset.workspace = tab.id; box.classList.toggle('on', tab.active);
+    go.title = [tab.name, tab.key].filter(Boolean).join('  '); go.setAttribute('aria-pressed', String(tab.active));
+    box.append(go, more('window-switcher.workspace-edit', tr('workspace.edit'), { workspace: tab.id }));
+    e.append(box);
+  }
+  const add = button('add', '+', 'window-switcher.workspace-new', () => change({ type: 'edit', create: true }));
+  add.title = tr('workspace.new'); add.setAttribute('aria-label', add.title);
+  e.append(add);
+  return e;
+}
 const bar = (...content: Node[]) => {
   const e = el('div', 'bar'), back = button('back', '‹', 'window-switcher.back', () => leave());
   back.title = tr('container.back'); back.setAttribute('aria-label', back.title);
@@ -84,6 +107,16 @@ const bar = (...content: Node[]) => {
 let flush = () => {};
 const leave = () => { flush(); change({ type: 'edit' }); };
 
+/** A name that is stored when it was typed. */
+function nameField(value: string, label: string, testid: string, save: (name: string) => void): HTMLInputElement {
+  const e = el('input', 'name') as HTMLInputElement;
+  Object.assign(e, { type: 'text', value, maxLength: NAME_LENGTH }); e.dataset.testid = testid; e.setAttribute('aria-label', label);
+  let sent = value;
+  flush = () => { const name = e.value.trim(); if (name && name !== sent) { sent = name; save(name); } };
+  e.addEventListener('change', () => flush());
+  e.addEventListener('keydown', event => { if (event.key === 'Enter' && !composing(event)) leave(); });
+  return e;
+}
 /** Which windows, then the number: a click on a number puts them there. */
 function putForm(v: Show, edit: Extract<Edit, { window: Row }>): Node[] {
   const { window } = edit, alone = v.rows.filter(r => r.appId === window.appId).length < 2;
@@ -116,16 +149,90 @@ function putForm(v: Show, edit: Extract<Edit, { window: Row }>): Node[] {
     scope(all, tr('container.all', { app: window.app })), scope(some, tr('container.title'), field),
     el('div', 'label', tr('container.where')), slots,
     ...(there ? [button('wide', tr('container.out', { name: there.name }), 'window-switcher.out', () => change({ type: 'out', window: window.id }))] : []),
+    ...(!v.tabs.length ? [] : edit.aside ? [button('wide', tr('container.out', { name: tr('workspace.stash') }), 'window-switcher.out', () => change({ type: 'out', window: window.id }))]
+      : [button('wide', tr('workspace.put_aside'), 'window-switcher.stash', () => change({ type: 'stash', window: window.id }))]),
+    button('wide', tr('app.names', { app: window.app }), 'window-switcher.names', () => change({ type: 'edit', window: window.id, names: true })),
   ];
 }
-function boxForm(box: Box): Node[] {
-  const field = el('input', 'name') as HTMLInputElement;
-  Object.assign(field, { type: 'text', value: box.name, maxLength: NAME_LENGTH }); field.dataset.testid = 'window-switcher.name';
-  field.setAttribute('aria-label', tr('container.name'));
-  let sent = box.name;
-  flush = () => { const name = field.value.trim(); if (name && name !== sent) { sent = name; change({ type: 'rename', container: box.id, name }); } };
-  field.addEventListener('change', () => flush());
-  field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) leave(); });
+/** The other names of an app: what the user said, and one more. */
+function namesForm(edit: Extract<Edit, { app: Row }>): Node[] {
+  const { app, own } = edit, name = el('input') as HTMLInputElement;
+  const save = () => { if (name.value.trim()) change({ type: 'add-name', window: app.id, name: name.value.trim() }); else name.focus(); };
+  Object.assign(name, { type: 'text', maxLength: TITLE_LENGTH }); name.dataset.testid = 'window-switcher.app-name'; name.setAttribute('aria-label', tr('app.other'));
+  name.addEventListener('keydown', event => { if (event.key === 'Enter' && !composing(event)) save(); });
+  const line = el('div', 'scope'); line.append(name, button('small', tr('app.add'), 'window-switcher.app-add', save));
+  return [
+    bar(icon(app), el('span', 't', app.app)), el('div', 'label', tr('app.other')), line, el('div', 'label', tr('app.own')),
+    ...(own.length ? own.map(({ id, names }) => rule(names.join(' = '), tr('app.drop'), 'window-switcher.app-drop', () => change({ type: 'drop-app', app: id }))) : [el('div', 'rule none', tr('app.none'))]),
+  ];
+}
+/** A line that can be taken away. */
+function rule(text: string, label: string, testid: string, run: () => void): HTMLElement {
+  const e = el('div', 'rule'), drop = button('drop', '×', testid, run), t = el('span', 't', text);
+  drop.title = label; drop.setAttribute('aria-label', `${label}: ${text}`); t.title = text; e.append(t, drop);
+  return e;
+}
+/** How many windows a container holds, and where the others go. */
+function limits(box: Box): Node[] {
+  const now = box.capacity ?? 0, over = box.overflow ?? 'stash', numbers = el('div', 'numbers');
+  const set = (capacity: number, overflow: 'stash' | 'stack') => { flush(); change({ type: 'limit', container: box.id, capacity: capacity || null, overflow }); };
+  for (let n = 0; n < 9; n++) {
+    const e = button('number used', n ? String(n) : '∞', 'window-switcher.capacity', () => set(n, over));
+    e.classList.toggle('on', n === now); e.setAttribute('aria-pressed', String(n === now));
+    if (!n) { e.title = tr('container.any'); e.setAttribute('aria-label', e.title); }
+    numbers.append(e);
+  }
+  const choice = el('div', 'scope');
+  for (const way of ['stash', 'stack'] as const) {
+    const radio = el('input') as HTMLInputElement, text = el('label', '', tr(`container.over_${way}`)) as HTMLLabelElement;
+    Object.assign(radio, { type: 'radio', name: 'over', id: `over-${way}`, checked: way === over, disabled: !now });
+    radio.dataset.testid = `window-switcher.over-${way}`; radio.addEventListener('change', () => set(now, way));
+    text.htmlFor = radio.id; choice.append(radio, text);
+  }
+  return [el('div', 'label', tr('container.capacity')), numbers, choice];
+}
+/** Waits for the next shortcut that is pressed. */
+let record: ((keys: string) => void) | undefined;
+function workspaceForm(v: Show, tab: Tab): Node[] {
+  const at = v.tabs.indexOf(tab), name = nameField(tab.name, tr('workspace.name'), 'window-switcher.workspace-name', text => change({ type: 'rename-workspace', workspace: tab.id, name: text }));
+  const set = (keys: string | null) => { flush(); change({ type: 'keys', workspace: tab.id, keys }); };
+  const keys = el('div', 'scope'), press = button('small', tab.key || tr('workspace.no_keys'), 'window-switcher.workspace-keys', () => { press.textContent = tr('workspace.press'); record = set; });
+  if (tab.blocked) { press.classList.add('blocked'); press.title = tr('container.blocked', { key: tab.key }); }
+  keys.append(press);
+  if (tab.key) { const clear = button('drop', '×', 'window-switcher.workspace-keys-clear', () => set(null)); clear.title = tr('workspace.clear_keys'); clear.setAttribute('aria-label', clear.title); keys.append(clear); }
+  const boxes = v.boxes.map(box => {
+    const e = el('div', 'scope'), tick = el('input') as HTMLInputElement, text = el('label', 't', box.name) as HTMLLabelElement;
+    Object.assign(tick, { type: 'checkbox', id: `in-${box.id}`, checked: tab.containers.includes(box.id) }); tick.dataset.testid = 'window-switcher.member'; tick.dataset.slot = String(box.slot);
+    tick.addEventListener('change', () => { flush(); change({ type: 'member', workspace: tab.id, container: box.id }); });
+    text.htmlFor = tick.id; e.append(tick, el('span', 'slot', String(box.slot)), text);
+    return e;
+  });
+  const order = el('div', 'pair');
+  for (const [by, id, off] of [[-1, 'earlier', at === 0], [1, 'later', at === v.tabs.length - 1]] as const) {
+    const e = button('small', tr(`workspace.${id}`), `window-switcher.workspace-${id}`, () => { flush(); change({ type: 'move-workspace', workspace: tab.id, by }); });
+    e.disabled = off; order.append(e);
+  }
+  return [
+    bar(name), el('div', 'label', tr('workspace.keys')), keys, el('div', 'label', tr('workspace.boxes')), ...(boxes.length ? boxes : [el('div', 'rule none', tr('workspace.no_boxes'))]), order,
+    button('wide danger', tr('workspace.remove'), 'window-switcher.workspace-remove', () => change({ type: 'remove-workspace', workspace: tab.id })),
+  ];
+}
+/** A new workspace: with what is on screen, or empty. */
+function createForm({ create }: Extract<Edit, { create: unknown }>): Node[] {
+  const name = el('input', 'name') as HTMLInputElement, make = (save: boolean) => change({ type: 'create', name: name.value.trim() || create.name, save });
+  Object.assign(name, { type: 'text', value: create.name, maxLength: NAME_LENGTH }); name.dataset.testid = 'window-switcher.workspace-name'; name.setAttribute('aria-label', tr('workspace.name'));
+  name.addEventListener('keydown', event => { if (event.key === 'Enter' && !composing(event) && create.boxes.length) make(true); });
+  const boxes = create.boxes.map(box => { const e = el('div', 'rule'); e.append(el('span', 'slot', String(box.slot)), el('span', 't', box.name), ...(box.fresh ? [el('span', 'app', tr('container.free'))] : [])); return e; });
+  const save = button('wide primary', tr('workspace.save'), 'window-switcher.workspace-save', () => make(true));
+  save.disabled = !create.boxes.length;
+  const left = el('div', 'rule none'), text = tr('workspace.left', { apps: create.left.join(', ') }); left.append(el('span', 't', text)); left.title = text;
+  return [
+    bar(name), el('div', 'label', tr('workspace.holds')), ...(boxes.length ? boxes : [el('div', 'rule none', tr('empty'))]), ...(create.left.length ? [left] : []),
+    save, button('wide', tr('workspace.empty_one'), 'window-switcher.workspace-blank', () => make(false)),
+  ];
+}
+function boxForm(v: Show, box: Box): Node[] {
+  const name = nameField(box.name, tr('container.name'), 'window-switcher.name', text => change({ type: 'rename', container: box.id, name: text }));
   const numbers = el('div', 'numbers');
   for (const slot of SLOTS) {
     const other = view?.boxes.find(b => b.slot === slot && b.id !== box.id);
@@ -135,25 +242,23 @@ function boxForm(box: Box): Node[] {
     e.title = other ? tr('container.swap', { name: other.name }) : '';
     numbers.append(e);
   }
-  const rules = box.rules.map((rule, index) => {
-    const e = el('div', 'rule'), text = rule.title ? tr('container.rule', { app: rule.app, title: rule.title }) : tr('container.all', { app: rule.app });
-    const drop = button('drop', '×', 'window-switcher.drop-rule', () => { flush(); change({ type: 'drop-rule', container: box.id, index }); });
-    drop.title = tr('container.drop'); drop.setAttribute('aria-label', `${drop.title}: ${text}`);
-    const t = el('span', 't', text); t.title = text; e.append(t, drop);
-    return e;
-  });
+  const rules = box.rules.map(({ app, title }, index) => rule(title ? tr('container.rule', { app, title }) : tr('container.all', { app }), tr('container.drop'), 'window-switcher.drop-rule', () => { flush(); change({ type: 'drop-rule', container: box.id, index }); }));
   const keys = key(box);
   return [
-    bar(field, ...(keys ? [keys] : [])),
+    bar(name, ...(keys ? [keys] : [])),
     el('div', 'label', tr('container.number')), numbers,
     el('div', 'label', tr('container.rules')), ...(rules.length ? rules : [el('div', 'rule none', tr('container.no_rules'))]),
+    ...(v.tabs.length ? limits(box) : []),
     button('wide danger', tr('container.remove'), 'window-switcher.remove', () => change({ type: 'remove', container: box.id })),
   ];
 }
 function form(v: Show, edit: Edit): Node[] | undefined {
   if ('window' in edit) return putForm(v, edit);
+  if ('app' in edit) return namesForm(edit);
+  if ('create' in edit) return createForm(edit);
+  if ('workspace' in edit) { const tab = v.tabs.find(t => t.id === edit.workspace); return tab && workspaceForm(v, tab); }
   const box = v.boxes.find(b => b.id === edit.container);
-  return box && boxForm(box);
+  return box && boxForm(v, box);
 }
 
 function message(title: string, detail = '', action?: { label: string; run: () => Promise<unknown> }): HTMLElement {
@@ -172,39 +277,44 @@ function draw(): void {
   const v = view;
   if (!v) return;
   root.dataset.mode = v.mode; root.dataset.side = v.side; root.classList.toggle('form', !!v.edit);
-  for (const name of ['role', 'aria-label', 'aria-activedescendant']) card.removeAttribute(name);
-  flush = () => {};
+  for (const name of ['role', 'aria-label', 'aria-activedescendant']) list.removeAttribute(name);
+  field.removeAttribute('aria-activedescendant');
+  flush = () => {}; record = undefined;
+  // In the list that stays the field is there from the start; while ⌥ is held it comes with the first letter.
+  const typed = !!field.value;
+  field.hidden = !!v.notice || !!v.edit || v.state !== 'ready' || !(v.mode === 'list' ? typed || v.rows.length : v.mode === 'switch' && typed);
+  if (v.mode === 'list' && !field.hidden) field.focus();
   const content = v.edit && !v.notice ? form(v, v.edit) : undefined;
-  if (content) card.replaceChildren(...content);
-  else if (v.notice) card.replaceChildren(message(v.notice));
-  else if (v.state === 'denied') card.replaceChildren(message(tr('denied.title'), tr('denied.detail'), { label: tr('denied.allow'), run: async () => operations.wait(await windowManagement.request()) }));
-  else if (!v.rows.length) card.replaceChildren(message(tr(v.state === 'ready' ? 'empty' : 'starting')));
+  if (content) list.replaceChildren(...content);
+  else if (v.notice) list.replaceChildren(message(v.notice));
+  else if (v.state === 'denied') list.replaceChildren(message(tr('denied.title'), tr('denied.detail'), { label: tr('denied.allow'), run: async () => operations.wait(await windowManagement.request()) }));
+  else if (!v.rows.length) list.replaceChildren(message(tr(v.state !== 'ready' ? 'starting' : typed ? 'find.none' : 'empty')));
   else {
-    const top = card.scrollTop;
-    if (v.mode !== 'edge') card.setAttribute('role', 'listbox');
-    card.setAttribute('aria-label', tr('plugin.name'));
-    card.replaceChildren(...(v.mode === 'edge' ? sections(v.rows, v.boxes) : v.rows.map(r => ({ rows: [r], box: undefined }))).map(({ box, rows }) => {
+    const top = list.scrollTop, parts: Section[] = v.mode === 'edge' ? sections(v.rows, v.boxes, v.tabs) : v.rows.map(r => ({ rows: [r] }));
+    if (v.mode !== 'edge') list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', tr('plugin.name'));
+    list.replaceChildren(...(v.mode === 'edge' && v.tabs.length ? [strip(v.tabs)] : []), ...parts.map(({ box, place: name, rows }) => {
       const group = el('div', 'group');
       group.setAttribute('role', v.mode === 'edge' ? 'list' : 'presentation');
-      if (v.mode === 'edge') group.setAttribute('aria-label', box?.name ?? rows[0].app);
-      if (box) group.append(head(box));
+      if (v.mode === 'edge') group.setAttribute('aria-label', box?.name ?? (name ? tr(`workspace.${name}`) : rows[0].app));
+      if (box) group.append(head(box)); else if (name) group.append(place(name));
       // In a container apps mix: each row says whose it is, unless the one above is of the same app.
       group.append(...rows.map((row, i) => line(row, i === 0 || rows[i - 1].appId !== row.appId)));
       return group;
     }));
-    card.scrollTop = top;
+    list.scrollTop = top;
     if (v.mode !== 'edge') choose(v.selected);
     else if (v.stays) choose(v.selected);
   }
 }
 function choose(id: string | null): void {
-  for (const e of card.querySelectorAll<HTMLElement>('.row')) {
+  for (const e of list.querySelectorAll<HTMLElement>('.row')) {
     const on = e.dataset.id === id;
     e.classList.toggle('sel', on);
     // At the side these are lines of lists, not options: the focus itself says which one it is.
     if (view?.stays) { if (on) e.focus(); continue; }
     e.setAttribute('aria-selected', String(on));
-    if (on) { e.scrollIntoView({ block: 'nearest' }); card.setAttribute('aria-activedescendant', e.id); }
+    if (on) { e.scrollIntoView({ block: 'nearest' }); (field.hidden ? list : field).setAttribute('aria-activedescendant', e.id); }
   }
 }
 /** Puts the card out of sight at once; the way in is played when the window is really on screen. */
@@ -218,7 +328,7 @@ channel.onMessage<FromWorker>(m => {
     case 'show': {
       const again = view?.session === m.session;
       view = m;
-      if (!again) { rewind(); card.scrollTop = 0; }
+      if (!again) { rewind(); list.scrollTop = 0; field.value = m.query; }
       draw(); enter();
       break;
     }
@@ -244,22 +354,38 @@ card.addEventListener('click', event => {
 root.addEventListener('mouseleave', () => { if (view?.mode === 'edge') send({ type: 'leave', session: view.session }); });
 window.addEventListener('contextmenu', event => {
   event.preventDefault();
-  (event.target as Element).closest?.('[data-mode=edge] :is(.row, .head)')?.querySelector<HTMLElement>('.more')?.click();
+  (event.target as Element).closest?.('[data-mode=edge] :is(.row, .head, .tab)')?.querySelector<HTMLElement>('.more')?.click();
 });
+/** What is typed goes to the worker, which answers with what it finds. A word an input method is still at does not. */
+const find = () => { if (view) send({ type: 'find', session: view.session, text: field.value }); };
+field.addEventListener('input', event => { if (!(event as InputEvent).isComposing) find(); });
+field.addEventListener('compositionend', find);
+window.addEventListener('focus', () => { if (view?.mode === 'list' && !field.hidden) field.focus(); });
 window.addEventListener('keydown', event => {
   if (!view) return;
+  if (record) {
+    event.preventDefault();
+    const keys = chordOf(event), done = record;
+    if (event.key === 'Escape') draw(); else if (keys) { record = undefined; done(keys); }
+    return;
+  }
   // The fields of a form have their keys to themselves; Esc goes back to the list.
-  if (view.edit) { if (event.key === 'Escape' && !event.isComposing) leave(); return; }
-  const session = view.session, by = event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey) ? 1 : event.key === 'ArrowUp' || event.key === 'Tab' ? -1 : 0;
-  if (by) { event.preventDefault(); send({ type: 'move', session, by }); }
-  else if (event.key === 'Escape') send({ type: 'cancel', session });
+  if (view.edit) { if (event.key === 'Escape' && !composing(event)) leave(); return; }
+  const session = view.session, what = act(event, view.mode === 'switch' ? 'switch' : 'list');
+  if (what === 'cancel') send({ type: 'cancel', session });
   // Return on the button of a message is the button's.
-  else if (event.key === 'Enter' && view.rows.length && (!view.stays || view.selected)) send({ type: 'commit', session });
+  else if (what === 'commit') { if (view.rows.length && (!view.stays || view.selected)) send({ type: 'commit', session }); }
+  else if (typeof what === 'object' && 'move' in what) { event.preventDefault(); send({ type: 'move', session, by: what.move }); }
+  else if (what && view.mode !== 'edge' && view.state === 'ready' && !view.notice) {
+    event.preventDefault();
+    field.value = what === 'erase' ? [...field.value].slice(0, -1).join('') : field.value + what.text;
+    find();
+  }
 });
 window.addEventListener('keyup', event => { if (event.key === 'Alt' && view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
 // A click elsewhere: Medeo hides the window, the worker has to know.
 window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit || view.stays)) { flush(); send({ type: 'cancel', session: view.session }); } });
 
-const load = async () => { strings = await i18n.catalog(); document.title = tr('plugin.name'); draw(); };
+const load = async () => { strings = await i18n.catalog(); document.title = tr('plugin.name'); field.placeholder = tr('find.hint'); field.setAttribute('aria-label', field.placeholder); draw(); };
 i18n.onDidChangeLocale(() => void load().catch(() => {}));
 void load().catch(() => {}).finally(() => send({ type: 'hello' }));

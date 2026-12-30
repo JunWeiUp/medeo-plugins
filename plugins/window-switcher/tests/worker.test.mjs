@@ -1,67 +1,7 @@
 // The worker against a scripted Medeo: what it shows, when it goes away, and what it switches to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withFakeHost } from '@one2x/medeo-plugin-sdk/testing';
-
-const win = (id, app, title, more = {}) => ({
-  id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,
-  frame: { x: 0, y: 0, width: 800, height: 600 }, display_id: '1', minimized: false, fullscreen: false, hidden: false, focused: false, ...more,
-});
-const SCREENS = [{ id: '1', uuid: 'u1', name: 'Built-in', primary: true, scale: 2, frame: { x: 0, y: 0, width: 1500, height: 980 }, visible_frame: { x: 0, y: 40, width: 1500, height: 940 } }];
-const THREE = [win('a', 'Chrome', 'Docs', { focused: true }), win('b', 'Code', 'worker.ts'), win('c', 'Chrome', 'Mail')];
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function until(check, what) { for (let i = 0; i < 300; i++) { if (check()) return; await sleep(10); } assert.fail(`timed out: ${what}`); }
-
-let copies = 0;
-/** Runs the plugin with a desktop the test changes: `desk.windows`, `desk.pointer`, `desk.activate`. */
-async function desktop(options, run) {
-  const desk = { state: 'ready', windows: THREE, revision: 1, pointer: { x: 0, y: 500, modifiers: [] }, activate: () => ({ focused: true }), queue: { edges: [], shortcuts: [] }, calls: [], ...options };
-  const done = result => ({ id: 'op', status: 'completed', result, released: true });
-  const settle = make => async args => { try { return done(await make(args)); } catch (error) { return { id: 'op', status: 'failed', error: error.message, released: true }; } };
-  const shortcuts = new Map();
-  const handlers = {
-    'window_management.list': async () => { if (desk.slow) await sleep(desk.slow); return { state: desk.state, revision: desk.revision, windows: desk.state === 'ready' ? desk.windows : [], next: null }; },
-    'window_management.screens': settle(() => desk.screens ?? SCREENS),
-    'window_management.pointer': settle(() => desk.pointer),
-    'window_management.icons': settle(({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, 'aWNvbg=='])) })),
-    'window_management.edges': settle(({ edges }) => ({ watching: edges })),
-    'window_management.activate': settle(({ id }) => desk.activate(id)),
-    'window_management.edge_events': () => desk.queue.edges.splice(0),
-    'shortcuts.events': () => desk.queue.shortcuts.splice(0),
-    'shortcuts.list': () => [...shortcuts].map(([id, accelerator]) => ({ id, accelerator, open_ui: false })),
-    'shortcuts.register': ({ id, accelerator }) => { if (desk.taken?.includes(accelerator)) throw new Error('shortcut_conflict'); shortcuts.set(id, accelerator); return null; },
-    'shortcuts.unregister': ({ id }) => { shortcuts.delete(id); return null; },
-    'windows.open': args => { desk.panel = { ...args, visible: true }; return { id: args.id }; },
-    'windows.hide': () => { if (desk.panel) desk.panel.visible = false; return null; },
-    'windows.setBounds': ({ bounds }) => { desk.panel.bounds = bounds; return null; },
-    'i18n.t': ({ key, params }) => params?.app ? `${key} ${params.app}` : key,
-    // Not allowed unless a test has apps: as for whoever has not granted it, and on a system without it.
-    'applications.list': ({ refresh }) => { if (!desk.apps) throw new Error('permission_denied'); if (refresh && desk.appsLater) desk.apps = desk.appsLater; return { status: 'ready', error: null, incomplete: false, total: desk.apps.length, entries: desk.apps }; },
-    'applications.launch': ({ id }) => { desk.launched = { id: `job${id}`, status: 'running', error: null }; void Promise.resolve(desk.onLaunch?.(id)).then(() => { desk.launched = { ...desk.launched, status: 'completed' }; }, error => { desk.launched = { ...desk.launched, status: 'failed', error: error.message }; }); return { id: `job${id}`, status: 'running' }; },
-    'applications.state': () => ({ status: 'ready', error: null, launch: desk.launched ?? null }),
-  };
-  for (const [name, handler] of Object.entries(handlers)) handlers[name] = args => { desk.calls.push([name, args]); return handler(args); };
-  await withFakeHost({ handlers, storage: { welcomed: true, ...options.storage }, config: { edge: true, side: 'left', shortcut: true, numbers: 'auto', ...options.config } }, async host => {
-    const { activate, deactivate } = await import(`../worker.ts?copy=${++copies}`);
-    const seen = [];
-    const off = host.api.onMessage(m => seen.push(m));
-    Object.assign(desk, {
-      host, seen, keys: () => Object.fromEntries([...shortcuts].filter(([id]) => id.startsWith('slot-'))),
-      last: type => seen.filter(m => m.type === type).at(-1),
-      count: name => desk.calls.filter(([n]) => n === name).length,
-      say: message => host.emitMessage({ session: desk.last('show')?.session, ...message }),
-      ring: (channel, ...items) => { desk.queue[channel]?.push(...items); host.emitEvent({ type: 'signal', channel }); },
-      edge: (y = 500) => desk.ring('edges', { edge: 'left', display_id: '1', x: 0, y }),
-      tab: (id = 'next') => desk.ring('shortcuts', { id }),
-      changed: windows => { desk.windows = windows; desk.revision++; desk.ring('windows'); },
-      activated: () => desk.calls.filter(([n]) => n === 'window_management.activate').map(([, a]) => a.id),
-    });
-    await activate(host.context);
-    await until(() => desk.count('window_management.list') > 0 && (options.config?.edge === false || desk.count('window_management.edges') > 0), 'the plugin to start');
-    await sleep(30);
-    try { await run(desk); } finally { deactivate(); off(); }
-  });
-}
+import { SCREENS, THREE, desktop, sleep, until, win } from './desktop.mjs';
 
 test('the panel slides out at the edge without the keyboard, and a click switches to exactly that window', async () => {
   await desktop({}, async desk => {

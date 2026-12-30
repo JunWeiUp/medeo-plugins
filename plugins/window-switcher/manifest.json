@@ -27,6 +27,10 @@
     {
       "id": "window-switcher.open",
       "title": "Show All Windows"
+    },
+    {
+      "id": "window-switcher.save-workspace",
+      "title": "Save Windows as a Workspace"
     }
   ],
   "contributes": {
@@ -80,6 +84,15 @@
             "window",
             "switch",
             "tab"
+          ]
+        },
+        {
+          "command": "window-switcher.save-workspace",
+          "subtitle": "A container for each app, brought to the front together",
+          "keywords": [
+            "workspace",
+            "layout",
+            "container"
           ]
         }
       ]

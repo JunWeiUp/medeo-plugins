@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, placeBeside, rowsOf, search, sections, wrap } from '../src/model.ts';
+import { SIZE, cardHeight, covers, displayAt, grouped, keepOrder, place, placeBeside, rowsOf, sections, wrap } from '../src/model.ts';
+import { search } from '../src/search.ts';
 
 const win = (id, app, title, more = {}) => ({
   id, title, application: app, application_id: `id.${app}`, application_path: `/Applications/${app}.app`, bundle_id: `id.${app}`,

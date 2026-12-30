@@ -9,6 +9,12 @@ See the windows of every app at the side of the screen, and switch to exactly th
 - **⌥Tab, on Windows Alt+`** (the key above Tab)**.** Hold ⌥ or Alt and press the other key to go through the windows, most recent first; Shift goes back, the arrow keys work too. The list opens on the display the pointer is on. Let go to switch, Esc to stay. A quick tap goes straight back to the window before this one.
 - **The launcher.** Type part of a title or an app's name to find a window, or `windows` to see them all.
 
+## Find a window by typing
+
+Type while you hold ⌥Tab, or in the list of Show All Windows. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
+
+![Finding a window by typing](media/en/find.png)
+
 A number says which display a window is on when it is not this one, counted from the left. Minimized windows and windows of hidden apps are greyed and marked, and come back when you choose them.
 
 It needs Medeo 0.1.91 or later, on macOS or Windows.
@@ -26,17 +32,34 @@ A container is a fixed place with a number from 1 to 9 that windows go into by t
 
 Only numbers that have a container are taken. A key that another app already has is crossed out.
 
+### One app, two systems
+
+微信 put into a container on a Mac is known as WeChat on Windows. The plugin knows about 50 common apps. Add your own under ⋯ on a window, Other names…, with the name the app has on the other system.
+
+## Workspaces
+
+A workspace is a group of containers that come to the front together. Without one, everything stays as it was.
+
+- **Save:** run Save Windows as a Workspace in the launcher. Each app on screen gets a container; those that have one keep it. You see which containers it will hold before anything is saved.
+- **Switch:** click its name at the top of the list at the side, or press the shortcut you gave it. Its windows come to the front; the others stay behind them, neither hidden nor moved. A window you minimized stays so, unless it is all its container has.
+- **Change:** ⋯ on its name renames it, sets a shortcut, chooses its containers, changes the order or removes it. Its containers stay.
+
+![Workspaces in the list at the side](media/en/workspaces.png)
+
+With a workspace the list has two more places: In no container, and Set aside, for windows you put off for later. A container can also be limited to a number of windows: those used last stay, the others are set aside or stack behind.
+
 ## Settings
 
 Which side of the screen, and the edge and the shortcut each on or off. The keys for containers can be ⌃, ⌥ or ⌃⌥ with the number, or off; on Windows they start as Alt, because browsers and editors change tabs with Ctrl and a number. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
 
 ## What it does not do
 
-- Containers stay on this computer: they are not synced.
+- Containers and workspaces stay on this computer: they are not synced.
+- Switching to a workspace hides no other window, arranges none, and opens no app.
 - Opening an app opens just the app, without a file, project or address. An app that is open already, only without a window whose title fits, is not opened again.
 - macOS: a window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
 - When the system does not bring a window forward, the list says so. It never switches to a different one instead.
 
 ## Permissions
 
-Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of an empty container), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed) and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved, and nothing is sent.
+Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of an empty container), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved: what you chose is kept with a print of the title (a salted hash) that does not show it. Nothing is sent.

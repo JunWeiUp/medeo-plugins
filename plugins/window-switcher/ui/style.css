@@ -9,9 +9,12 @@
 }
 html, body { height: 100%; background: transparent; color: var(--text); overflow: hidden; user-select: none; cursor: default; }
 
-.card { position: absolute; inset: 24px; overflow: hidden auto; scrollbar-width: none; padding: var(--space-s2); background: var(--card); border-radius: var(--shape-radius-16);
+.card { position: absolute; inset: 24px; display: flex; flex-direction: column; overflow: hidden; background: var(--card); border-radius: var(--shape-radius-16);
   box-shadow: 0 0 0 .5px var(--color-surface-outline), 0 8px 22px light-dark(rgba(0,0,0,.24), rgba(0,0,0,.5)); opacity: 0; transition: transform .16s cubic-bezier(.2,.8,.2,1), opacity .12s linear; }
-.card::-webkit-scrollbar { display: none; }
+.list { flex: 1; min-height: 0; box-sizing: border-box; overflow: hidden auto; scrollbar-width: none; padding: var(--space-s2); }
+.list::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none; }
+.card > input.find[type=text] { flex: none; height: 32px; margin: var(--space-s2) var(--space-s2) 0; }
+.card > input.find[hidden] { display: none; }
 [data-mode=edge] .card { inset: 24px 24px 24px 8px; transform: translateX(calc(-100% - 40px)); opacity: 1; }
 [data-mode=edge][data-side=right] .card { inset: 24px 8px 24px 24px; transform: translateX(calc(100% + 40px)); }
 .card.in, [data-mode=edge] .card.in, [data-mode=edge][data-side=right] .card.in { transform: none; opacity: 1; }
@@ -33,6 +36,9 @@ html, body { height: 100%; background: transparent; color: var(--text); overflow
 .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.away .t { color: var(--sub); }
 .row.away .ic img { opacity: .5; }
+/* Behind the others in its container. */
+.row.behind { padding-left: var(--space-s4); }
+.row.behind .t { color: var(--sub); }
 .mark { flex: none; display: grid; place-items: center; height: 14px; color: var(--sub); }
 .mark svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 .mark text { fill: currentColor; stroke: none; font: 600 8.5px var(--font-family-plain); text-anchor: middle; }
@@ -54,7 +60,7 @@ kbd.blocked { text-decoration: line-through; }
 .card button.more, .card button.back, .card button.drop { flex: none; display: grid; place-items: center; width: 24px; min-height: 24px; height: 24px; margin: 0; padding: 0; border: 0; background: none; border-radius: var(--shape-radius-4); color: var(--sub); line-height: 1; }
 .card button:is(.more, .back, .drop):hover { background: var(--now); color: var(--text); }
 .card button.more { display: none; }
-:is(.row, .head):hover > button.more { display: grid; }
+:is(.row, .head, .tab):hover > button.more { display: grid; }
 :is(.row, .head):hover > button.more ~ :is(.app, .mark, kbd) { display: none; }
 
 .bar { display: flex; align-items: center; gap: var(--space-s2); height: 32px; padding-right: var(--space-s2); margin-bottom: var(--space-s1); }
@@ -77,3 +83,19 @@ kbd.blocked { text-decoration: line-through; }
 .rule.none { color: var(--sub); }
 .drop { font-size: 16px; }
 .card button.wide { display: block; width: calc(100% - var(--space-s2)); min-height: 28px; height: 28px; margin: var(--space-s2) var(--space-s1) 0; padding: 0 var(--space-s2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Workspaces. */
+.head.place:hover { background: none; }
+.tabs { display: flex; align-items: center; gap: var(--space-s1); height: 28px; margin-bottom: var(--space-s2); overflow: auto hidden; scrollbar-width: none; }
+.tab { position: relative; flex: none; display: flex; align-items: center; max-width: 140px; height: 28px; border-radius: var(--shape-radius-8); }
+.tab:hover { background: var(--now); }
+.tab.on { background: var(--sel); }
+.card button:is(.go, .add) { min-height: 28px; height: 28px; margin: 0; padding: 0 var(--space-s2); border: 0; background: none; border-radius: var(--shape-radius-8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card button.add { flex: none; color: var(--sub); }
+.card button.add:hover { background: var(--now); }
+.tab > button.more { position: absolute; right: 2px; background: var(--card); }
+.card button.small { min-height: 28px; height: 28px; margin: 0; padding: 0 var(--space-s2); }
+.card button.small.blocked { text-decoration: line-through; }
+.card input[type=checkbox] { flex: none; margin: 0; accent-color: var(--color-schemes-primary); }
+.pair { display: flex; gap: var(--space-s1); margin: var(--space-s2) var(--space-s1) 0; }
+.pair button { flex: 1; }
