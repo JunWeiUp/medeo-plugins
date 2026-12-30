@@ -10,7 +10,7 @@ See the windows of every app at the side of the screen, and switch to exactly th
 
 ## Find a window by typing
 
-Click the field at the top of the list at the side and type; the list then stays until you choose a window, press Esc, or click elsewhere. Or just type while you hold ⌥Tab, or in the list of Show All Windows. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
+Click the field at the top of the list at the side and type; the list then stays until you choose a window, press Esc, or click elsewhere. The list of ⌥Tab has the same field: just type while you hold ⌥, or click it and let go of ⌥. In the list of Show All Windows you can type right away. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
 
 ![Finding a window by typing](media/en/find.png)
 

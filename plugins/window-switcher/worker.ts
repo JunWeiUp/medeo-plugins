@@ -180,7 +180,7 @@ function message(v: View): Show {
 function height(v: View): number {
   if (v.notice) return SIZE.note;
   const { rows, boxes, tabs, tools, edit, sync } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
-  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode !== 'switch' && rows.length > 0)), !!tools, !!v.query) + (sync === 'asks' && rows.length && !v.query ? SIZE.tabs : 0);
+  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || rows.length > 0), !!tools, !!v.query) + (sync === 'asks' && rows.length && !v.query ? SIZE.tabs : 0);
   if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0) + (attaching() ? SIZE.tall : 0) + (sync ? SIZE.tall : 0);
   if ('region' in edit) return SIZE.region + (edit.region.displays.length > 1 ? SIZE.row : 0);
   if ('workspace' in edit) return SIZE.workspace + lines(boxes.length);
@@ -348,7 +348,8 @@ async function press(by: 1 | -1): Promise<void> {
     if (view !== v) return;
     await present(v);
     // The page hears ⌥ being let go, unless that happened before it had the keyboard.
-    while (view === v) { await pause(120); if (view === v && !await holding()) return commit(v); }
+    // A click on the field makes it a list that stays: from then on ⌥ is let go to write.
+    while (view === v && v.mode === 'switch') { await pause(120); if (view === v && v.mode === 'switch' && !await holding() && v.mode === 'switch') return commit(v); }
   } catch (error) { if (view === v) close(); throw error; }
 }
 const holding = async () => (await pointerNow()).modifiers?.includes('Alt') ?? true;
@@ -440,11 +441,11 @@ function learn(text: string, window: DesktopWindow): void {
     learned = next;
   }).catch(error => console.warn('choices', code(error)));
 }
-/** The field of the side panel was clicked. The panel stays where it is, under the pointer, and takes the keyboard. */
+/** The field was clicked: the panel stays where it is, under the pointer, with the keyboard, also without ⌥. */
 async function lookFor(v: View): Promise<void> {
-  if (v.mode !== 'edge' || v.finding || v.notice || v.edit || v.state !== 'ready') return;
+  if (v.mode === 'list' || v.finding || v.notice || v.edit || v.state !== 'ready') return;
   course++;
-  v.finding = true; v.index = -1;
+  if (v.mode === 'switch') v.mode = 'list'; else { v.finding = true; v.index = -1; }
   void print(v.recent).catch(() => {});
   await present(v, v.bounds);
 }

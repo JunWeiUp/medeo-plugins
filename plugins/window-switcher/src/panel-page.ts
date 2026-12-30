@@ -364,10 +364,10 @@ function draw(): void {
   for (const name of ['role', 'aria-label', 'aria-activedescendant']) list.removeAttribute(name);
   field.removeAttribute('aria-activedescendant');
   flush = () => {}; record = undefined;
-  // The field is there from the start; only while ⌥ is held it comes with the first letter.
   const typed = !!field.value;
-  field.hidden = !!v.notice || !!v.edit || v.state !== 'ready' || !(typed || (v.mode !== 'switch' && v.rows.length));
-  if (writes(v) && !field.hidden) field.focus();
+  field.hidden = !!v.notice || !!v.edit || v.state !== 'ready' || !(typed || v.rows.length);
+  // Without the keyboard there is no caret in it either: the letters would go elsewhere.
+  if (!writes(v)) field.blur(); else if (!field.hidden) field.focus();
   const content = v.edit && !v.notice ? form(v, v.edit) : undefined;
   if (content) list.replaceChildren(...content);
   else if (v.notice) list.replaceChildren(message(v.notice));
@@ -397,7 +397,7 @@ function choose(id: string | null): void {
     // At the side these are lines of lists, not options: the focus itself says which one it is.
     if (view?.stays) { if (on) e.focus(); continue; }
     e.setAttribute('aria-selected', String(on));
-    if (on) { e.scrollIntoView({ block: 'nearest' }); (field.hidden ? list : field).setAttribute('aria-activedescendant', e.id); }
+    if (on) { e.scrollIntoView({ block: 'nearest' }); (field.hidden || !writes(view!) ? list : field).setAttribute('aria-activedescendant', e.id); }
   }
 }
 /** Puts the card out of sight at once; the way in is played when the window is really on screen. */
@@ -443,9 +443,10 @@ window.addEventListener('contextmenu', event => {
 const find = () => { if (view) send({ type: 'find', session: view.session, text: field.value }); };
 field.addEventListener('input', event => { if (!(event as InputEvent).isComposing) find(); });
 field.addEventListener('compositionend', find);
-/** The letters go into the field by themselves. At the side only after a click on it: until then the app in use has the keyboard. */
+/** The field has the caret. At the side only after a click on it: until then the app in use has the keyboard. While ⌥ is held the
+ * letters are put into it (see `act`); a click makes that a list that stays, and letting go of ⌥ no longer switches. */
 const writes = (v: Show) => v.mode === 'list' || !!v.finding;
-field.addEventListener('pointerdown', () => { if (view?.mode === 'edge' && !view.finding) change({ type: 'look' }); });
+field.addEventListener('pointerdown', () => { if (!view || writes(view)) return; change({ type: 'look' }); if (view.mode === 'switch') view = { ...view, mode: 'list' }; });
 window.addEventListener('focus', () => { if (view && writes(view) && !field.hidden) field.focus(); });
 window.addEventListener('keydown', event => {
   if (!view) return;

@@ -614,3 +614,23 @@ test('the side panel with its field has the keys of a list: arrows, Return on no
     assert.deepEqual(desk.activated(), []);
   });
 });
+
+test('⌥Tab: a click on its field makes it a list that stays when ⌥ is let go', async () => {
+  await desktop({}, async desk => {
+    desk.pointer = { ...desk.pointer, modifiers: ['Alt'] };
+    desk.tab();
+    await until(() => desk.panel?.visible, 'the list');
+    const { mode, selected, session } = desk.last('show'), before = desk.panel.bounds;
+    assert.equal(mode, 'switch');
+    desk.say({ type: 'look' });
+    await until(() => desk.last('show').mode === 'list', 'the list that stays');
+    desk.pointer = { ...desk.pointer, modifiers: [] };
+    await sleep(400);
+    assert.deepEqual([desk.panel.visible, desk.activated(), desk.last('show').session, desk.last('show').selected, desk.panel.bounds], [true, [], session, selected, before]);
+    desk.say({ type: 'find', text: desk.last('show').rows.find(r => r.id === 'c').title });
+    await until(() => desk.last('rows')?.query, 'what it finds');
+    desk.say({ type: 'commit' });
+    await until(() => desk.activated().length, 'the switch');
+    assert.deepEqual([desk.activated(), desk.panel.visible], [['c'], false]);
+  });
+});

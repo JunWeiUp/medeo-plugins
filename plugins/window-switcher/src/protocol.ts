@@ -64,7 +64,7 @@ export type FromPage =
   | { type: 'leave'; session: number }
   | { type: 'pick'; session: number; id: string }
   | { type: 'move'; session: number; by: number }
-  /** The field of the side panel was clicked. */
+  /** The field was clicked, at the side or while ⌥ is held. */
   | { type: 'look'; session: number }
   /** All that is typed by now, to find a window. */
   | { type: 'find'; session: number; text: string }
