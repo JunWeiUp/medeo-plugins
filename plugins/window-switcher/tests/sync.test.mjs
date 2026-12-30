@@ -217,6 +217,11 @@ test('what cannot be read here is left alone, here and there', () => {
   // Readable again: nothing happened to it in between.
   b.local = { ...b.local, workspaces: a.local.workspaces, apps: a.local.apps };
   b.quiet();
+  // Nor was it forgotten what both had: something removed here right after that is removed, and does not come back.
+  b.local = { containers: b.local.containers };
+  b.round();
+  b.local = { ...b.local, workspaces: spaces([]), apps: a.local.apps };
+  assert.deepEqual(b.round().items, [{ id: 'w-w1', deleted: true }, { id: 'c-c1', fields: { capacity: null } }].sort((x, y) => (x.id === 'c-c1' ? -1 : 1)));
 });
 
 test('fields of a later version stay, and a record that makes no sense harms no other', () => {
