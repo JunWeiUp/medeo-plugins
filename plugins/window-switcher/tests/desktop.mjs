@@ -41,6 +41,19 @@ export async function desktop(options, run) {
     'storage.get': ({ key }) => structuredClone(disk.get(key) ?? null),
     'applications.state': () => ({ status: 'ready', error: null, launch: desk.launched ?? null }),
   };
+  // A Medeo that can hide and arrange windows, only for tests that ask for it. Everything it does shows in `desk.windows`.
+  const each = (ids, make) => settle(async args => {
+    const rows = ids(args).map(id => { const one = desk.windows.find(w => w.id === id); const { row, now } = one ? make(one, args) : { row: { error: 'resource_missing' } }; if (now) desk.windows = desk.windows.map(w => w === one ? { ...one, ...now } : w); return { id, ...row }; });
+    desk.revision++; setTimeout(() => desk.ring('windows'), 5);
+    return { results: rows };
+  });
+  const old = ['status', 'request', 'focused', 'set_frame', 'screens', 'pointer', 'list', 'activate', 'icons', 'edges', 'edge_events'], more = ['set_frames', 'hide', 'show'];
+  handlers['capabilities.list'] = () => [{ permission: 'window_management', available_methods: [...old, ...desk.able ? more : []].map(m => `window_management.${m}`) }];
+  if (desk.able) Object.assign(handlers, {
+    'window_management.set_frames': each(a => a.items.map(i => i.id), (one, { items }) => { const { id, ...frame } = items.find(i => i.id === one.id); frame.width = Math.max(frame.width, desk.smallest ?? 0); return { row: { frame, resized: true }, now: { frame } }; }),
+    'window_management.hide': each(a => a.ids, one => one.parked ? { row: { by: null } } : { row: { by: 'application' }, now: { parked: true, hidden: true, focused: false } }),
+    'window_management.show': each(a => a.ids ?? desk.windows.filter(w => w.parked).map(w => w.id), one => one.parked ? { row: { by: 'application', frame: one.frame }, now: { parked: false, hidden: false } } : { row: { by: null, frame: one.frame } }),
+  });
   for (const [name, handler] of Object.entries(handlers)) handlers[name] = args => { desk.calls.push([name, args]); return handler(args); };
   await withFakeHost({ handlers, config: { edge: true, side: 'left', shortcut: true, numbers: 'auto', ...options.config } }, async host => {
     const { activate, deactivate } = await import(`../worker.ts?copy=${++copies}`);
@@ -52,7 +65,7 @@ export async function desktop(options, run) {
       last: type => seen.filter(m => m.type === type).at(-1),
       count: name => desk.calls.filter(([n]) => n === name).length,
       say: message => host.emitMessage({ session: desk.last('show')?.session, ...message }),
-      ring: (channel, ...items) => { desk.queue[channel]?.push(...items); host.emitEvent({ type: 'signal', channel }); },
+      ring: (channel, ...items) => { if (desk.over) return; desk.queue[channel]?.push(...items); host.emitEvent({ type: 'signal', channel }); },
       edge: (y = 500) => desk.ring('edges', { edge: 'left', display_id: '1', x: 0, y }),
       tab: (id = 'next') => desk.ring('shortcuts', { id }),
       changed: windows => { desk.windows = windows; desk.revision++; desk.ring('windows'); },
@@ -61,6 +74,6 @@ export async function desktop(options, run) {
     await activate(host.context);
     await until(() => desk.count('window_management.list') > 0 && (options.config?.edge === false || desk.count('window_management.edges') > 0), 'the plugin to start');
     await sleep(30);
-    try { await run(desk); } finally { deactivate(); off(); }
+    try { await run(desk); } finally { desk.over = true; deactivate(); off(); }
   });
 }

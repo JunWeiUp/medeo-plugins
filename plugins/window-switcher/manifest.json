@@ -69,6 +69,17 @@
           ],
           "title": "Keys for containers",
           "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken."
+        },
+        "hide": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "minimize",
+            "off"
+          ],
+          "title": "Other windows when a workspace is shown",
+          "description": "Where Medeo can hide windows. They come back when you click them, and always when Medeo ends."
         }
       }
     },

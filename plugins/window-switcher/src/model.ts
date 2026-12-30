@@ -9,7 +9,8 @@ export type Mode = 'edge' | 'switch' | 'list';
 /** One window as the page draws it. */
 export interface Row {
   id: string; title: string; app: string; appId: string;
-  state: '' | 'minimized' | 'hidden';
+  /** `parked`: Medeo hid it for a workspace. */
+  state: '' | 'minimized' | 'hidden' | 'parked';
   /** The display it is on, counted from the left; 0 when that is this display or there is only one. */
   screen: number;
   current: boolean;
@@ -17,6 +18,8 @@ export interface Row {
   box?: string;
   /** The container has no room for it in front. */
   behind?: boolean;
+  /** Nobody can tell which window it is, so it is in no container until the user says so. */
+  unsure?: boolean;
 }
 /** A container as the page draws it. */
 export interface Box {
@@ -26,6 +29,8 @@ export interface Box {
   rules: { app: string; title?: string }[];
   /** How many windows it holds, 0 for any number, and where the others go. Only where there are workspaces. */
   capacity?: number; overflow?: Overflow;
+  /** Its window has the keyboard when a workspace is shown. */
+  main?: boolean;
 }
 /** A workspace as the page draws it. `active`: the one switched to last. */
 export interface Tab { id: string; name: string; active: boolean; key: string; blocked: boolean; containers: string[] }
@@ -33,7 +38,7 @@ export interface Tab { id: string; name: string; active: boolean; key: string; b
 export const SIZE = {
   edge: 320, center: 480, row: 32, head: 28, tall: 36, gap: 4, pad: 8, inset: 8, shadow: 24, message: 168, note: 64, put: 332, box: 172,
   /** The line of workspaces, the field to search in; then what the forms have: `limit` of a container, a workspace, saving one, the names of an app. */
-  tabs: 36, find: 40, limit: 88, workspace: 212, create: 152, app: 140,
+  tabs: 36, find: 40, limit: 120, region: 372, workspace: 212, create: 152, app: 140,
 };
 /** More rows than this do not help anybody pick one. */
 export const MAX_ROWS = 80;
@@ -54,7 +59,7 @@ export function rowsOf(windows: DesktopWindow[], screens: ManagedScreen[], displ
   const numbers = screens.length > 1 ? screenNumbers(screens) : new Map<string, number>();
   return windows.slice(0, MAX_ROWS).map(w => ({
     id: w.id, title: w.title || w.application, app: w.application, appId: w.application_id,
-    state: w.minimized ? 'minimized' : w.hidden ? 'hidden' : '',
+    state: (w as { parked?: boolean }).parked ? 'parked' : w.minimized ? 'minimized' : w.hidden ? 'hidden' : '',
     screen: w.display_id && w.display_id !== display ? numbers.get(w.display_id) ?? 0 : 0,
     current: w.focused, box: box(w),
   }));
@@ -84,12 +89,12 @@ export function keepOrder(shown: string[], windows: DesktopWindow[]): DesktopWin
 export const wrap = (index: number, count: number) => count ? ((index % count) + count) % count : 0;
 
 /** The height the card needs for its content. */
-export function cardHeight(mode: Mode, rows: Row[], boxes: Box[] = [], tabs: Tab[] = [], find = false): number {
+export function cardHeight(mode: Mode, rows: Row[], boxes: Box[] = [], tabs: Tab[] = [], find = false, tools = false): number {
   const top = find ? SIZE.find : 0;
   if (!rows.length) return find ? top + SIZE.pad * 2 + SIZE.note : SIZE.message;
   if (mode !== 'edge') return top + SIZE.pad * 2 + Math.min(rows.length, CENTER_ROWS) * SIZE.tall;
   const parts = sections(rows, boxes, tabs);
-  return SIZE.pad * 2 + (tabs.length ? SIZE.tabs : 0) + rows.length * SIZE.row + parts.filter(p => p.box || p.place).length * SIZE.head + (parts.length - 1) * SIZE.gap;
+  return SIZE.pad * 2 + (tabs.length ? SIZE.tabs : 0) + (tools ? SIZE.tabs : 0) + rows.length * SIZE.row + parts.filter(p => p.box || p.place).length * SIZE.head + (parts.length - 1) * SIZE.gap;
 }
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 /** The panel window: the card plus a transparent margin for its shadow. */

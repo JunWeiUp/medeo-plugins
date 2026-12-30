@@ -2,15 +2,18 @@
 // (Alt+` on Windows) and in the launcher, on Medeo's `window_management` capability. Medeo observes the windows and
 // brings exactly one of them forward; this plugin decides what is shown, where, and when it goes. Windows go into
 // numbered containers by themselves (src/containers.ts), and Control+1 to 9 (Alt on Windows) switches to them.
-// Workspaces (src/workspaces.ts) are groups of containers; going to one only brings its windows to the front.
-import { appWindows, applications, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
+// Workspaces (src/workspaces.ts) are groups of containers. Going to one puts its windows into their places and hides the others
+// (src/keeper.ts), where Medeo can do that; otherwise it only brings them to the front.
+import { appWindows, applications, capabilities, channel, config, definePlugin, events, i18n, launcher, operations, shortcuts, storage, windowManagement } from '@one2x/medeo-plugin-sdk';
 import type { DesktopWindow, DesktopWindows, ManagedScreen, PointerEdge, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import * as apps from './src/apps.ts';
 import * as choices from './src/choices.ts';
 import * as containers from './src/containers.ts';
+import { keeper, type Hiding, type Row as Answer } from './src/keeper.ts';
 import { label } from './src/keys.ts';
 import { SIZE, besideOf, cardHeight, covers, displayAt, keepOrder, place, placeBeside, rowsOf, sections, wrap, type Box, type Mode, type Row, type Side, type Tab } from './src/model.ts';
-import type { Edit, FromPage, FromWorker, Show } from './src/protocol.ts';
+import type { Edit, FromPage, FromWorker, Place, Show } from './src/protocol.ts';
+import { isArea, keysOf, regionOf } from './src/regions.ts';
 import { search } from './src/search.ts';
 import { shelf } from './src/store.ts';
 import * as workspaces from './src/workspaces.ts';
@@ -27,6 +30,8 @@ const CLICK_MS = 500;
 const SWITCH_MS = 400;
 /** How long an app that was opened may take to show its window. */
 const OPEN_MS = 15_000;
+/** Windows that change while nobody looks at the panel are looked at so much later, and what was learned is stored. */
+const LOOK_MS = 300, KEEP_MS = 3000;
 /** Where the containers are stored, and the ids of their keys: `slot-1`; for a workspace `ws-` and its id. */
 const STORE = 'containers', SLOT = 'slot-', SPACE = 'ws-';
 const wait = <T>(job: Promise<{ id: string; status: string }>) => job.then(j => operations.wait<T>(j));
@@ -44,7 +49,9 @@ interface View {
   query: string; found: DesktopWindow[]; home?: number;
   screens: ManagedScreen[]; screen?: ManagedScreen; pointerY?: number; bounds?: WindowFrame;
   /** The side panel while the user changes something: it has the keyboard and stays when the pointer leaves. */
-  edit?: { window: DesktopWindow } | { container: string } | { workspace: string } | { create: string } | { app: DesktopWindow };
+  edit?: { window: DesktopWindow } | { container: string } | { workspace: string } | { create: string } | { app: DesktopWindow } | { region: string };
+  /** Apps that did not fit into the area that was just chosen. */
+  stubborn?: string;
   /** The window the user was in when the form took the keyboard. */
   from?: string;
   /** The window a command asked the side panel to be beside. */
@@ -53,15 +60,27 @@ interface View {
 let view: View | undefined, sessions = 0, stopped = false;
 /** The last answer, or the question still under way: two who ask at once get the same list. */
 let list: Promise<DesktopWindows> | undefined, stale = true;
-let settings = { side: 'left' as Side, edge: true, shortcut: true, numbers: 'auto' as containers.Numbers };
+let settings = { side: 'left' as Side, edge: true, shortcut: true, numbers: 'auto' as containers.Numbers, hide: 'auto' as Hiding };
 /** The containers, and what was put by hand since Medeo started. `loaded`: never write over what could not be read. */
 interface Kept extends containers.Change { workspaces: workspaces.Workspaces; apps: apps.App[] }
 let kept: Kept = { containers: [], pins: new Map(), workspaces: workspaces.NONE, apps: [] }, loaded = false;
 /** What came after the containers. Where one could not be read, or a later version wrote it, it is off and left alone. */
 const disk = shelf(storage), usable = { workspaces: false, apps: false, choices: false };
 let book = apps.BUILT_IN, appsFile: Record<string, unknown> = {};
-/** The workspace switched to last. */
+/** The workspace switched to last, where the keeper does not know. */
 let current: string | undefined;
+/** Where windows belong, and what Medeo has to do for it. */
+const native = async (method: string, args: Record<string, unknown>) => (await wait<{ results: Answer[] }>(capabilities.invoke(`window_management.${method}`, args))).results;
+const keep = keeper({
+  now: () => Date.now(), id: () => newId(), salt: () => newId(), print: (text, salt) => choices.printed(salt, text), screens: () => screensNow(),
+  place: items => native('set_frames', { items }), show: ids => native('show', ids ? { ids } : {}), hide: (ids, method) => native('hide', { ids, method }),
+  names: w => [w.application, ...book.names({ app: w.application, ids: [w.application_id] })],
+  where: windows => where(windows), rule: w => containers.containerOf(w, kept.containers, new Map(), book)?.id ?? null,
+  exists: id => id === containers.STASH || kept.containers.some(c => c.id === id),
+  main: () => new Set(Object.entries(kept.workspaces.extras).filter(([, extra]) => extra.role === 'main').map(([id]) => id)),
+  pins: () => kept.pins, pin: (w, container) => { kept = { ...kept, pins: new Map(kept.pins).set(w.id, { app: w.application_id, container }) }; },
+  later: ms => lookLater(ms),
+}, disk);
 /** Ids of keys that somebody else has. */
 const blocked = new Set<string>();
 /** The switch under way. */
@@ -88,21 +107,21 @@ const pointerNow = () => wait<{ x: number; y: number; modifiers?: string[] }>(wi
 const newView = (more: Pick<View, 'mode'> & Partial<View>): View => ({ session: ++sessions, side: settings.side, state: 'starting', windows: [], recent: [], query: '', found: [], index: 0, screens: [], ...more });
 const containerOf = (window: DesktopWindow) => containers.containerOf(window, kept.containers, kept.pins, book);
 /** Where each window is. A container that is full goes by who was used last: all windows, that one first. */
-const where = (recent: DesktopWindow[]) => workspaces.places(recent, kept, kept.workspaces, book);
+const where = (recent: DesktopWindow[]) => workspaces.places(recent, kept, kept.workspaces, book, keep.unsure);
 /** The windows in this container, the one used last first. */
 function members(recent: DesktopWindow[], id: string): DesktopWindow[] { const at = where(recent); return recent.filter(w => at.get(w.id)?.place === id); }
 const grouping = () => kept.workspaces.workspaces.length > 0;
 const boxes = (): Box[] => kept.containers.map(({ id, slot, name, rules }) => ({
   id, slot, name, key: containers.chord(settings.numbers, WINDOWS, slot)?.label ?? '', blocked: blocked.has(`${SLOT}${slot}`), rules: rules.map(({ app, title }) => title ? { app, title } : { app }),
-  ...(grouping() ? { capacity: kept.workspaces.extras[id]?.capacity ?? 0, overflow: kept.workspaces.extras[id]?.overflow ?? 'stash' } : {}),
+  ...(grouping() ? { capacity: kept.workspaces.extras[id]?.capacity ?? 0, overflow: kept.workspaces.extras[id]?.overflow ?? 'stash', main: kept.workspaces.extras[id]?.role === 'main' } : {}),
 }));
 const tabs = (): Tab[] => kept.workspaces.workspaces.map(({ id, name, containers, hotkey }) => ({
-  id, name, active: id === current, key: hotkey[SYSTEM] ? label(hotkey[SYSTEM], WINDOWS) : '', blocked: blocked.has(`${SPACE}${id}`), containers,
+  id, name, active: id === (keep.on() ? keep.current() : current), key: hotkey[SYSTEM] ? label(hotkey[SYSTEM], WINDOWS) : '', blocked: blocked.has(`${SPACE}${id}`), containers,
 }));
 function drawn(v: View, windows = v.windows): Row[] {
   const at = where(v.recent);
   return rowsOf(windows, v.screens, v.screen?.id ?? '', w => (at.has(w.id) ? at.get(w.id)!.place : containerOf(w)?.id) || undefined)
-    .map(row => at.get(row.id)?.behind ? { ...row, behind: true } : row);
+    .map(row => at.get(row.id)?.behind ? { ...row, behind: true } : keep.unsure.has(row.id) ? { ...row, unsure: true } : row);
 }
 /** The windows in the order the keys go through them. */
 function inOrder(v: View): DesktopWindow[] {
@@ -114,29 +133,45 @@ function inOrder(v: View): DesktopWindow[] {
 function form(v: View): Edit | undefined {
   const { edit } = v;
   if (!edit || 'container' in edit || 'workspace' in edit) return edit;
-  if ('window' in edit) return { window: drawn(v, [edit.window])[0], title: containers.lasting(edit.window), slot: containerOf(edit.window)?.slot ?? 0, aside: kept.pins.get(edit.window.id)?.container === containers.STASH };
+  if ('window' in edit) return { window: drawn(v, [edit.window])[0], title: containers.lasting(edit.window), slot: containerOf(edit.window)?.slot ?? 0, aside: kept.pins.get(edit.window.id)?.container === containers.STASH, ...(arranging() ? { leave: keep.isLeft(edit.window) } : {}) };
+  if ('region' in edit) return { region: placeOf(v, edit.region) };
   if ('app' in edit) return { app: drawn(v, [edit.app])[0], own: kept.apps.map(({ id, names }) => ({ id, names })) };
   let made = 0;
   const shot = workspaces.snapshot(kept, v.recent, book, () => `new-${++made}`), fresh = new Set(shot.fresh);
   const list = shot.state.containers.filter(c => shot.containers.includes(c.id));
   return { create: { name: edit.create, boxes: list.map(c => ({ slot: c.slot, name: c.name, fresh: fresh.has(c) })), left: shot.left } };
 }
+/** There is a workspace, and Medeo can arrange its windows. */
+const arranging = () => keep.on() && grouping();
+/** Windows matter while no panel is open. Without a workspace they do not: then nothing is remembered of them. */
+const watching = () => grouping() && keep.watching();
+/** Containers that are shown together with this one. */
+const together = (id: string) => { const all = kept.workspaces.workspaces.filter(w => w.containers.includes(id)); return (all.find(w => w.id === keep.current()) ?? all[0])?.containers.filter(c => kept.containers.some(k => k.id === c)) ?? [id]; };
+function placeOf(v: View, container: string): Place {
+  const ids = together(container), { regions, suggested } = keep.regions(v.screens, ids), found = (id: string) => kept.containers.find(c => c.id === id)!;
+  return {
+    container, displays: keysOf(v.screens).map(({ key, screen: { visible_frame: f } }, i) => ({ key, n: i + 1, width: f.width, height: f.height })), now: regions[container] ?? null, suggested: suggested.includes(container), ...(v.stubborn ? { stubborn: v.stubborn } : {}),
+    others: ids.filter(id => id !== container && regions[id]).map(id => ({ slot: found(id).slot, name: found(id).name, ...regions[id] })),
+  };
+}
+const tools = (v: View) => v.mode === 'edge' && arranging() ? keep.state(v.recent) : undefined;
 function message(v: View): Show {
   const side = v.mode === 'edge';
   return {
-    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: drawn(v, v.query ? v.found : v.windows), boxes: side ? boxes() : [], tabs: side ? tabs() : [],
+    type: 'show', session: v.session, mode: v.mode, side: v.side, state: v.state, rows: drawn(v, v.query ? v.found : v.windows), boxes: side ? boxes() : [], tabs: side ? tabs() : [], tools: tools(v),
     selected: selected(v)?.id ?? null, query: v.query, notice: v.notice, edit: form(v), stays: !!v.beside,
   };
 }
 function height(v: View): number {
   if (v.notice) return SIZE.note;
-  const { rows, boxes, tabs, edit } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
-  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode === 'list' && rows.length > 0)));
-  if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0);
+  const { rows, boxes, tabs, tools, edit } = message(v), lines = (n: number) => Math.max(1, n) * SIZE.row;
+  if (!edit) return cardHeight(v.mode, rows, boxes, tabs, v.state === 'ready' && (!!v.query || (v.mode === 'list' && rows.length > 0)), !!tools);
+  if ('container' in edit) return SIZE.box + lines(boxes.find(b => b.id === edit.container)?.rules.length ?? 0) + (tabs.length ? SIZE.limit : 0) + (tools ? SIZE.tall : 0);
+  if ('region' in edit) return SIZE.region + (edit.region.displays.length > 1 ? SIZE.row : 0);
   if ('workspace' in edit) return SIZE.workspace + lines(boxes.length);
   if ('create' in edit) return SIZE.create + lines(edit.create.boxes.length) + (edit.create.left.length ? SIZE.row : 0);
   if ('app' in edit) return SIZE.app + lines(edit.own.length);
-  return SIZE.put + (edit.slot ? SIZE.tall : 0) + (tabs.length ? SIZE.tall : 0);
+  return SIZE.put + (edit.slot ? SIZE.tall : 0) + (tabs.length ? SIZE.tall : 0) + (tools ? SIZE.row : 0);
 }
 /** At the side nothing is chosen, unless the panel has the keyboard and an arrow key was pressed (`index` 0 and up). */
 function selected(v: View): DesktopWindow | undefined {
@@ -199,7 +234,7 @@ async function refresh(): Promise<void> {
   if (chosen) v.index = Math.max(0, inOrder(v).findIndex(w => w.id === chosen));
   if (state !== v.state) return present(v); // Accessibility was just allowed
   const { rows, selected: id } = message(v);
-  await post({ type: 'rows', session: v.session, rows, selected: id });
+  await post({ type: 'rows', session: v.session, rows, selected: id, tools: tools(v) });
   if (before !== inOrder(v).length) await resize(v);
   void loadIcons(v.windows).catch(() => {});
 }
@@ -220,6 +255,36 @@ let pageReady = false;
 /** Reads the list once and fetches the icons, so that the first panel comes out complete. */
 const warmUp = async () => loadIcons((await read()).windows);
 let started = false;
+
+// ---------------------------------------------------------------- windows that come back
+let looking: ReturnType<typeof setTimeout> | undefined, lookAt = 0, keeping: ReturnType<typeof setTimeout> | undefined;
+/** Looks at the windows after a while, whether or not a panel is open. */
+function lookLater(ms: number): void {
+  const at = Date.now() + ms;
+  if (stopped || (looking && lookAt <= at)) return;
+  clearTimeout(looking); lookAt = at;
+  looking = setTimeout(() => { looking = undefined; void lookNow().catch(error => console.warn('look', code(error))); }, ms);
+}
+async function lookNow(): Promise<void> {
+  if (stopped || !watching()) return;
+  const now = await read(), unsure = [...keep.unsure].join();
+  if (now.state !== 'ready' || stopped) return;
+  await keep.observe(now.windows, kept.workspaces.workspaces.find(w => w.id === keep.current())?.containers ?? []);
+  if (view && unsure !== [...keep.unsure].join()) void refresh().catch(() => {});
+  keeping ??= setTimeout(() => { keeping = undefined; if (!stopped) void keep.flush().catch(error => console.warn('windows', code(error))); }, KEEP_MS);
+}
+/** Displays came or went, and have come to rest. */
+async function displaysChanged(): Promise<void> {
+  if (!keep.on()) return;
+  stale = true;
+  const now = await read();
+  if (now.state === 'ready' && (await keep.displays(now.windows))?.suggested) await tell(await i18n.t('region.suggested'));
+}
+/** Whether this Medeo can hide windows and arrange many of them at once. An older one says so by not naming the methods. */
+async function able(): Promise<boolean> {
+  const methods = (await capabilities.list().catch(() => [])).find(c => c.permission === 'window_management')?.available_methods ?? [];
+  return ['set_frames', 'hide', 'show'].every(m => methods.includes(`window_management.${m}`));
+}
 
 // ---------------------------------------------------------------- the edge of the display
 async function slideOut(hit: PointerEdge): Promise<void> {
@@ -392,20 +457,64 @@ function jump(slot: number): void {
     else if (!inside.some(w => w.focused)) void open(container, windows, turn).catch(error => console.warn('open', code(error)));
   }).catch(error => console.warn('container', slot, code(error)));
 }
-/** To the front with the windows of a workspace; the others stay where they are, behind them. */
+/** To the front with the windows of a workspace. The others are hidden, or stay where they are, behind them. */
 function goTo(id: string): void {
   jumps = jumps.then(async () => {
     const workspace = kept.workspaces.workspaces.find(w => w.id === id);
     if (!workspace) return;
-    course++;
+    const turn = ++course;
     if (view) close();
     const { state, windows } = await read();
     if (state !== 'ready') return openList();
-    current = id;
-    const ids = workspaces.forward(windows, workspace, where(windows), kept.workspaces);
-    if (ids?.length) void go(ids);
-    else if (!ids) void tell(await i18n.t('workspace.empty', { name: workspace.name })).catch(() => {});
-  }).catch(error => console.warn('workspace', code(error)));
+    const say = async (key: string, values: Record<string, string> = {}) => { void tell(await i18n.t(key, values)).catch(() => {}); };
+    const done = keep.on() ? await keep.show(workspace, windows, settings.hide, () => course === turn) : undefined;
+    if (!keep.on()) current = id;
+    const ids = done && !done.raise ? [done.focus] : workspaces.forward(windows, workspace, where(windows), kept.workspaces);
+    if (!ids) return say('workspace.empty', { name: workspace.name });
+    stale = true;
+    if (course !== turn) return;
+    // The next key waits for the windows, not for what is said about them.
+    if (ids.length) try { await bringForward(ids); } catch (error) { console.warn('switch failed', code(error)); return void tell(await reason(code(error))).catch(() => {}); }
+    if (!done || view) return;
+    // One thing at a time, what matters most first.
+    if (done.suggested) await say('region.suggested');
+    else if (done.hid && !await storage.get('explained')) { await storage.set('explained', true); await say('workspace.hidden'); }
+    else if (done.stubborn.length) await say('region.stubborn', { app: done.stubborn.join(', ') });
+  }).catch(async error => {
+    console.warn('workspace', code(error));
+    void tell(await (code(error) === 'os_permission_denied' ? reason(code(error)) : i18n.t('workspace.failed'))).catch(() => {});
+  }).catch(() => {});
+}
+/** What the buttons under the workspaces do. The panel stays and shows what became of it. */
+function tool(v: View, what: 'undo' | 'restore' | 'show' | 'pause'): void {
+  jumps = jumps.then(async () => {
+    if (!arranging()) return;
+    const { windows } = await read();
+    if (what === 'undo') { const { focus } = await keep.undo(windows); if (focus) await bringForward([focus]).catch(() => {}); }
+    else if (what === 'restore') await keep.restore(windows);
+    else if (what === 'show') await keep.showAll();
+    else await keep.pause(!keep.state(windows).paused);
+    await renew(v);
+  }).catch(async error => { console.warn(what, code(error)); if (view === v) close(); void tell(await i18n.t('workspace.failed')).catch(() => {}); }).catch(() => {});
+}
+/** Reads the windows anew and draws all of the panel. */
+async function renew(v: View): Promise<void> {
+  stale = true;
+  const now = await read();
+  if (view !== v) return;
+  v.windows = keepOrder(v.windows.map(w => w.id), now.windows); v.recent = now.windows;
+  await redraw(v);
+}
+/** A place for a container: an area of a display, where its window is now, or none. */
+function setRegion(v: View, container: string, region: (windows: DesktopWindow[]) => ReturnType<typeof regionOf> | null): void {
+  edits = edits.then(async () => {
+    if (!arranging() || !kept.containers.some(c => c.id === container)) return;
+    const { windows } = await read(), goal = region(windows);
+    if (goal === undefined) return;
+    const { stubborn } = await keep.setRegion(container, goal, windows, together(container));
+    v.stubborn = stubborn.join(', ');
+    await renew(v);
+  }).catch(async error => { console.warn('region', code(error)); if (view === v) close(); await tell(await i18n.t('workspace.failed')); }).catch(() => {});
 }
 /** Opens the app of a container without a window and goes to the window when it comes, unless the user has gone elsewhere. */
 async function open(container: containers.Container, windows: DesktopWindow[], turn: number): Promise<void> {
@@ -472,14 +581,17 @@ async function launch(id: string): Promise<string | undefined> {
   } catch (error) { return code(error); }
 }
 /** One change after the other, each stored before it counts; then `after` shows it. */
-function change(v: View, make: (now: Kept) => Partial<Kept>, after: () => Promise<void> | void, failed = 'container.failed'): void {
+function change(v: View, make: (now: Kept) => Partial<Kept>, after: () => Promise<void> | void, failed = 'container.failed', then?: () => Promise<void>): void {
   edits = edits.then(async () => {
     if (!loaded) throw Error('storage_failed');
-    const next = { ...kept, ...make(kept) };
+    const before = kept.pins, next = { ...kept, ...make(kept) };
     await store(next);
     if (next.apps !== kept.apps) book = apps.book(next.apps);
-    kept = next;
+    // A window may have been recognized meanwhile, and is where it was before.
+    kept = { ...next, pins: new Map([...[...kept.pins].filter(([id]) => !before.has(id)), ...next.pins]) };
+    await then?.();
     await applyKeys();
+    if (watching()) lookLater(0);
     if (view === v) await after();
   }).catch(async error => {
     console.warn('containers', code(error));
@@ -510,6 +622,7 @@ async function load(): Promise<void> {
   book = apps.book(names.value);
   learned = lessons.value;
   kept = { containers: boxes, pins: new Map(), workspaces: spaces.value, apps: names.value };
+  await keep.load(await able()).catch(error => console.warn('keeper', code(error)));
   loaded = true;
 }
 /** The panel changes from the list to a form or back. It is placed anew, under the pointer. */
@@ -518,7 +631,7 @@ async function turn(v: View, edit: View['edit']): Promise<void> {
   if (view !== v) return;
   const back = v.edit && !edit;
   if (edit && !v.edit) v.from = v.windows.find(w => w.focused)?.id;
-  v.edit = edit;
+  v.edit = edit; v.stubborn = undefined;
   if (now) { v.windows = keepOrder(v.windows.map(w => w.id), now.windows); v.recent = now.windows; }
   if (pointer) v.pointerY = pointer.y;
   await present(v);
@@ -527,24 +640,23 @@ async function turn(v: View, edit: View['edit']): Promise<void> {
 }
 const newId = () => crypto.randomUUID();
 /** A change to the workspaces alone. Where there is none, or what is stored is not ours to change, nothing happens. */
-const arrange = (v: View, make: (all: workspaces.Workspaces) => workspaces.Workspaces, after: () => Promise<void> | void = () => redraw(v)): void => {
-  if (usable.workspaces && grouping()) change(v, now => ({ workspaces: make(now.workspaces) }), after, 'workspace.failed');
+const arrange = (v: View, make: (all: workspaces.Workspaces) => workspaces.Workspaces, after: () => Promise<void> | void = () => redraw(v), then?: () => Promise<void>): void => {
+  if (usable.workspaces && grouping()) change(v, now => ({ workspaces: make(now.workspaces) }), after, 'workspace.failed', then);
 };
 /** `save`: with the containers of the windows on screen, and new ones for those that have none. */
 function create(v: View, name: string, save: boolean): void {
-  let made: string | undefined;
+  let made: string | undefined, members: string[] = [];
   change(v, now => {
     const shot = save ? workspaces.snapshot(now, v.recent, book, newId) : undefined;
     const all = workspaces.create(now.workspaces, name, shot?.containers ?? [], newId);
     if (all === now.workspaces) throw Error('too_many');
-    if (save) made = all.workspaces.at(-1)!.id;
+    if (save) { made = all.workspaces.at(-1)!.id; members = shot!.containers; }
     return { ...shot?.state, workspaces: all };
   }, async () => {
-    current = made ?? current;
     if (v.mode === 'edge') return turn(v, undefined);
     close();
     void tell(await i18n.t('workspace.saved', { name })).catch(() => {});
-  }, 'workspace.failed');
+  }, 'workspace.failed', async () => { if (!made) return; current = made; if (keep.on()) await keep.adopt(members, v.recent, made); });
 }
 const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 
@@ -591,7 +703,8 @@ async function tell(text: string, from?: View): Promise<void> {
 async function applySettings(): Promise<void> {
   const values = await config.all();
   const numbers = ['control', 'alt', 'control_alt', 'off'].includes(values.numbers as string) ? values.numbers as containers.Numbers : 'auto';
-  settings = { side: values.side === 'right' ? 'right' : 'left', edge: values.edge !== false, shortcut: values.shortcut !== false, numbers };
+  const hide = ['minimize', 'off'].includes(values.hide as string) ? values.hide as Hiding : 'auto';
+  settings = { hide, side: values.side === 'right' ? 'right' : 'left', edge: values.edge !== false, shortcut: values.shortcut !== false, numbers };
   await wait(windowManagement.watchEdges(settings.edge ? [settings.side] : [], REST_MS));
   await applyKeys();
 }
@@ -635,6 +748,7 @@ export const { activate, deactivate } = definePlugin({
           await applySettings();
           // Asking for the list starts the observation, so that the order is known when it is needed.
           await warmUp();
+          if (watching()) lookLater(0);
           started = true;
           break;
         } catch (error) { console.warn('start', attempt, code(error)); if (/permission_denied/.test(code(error))) break; }
@@ -647,7 +761,9 @@ export const { activate, deactivate } = definePlugin({
     context.commands.register('window-switcher.save-workspace', async () => { await openCreate(); return { ok: true }; });
     const on = (dispose: () => void) => { context.subscriptions.push({ dispose }); };
     // The first answer after Medeo starts is often still empty: the list itself comes with this signal.
-    on(events.onSignal('windows', () => { stale = true; return view || !started || icons.size ? refresh() : warmUp(); }));
+    on(events.onSignal('windows', () => { stale = true; if (watching()) lookLater(LOOK_MS); return view || !started || icons.size ? refresh() : warmUp(); }));
+    // The SDK this is built with does not know the name yet. An older Medeo never rings it.
+    on(events.onSignal('displays' as 'windows', () => displaysChanged()));
     on(events.onSignal('edges', async () => { const hit = (await windowManagement.edgeEvents()).at(-1); if (hit && settings.edge) await slideOut(hit); }));
     on(events.onSignal('shortcuts', async () => {
       const pressed = await shortcuts.events() as { id: string }[];
@@ -686,7 +802,7 @@ export const { activate, deactivate } = definePlugin({
         case 'edit':
           if (v.mode !== 'edge' && !v.edit) break;
           // After what was changed last: a name just typed is on the list it goes back to.
-          void edits.then(async () => turn(v, window && m.names && usable.apps ? { app: window } : window ? { window }
+          void edits.then(async () => turn(v, m.region && arranging() && kept.containers.some(c => c.id === m.region) ? { region: m.region } : window && m.names && usable.apps ? { app: window } : window ? { window }
             : m.create && usable.workspaces ? { create: await newName() }
             : kept.workspaces.workspaces.some(w => w.id === m.workspace) ? { workspace: m.workspace! }
             : kept.containers.some(c => c.id === m.container) ? { container: m.container! } : undefined)).catch(failed);
@@ -697,7 +813,7 @@ export const { activate, deactivate } = definePlugin({
         case 'rename': change(v, now => containers.rename(now, m.container, m.name), () => {}); break;
         case 'renumber': change(v, now => containers.renumber(now, m.container, m.slot), () => redraw(v)); break;
         case 'drop-rule': change(v, now => containers.dropRule(now, m.container, m.index), () => redraw(v)); break;
-        case 'remove': change(v, now => ({ ...containers.remove(now, m.container), workspaces: workspaces.forget(now.workspaces, m.container) }), () => turn(v, undefined)); break;
+        case 'remove': change(v, now => ({ ...containers.remove(now, m.container), workspaces: workspaces.forget(now.workspaces, m.container) }), () => turn(v, undefined), undefined, async () => { if (keep.on()) await keep.forget(m.container); }); break;
         case 'add-name': if (window && usable.apps) change(v, now => ({ apps: apps.add(now.apps, window, m.name, newId) }), () => redraw(v), 'workspace.failed'); break;
         case 'drop-app': if (usable.apps) change(v, now => ({ apps: apps.drop(now.apps, m.app) }), () => redraw(v), 'workspace.failed'); break;
         case 'go': goTo(m.workspace); break;
@@ -708,7 +824,17 @@ export const { activate, deactivate } = definePlugin({
         case 'move-workspace': arrange(v, all => workspaces.move(all, m.workspace, m.by)); break;
         case 'member': arrange(v, all => workspaces.toggle(all, m.workspace, m.container)); break;
         case 'keys': arrange(v, all => workspaces.setKeys(all, m.workspace, SYSTEM, m.keys)); break;
-        case 'remove-workspace': arrange(v, all => workspaces.remove(all, m.workspace), () => turn(v, undefined)); break;
+        case 'remove-workspace': arrange(v, all => workspaces.remove(all, m.workspace), () => turn(v, undefined), async () => { if (keep.on()) await keep.ended(m.workspace); }); break;
+        case 'main': arrange(v, all => workspaces.setMain(all, m.container, m.on === true)); break;
+        case 'region': {
+          const { display, area } = m;
+          if (area === null) setRegion(v, m.container, () => null);
+          else if (isArea(area) && keysOf(v.screens).some(k => k.key === display)) setRegion(v, m.container, () => ({ display, area }));
+          break;
+        }
+        case 'region-here': setRegion(v, m.container, windows => { const at = members(windows, m.container).find(w => !w.minimized && !w.hidden && !w.fullscreen); return at && regionOf(at.frame, v.screens); }); break;
+        case 'tool': tool(v, m.do); break;
+        case 'leave-app': if (window && arranging()) { edits = edits.then(async () => { await keep.leave(window.application_id, m.on === true); await redraw(v); }).catch(failed); } break;
       }
     }));
     context.subscriptions.push(launcher.provide({

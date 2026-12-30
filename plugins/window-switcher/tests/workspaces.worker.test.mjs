@@ -308,7 +308,7 @@ test('a workspace that cannot be stored leaves the containers as they were', asy
 });
 
 test('all of it asks Medeo for nothing it could not do before', async () => {
-  const known = ['app', 'applications.launch', 'applications.list', 'applications.state', 'config.get', 'config.set', 'i18n.t', 'shortcuts.events', 'shortcuts.list', 'shortcuts.register', 'shortcuts.unregister', 'storage.get', 'storage.set',
+  const known = ['app', 'capabilities.list', 'applications.launch', 'applications.list', 'applications.state', 'config.get', 'config.set', 'i18n.t', 'shortcuts.events', 'shortcuts.list', 'shortcuts.register', 'shortcuts.unregister', 'storage.get', 'storage.set',
     'window_management.activate', 'window_management.edge_events', 'window_management.edges', 'window_management.icons', 'window_management.list', 'window_management.pointer', 'window_management.screens', 'windows.hide', 'windows.open', 'windows.setBounds'];
   await desktop({ windows: DESK, storage: TWO }, async desk => {
     const invoke = desk.host.api.invoke, asked = new Set();

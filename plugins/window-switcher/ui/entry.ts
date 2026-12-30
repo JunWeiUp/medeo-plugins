@@ -4,7 +4,8 @@ import { channel, i18n, operations, windowManagement } from '@one2x/medeo-plugin
 import { NAME_LENGTH, SLOTS, TITLE_LENGTH } from '../src/containers.ts';
 import { act, chordOf, composing } from '../src/keys.ts';
 import { sections, type Box, type Row, type Section, type Tab } from '../src/model.ts';
-import type { Edit, FromPage, FromWorker, Show } from '../src/protocol.ts';
+import type { Edit, FromPage, FromWorker, Place, Show, Tools } from '../src/protocol.ts';
+import { PRESETS, isArea, type Area } from '../src/regions.ts';
 
 const send = (message: FromPage) => { void channel.post(message); };
 const card = document.getElementById('card')!, list = document.getElementById('list')!, field = document.getElementById('find') as HTMLInputElement, root = document.documentElement;
@@ -14,15 +15,16 @@ const tr = (key: string, values: Record<string, string> = {}) =>
   Object.entries(values).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, v), strings[key] ?? '');
 
 const el = (tag: string, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-/** Minimized, hidden, or the number of the display it is on. */
+/** Not recognized, minimized, hidden, or the number of the display it is on. */
 function mark(row: Row): HTMLElement | null {
-  const label = row.state ? tr(`state.${row.state}`) : row.screen ? tr('state.screen', { n: String(row.screen) }) : '';
+  const label = row.unsure ? tr('state.unsure') : row.state ? tr(`state.${row.state}`) : row.screen ? tr('state.screen', { n: String(row.screen) }) : '';
   if (!label) return null;
   const box = el('span', 'mark'), ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 16 14'); svg.setAttribute('width', '16'); svg.setAttribute('height', '14'); svg.setAttribute('aria-hidden', 'true');
   const add = (tag: string, attrs: Record<string, string>, text = '') => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.textContent = text; svg.append(e); };
-  if (row.state === 'minimized') { add('path', { d: 'M3 11.5h10' }); add('path', { d: 'M8 2.5v6M5.4 6 8 8.6 10.6 6' }); }
-  else if (row.state === 'hidden') { add('path', { d: 'M1.8 7S4 3 8 3s6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z' }); add('path', { d: 'M3 12 13 2' }); }
+  if (row.unsure) { add('rect', { x: '1.6', y: '1.6', width: '12.8', height: '10.8', rx: '2.4' }); add('text', { x: '8', y: '10' }, '?'); }
+  else if (row.state === 'minimized') { add('path', { d: 'M3 11.5h10' }); add('path', { d: 'M8 2.5v6M5.4 6 8 8.6 10.6 6' }); }
+  else if (row.state) { add('path', { d: 'M1.8 7S4 3 8 3s6.2 4 6.2 4-2.2 4-6.2 4-6.2-4-6.2-4Z' }); add('path', { d: 'M3 12 13 2' }); }
   else { add('rect', { x: '1.6', y: '1.6', width: '12.8', height: '10.8', rx: '2.4' }); add('text', { x: '8', y: '10' }, String(row.screen)); }
   box.title = label; box.append(svg);
   return box;
@@ -97,6 +99,18 @@ function strip(all: Tab[]): HTMLElement {
   e.append(add);
   return e;
 }
+/** What can be taken back, and whether windows may move by themselves. */
+function toolbar(tools: Tools): HTMLElement {
+  const e = el('div', 'tabs tools');
+  e.setAttribute('role', 'group'); e.setAttribute('aria-label', tr('tool.all'));
+  for (const [what, on] of [['undo', tools.undo], ['show', tools.hidden > 0], ['restore', tools.restore], ['pause', true]] as const) {
+    if (!on) continue;
+    const name = what === 'pause' && tools.paused ? 'resume' : what, b = button('go', tr(`tool.${name}`), `window-switcher.tool-${what}`, () => change({ type: 'tool', do: what }));
+    b.title = tr(`tool.${name}.detail`); if (what === 'pause') { b.setAttribute('aria-pressed', String(tools.paused)); b.classList.toggle('on', tools.paused); }
+    e.append(b);
+  }
+  return e;
+}
 const bar = (...content: Node[]) => {
   const e = el('div', 'bar'), back = button('back', '‹', 'window-switcher.back', () => leave());
   back.title = tr('container.back'); back.setAttribute('aria-label', back.title);
@@ -152,6 +166,7 @@ function putForm(v: Show, edit: Extract<Edit, { window: Row }>): Node[] {
     ...(!v.tabs.length ? [] : edit.aside ? [button('wide', tr('container.out', { name: tr('workspace.stash') }), 'window-switcher.out', () => change({ type: 'out', window: window.id }))]
       : [button('wide', tr('workspace.put_aside'), 'window-switcher.stash', () => change({ type: 'stash', window: window.id }))]),
     button('wide', tr('app.names', { app: window.app }), 'window-switcher.names', () => change({ type: 'edit', window: window.id, names: true })),
+    ...(edit.leave === undefined ? [] : [tickLine(tr('app.leave', { app: window.app }), 'window-switcher.leave', edit.leave, on => change({ type: 'leave-app', window: window.id, on }))]),
   ];
 }
 /** The other names of an app: what the user said, and one more. */
@@ -164,6 +179,62 @@ function namesForm(edit: Extract<Edit, { app: Row }>): Node[] {
   return [
     bar(icon(app), el('span', 't', app.app)), el('div', 'label', tr('app.other')), line, el('div', 'label', tr('app.own')),
     ...(own.length ? own.map(({ id, names }) => rule(names.join(' = '), tr('app.drop'), 'window-switcher.app-drop', () => change({ type: 'drop-app', app: id }))) : [el('div', 'rule none', tr('app.none'))]),
+  ];
+}
+/** A box to tick with a text behind it. */
+function tickLine(label: string, testid: string, checked: boolean, run: (on: boolean) => void): HTMLElement {
+  const e = el('div', 'scope'), tick = el('input') as HTMLInputElement, text = el('label', '', label) as HTMLLabelElement;
+  Object.assign(tick, { type: 'checkbox', id: testid, checked }); tick.dataset.testid = testid; tick.addEventListener('change', () => run(tick.checked));
+  text.htmlFor = tick.id; text.title = label; e.append(tick, text);
+  return e;
+}
+/** Part of a picture of a display. */
+function part(area: Area, cls: string, text = ''): HTMLElement {
+  const e = el('div', cls, text), [x, y, w, h] = area.map(n => `${n * 100}%`);
+  Object.assign(e.style, { left: x, top: y, width: w, height: h });
+  return e;
+}
+/** Where the windows of a container go: a part of a display, chosen or drawn. */
+function placeForm(v: Show, place: Place): Node[] {
+  const box = v.boxes.find(b => b.id === place.container)!, own = place.now?.display;
+  let display = place.displays.find(d => d.key === own) ?? place.displays[0];
+  const send = (area: Area | null) => change({ type: 'region', container: place.container, display: display.key, area });
+  const picture = el('div', 'picture'), screen = el('div', 'screen'), choice = el('div', 'scope displays');
+  screen.dataset.testid = 'window-switcher.screen'; screen.setAttribute('role', 'img'); screen.setAttribute('aria-label', tr('region.draw')); screen.title = tr('region.draw');
+  const paint = () => {
+    // As large as the picture allows, in the shape of the display.
+    const width = Math.min(284, 172 * display.width / display.height);
+    Object.assign(screen.style, { width: `${width}px`, height: `${width * display.height / display.width}px` });
+    screen.replaceChildren(...place.others.filter(o => o.display === display.key).map(o => part(o.area, 'part', String(o.slot))), ...(own === display.key ? [part(place.now!.area, place.suggested ? 'part own maybe' : 'part own', String(box.slot))] : []));
+    for (const b of choice.children) b.classList.toggle('on', (b as HTMLElement).dataset.key === display.key);
+  };
+  for (const d of place.displays) { const b = button('small', tr('region.display', { n: String(d.n) }), 'window-switcher.display', () => { display = d; paint(); }); b.dataset.key = d.key; choice.append(b); }
+  // Halves, thirds and quarters all lie on twelfths.
+  const at = (event: PointerEvent) => { const r = screen.getBoundingClientRect(); return [(event.clientX - r.left) / r.width, (event.clientY - r.top) / r.height].map(n => Math.max(0, Math.min(12, n * 12))); };
+  screen.addEventListener('pointerdown', down => {
+    down.preventDefault(); screen.setPointerCapture(down.pointerId);
+    const from = at(down); let area: Area | undefined;
+    const draw = part([0, 0, 0, 0], 'part own');
+    const moved = (event: PointerEvent) => {
+      const to = at(event), [x, y] = [0, 1].map(i => Math.floor(Math.min(from[i], to[i]))), [right, bottom] = [0, 1].map(i => Math.max(Math.ceil(Math.max(from[i], to[i])), Math.floor(Math.min(from[i], to[i])) + 1));
+      if (!area && Math.hypot(to[0] - from[0], to[1] - from[1]) < 0.4) return; // a click is no drawing
+      area = [x / 12, y / 12, (Math.min(12, right) - x) / 12, (Math.min(12, bottom) - y) / 12];
+      draw.replaceWith(part(area, 'part own')); screen.querySelector('.drawn')?.remove();
+      const shown = part(area, 'part own drawn'); screen.append(shown);
+    };
+    const done = () => { screen.removeEventListener('pointermove', moved); screen.removeEventListener('pointerup', done); screen.removeEventListener('pointercancel', done); if (area && isArea(area)) send(area); else paint(); };
+    screen.addEventListener('pointermove', moved); screen.addEventListener('pointerup', done); screen.addEventListener('pointercancel', done);
+  });
+  const presets = el('div', 'presets');
+  for (const { id, area } of PRESETS) {
+    const b = button('preset', '', 'window-switcher.preset', () => send(area)); b.dataset.area = id;
+    b.title = tr(`region.${id}`); b.setAttribute('aria-label', b.title); b.append(part(area, 'part own')); presets.append(b);
+  }
+  picture.append(screen); paint();
+  return [
+    bar(el('span', 'slot', String(box.slot)), el('span', 't', place.stubborn ? tr('region.stubborn', { app: place.stubborn }) : place.suggested ? tr('region.is_suggested') : box.name)), ...(place.displays.length > 1 ? [choice] : []), picture, presets,
+    button('wide', tr('region.here'), 'window-switcher.region-here', () => change({ type: 'region-here', container: place.container })),
+    button('wide', tr('region.none'), 'window-switcher.region-none', () => send(null)),
   ];
 }
 /** A line that can be taken away. */
@@ -189,7 +260,7 @@ function limits(box: Box): Node[] {
     radio.dataset.testid = `window-switcher.over-${way}`; radio.addEventListener('change', () => set(now, way));
     text.htmlFor = radio.id; choice.append(radio, text);
   }
-  return [el('div', 'label', tr('container.capacity')), numbers, choice];
+  return [el('div', 'label', tr('container.capacity')), numbers, choice, tickLine(tr('container.main'), 'window-switcher.main', !!box.main, on => { flush(); change({ type: 'main', container: box.id, on }); })];
 }
 /** Waits for the next shortcut that is pressed. */
 let record: ((keys: string) => void) | undefined;
@@ -249,6 +320,7 @@ function boxForm(v: Show, box: Box): Node[] {
     el('div', 'label', tr('container.number')), numbers,
     el('div', 'label', tr('container.rules')), ...(rules.length ? rules : [el('div', 'rule none', tr('container.no_rules'))]),
     ...(v.tabs.length ? limits(box) : []),
+    ...(v.tools ? [button('wide', tr('region.choose'), 'window-switcher.region', () => { flush(); change({ type: 'edit', region: box.id }); })] : []),
     button('wide danger', tr('container.remove'), 'window-switcher.remove', () => change({ type: 'remove', container: box.id })),
   ];
 }
@@ -257,6 +329,7 @@ function form(v: Show, edit: Edit): Node[] | undefined {
   if ('app' in edit) return namesForm(edit);
   if ('create' in edit) return createForm(edit);
   if ('workspace' in edit) { const tab = v.tabs.find(t => t.id === edit.workspace); return tab && workspaceForm(v, tab); }
+  if ('region' in edit) return placeForm(v, edit.region);
   const box = v.boxes.find(b => b.id === edit.container);
   return box && boxForm(v, box);
 }
@@ -293,7 +366,7 @@ function draw(): void {
     const top = list.scrollTop, parts: Section[] = v.mode === 'edge' ? sections(v.rows, v.boxes, v.tabs) : v.rows.map(r => ({ rows: [r] }));
     if (v.mode !== 'edge') list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', tr('plugin.name'));
-    list.replaceChildren(...(v.mode === 'edge' && v.tabs.length ? [strip(v.tabs)] : []), ...parts.map(({ box, place: name, rows }) => {
+    list.replaceChildren(...(v.mode === 'edge' && v.tabs.length ? [strip(v.tabs)] : []), ...(v.tools ? [toolbar(v.tools)] : []), ...parts.map(({ box, place: name, rows }) => {
       const group = el('div', 'group');
       group.setAttribute('role', v.mode === 'edge' ? 'list' : 'presentation');
       if (v.mode === 'edge') group.setAttribute('aria-label', box?.name ?? (name ? tr(`workspace.${name}`) : rows[0].app));
@@ -332,7 +405,7 @@ channel.onMessage<FromWorker>(m => {
       draw(); enter();
       break;
     }
-    case 'rows': if (view?.session === m.session) { view = { ...view, rows: m.rows, selected: m.selected }; draw(); } break;
+    case 'rows': if (view?.session === m.session) { view = { ...view, rows: m.rows, selected: m.selected, tools: m.tools }; draw(); } break;
     case 'select': if (view?.session === m.session) { view = { ...view, selected: m.selected }; choose(m.selected); } break;
     case 'close':
       if (view?.session !== m.session) break;

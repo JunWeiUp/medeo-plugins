@@ -1,4 +1,4 @@
-/*shots {"shots":[{"name":"containers","page":"panel.html","width":352,"height":452,"dark":false},{"name":"put","page":"panel.html","width":352,"height":380,"dark":true},{"name":"container","page":"panel.html","width":352,"height":284,"dark":false},{"name":"workspaces","page":"panel.html","width":352,"height":544,"dark":false},{"name":"find","page":"panel.html","width":528,"height":176,"dark":false}]} */
+/*shots {"shots":[{"name":"containers","page":"panel.html","width":352,"height":452,"dark":false},{"name":"put","page":"panel.html","width":352,"height":380,"dark":true},{"name":"container","page":"panel.html","width":352,"height":284,"dark":false},{"name":"workspaces","page":"panel.html","width":352,"height":580,"dark":false},{"name":"place","page":"panel.html","width":352,"height":420,"dark":true},{"name":"find","page":"panel.html","width":528,"height":176,"dark":false}]} */
 // Made-up windows for the README screenshots, sent as the worker would send them.
 (() => {
   const zh = demoLocale === 'zh-CN';
@@ -30,7 +30,8 @@
   // With workspaces a container can be limited to so many windows.
   const limited = boxes.map(b => ({ ...b, capacity: b.slot === 1 ? 1 : 0, overflow: 'stash' }));
   const shots = {
-    workspaces: { tabs, boxes: limited, rows: rows.map(r => r.id === '3' ? { ...r, box: 'stash' } : r) },
+    workspaces: { tabs, boxes: limited, tools: { undo: true, restore: true, hidden: 3, paused: false }, rows: rows.map(r => ({ ...r, ...(r.id === '3' ? { box: 'stash' } : {}), ...(['c1', 'c3'].includes(r.box) && r.id !== '3' ? { current: r.id === '2' } : { state: 'parked', current: false }) })) },
+    place: { tabs, boxes: limited, edit: { region: { container: 'c1', displays: [{ key: 'a', n: 1, width: 1512, height: 944 }], now: { display: 'a', area: [0, 0, 7 / 12, 1] }, suggested: false, others: [{ slot: 3, name: boxes[2].name, display: 'a', area: [7 / 12, 0, 5 / 12, 1] }] } } },
     find: { mode: 'list', query: zh ? '代码' : 'code', rows: [rows[0], rows[6]], selected: '1' },
   };
   const edits = { put: { window: rows[6], title: 'website', slot: 0 }, container: { container: 'c2' } };

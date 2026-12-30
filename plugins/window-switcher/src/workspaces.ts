@@ -49,12 +49,12 @@ const fits = (capacity: unknown): capacity is number => Number.isInteger(capacit
 type Known = Pick<DesktopWindow, 'id' | 'title' | 'application' | 'application_id'>;
 /** `place`: a container's id, `STASH`, or empty for none. `behind`: in a container that has no room for it in front. */
 export interface Placed { place: string; behind: boolean }
-/** `windows`: most recent first. A container that is full keeps the ones used last, those put there by hand before all others. */
-export function places(windows: Known[], { containers, pins }: Change, { workspaces, extras }: Workspaces, book: Book = BUILT_IN): Map<string, Placed> {
+/** `unsure`: nobody knows which windows these are, so they are in none. `windows`: most recent first. A container that is full keeps the ones used last, those put there by hand before all others. */
+export function places(windows: Known[], { containers, pins }: Pick<Change, 'containers' | 'pins'>, { workspaces, extras }: Workspaces, book: Book = BUILT_IN, unsure: ReadonlySet<string> = new Set()): Map<string, Placed> {
   const out = new Map<string, Placed>(), members = new Map<string, string[]>(), on = workspaces.length > 0, byHand = [...pins.keys()];
   for (const window of windows) {
     const pin = pins.get(window.id), aside = on && pin?.container === STASH && pin.app === window.application_id;
-    const place = aside ? STASH : containerOf(window, containers, pins, book)?.id ?? '';
+    const place = aside ? STASH : on && unsure.has(window.id) ? '' : containerOf(window, containers, pins, book)?.id ?? '';
     out.set(window.id, { place, behind: false });
     if (place && !aside) members.set(place, [...members.get(place) ?? [], window.id]);
   }
@@ -73,14 +73,14 @@ export function stash(state: Change, window: Known): Change {
   return { ...state, pins: pins.set(window.id, { app: window.application_id, container: STASH }) };
 }
 
-type Shown = Known & Pick<DesktopWindow, 'focused' | 'minimized' | 'hidden' | 'fullscreen'>;
+type Shown = Known & Pick<DesktopWindow, 'focused' | 'minimized' | 'hidden' | 'fullscreen'> & { parked?: boolean };
 /** The windows to bring forward, one after the other, so that the workspace is in front of everything else; the last one has
  * the keyboard then. Nothing where it is in front already; undefined where none of its windows is open.
  *
- * What the user minimized or hid stays so, unless it is all that a container has. A full screen of its own has nothing in
+ * What the user minimized or hid stays so (`parked`: Medeo hid it), unless it is all that a container has. A full screen of its own has nothing in
  * front of it, and going there would only change the Space. */
 export function forward<T extends Shown>(windows: T[], workspace: Workspace, placed: Map<string, Placed>, { extras }: Workspaces): string[] | undefined {
-  const asleep = (w: T) => w.minimized || w.hidden, inside = (w: T) => workspace.containers.includes(placed.get(w.id)?.place ?? '');
+  const asleep = (w: T) => (w.minimized || w.hidden) && !w.parked, inside = (w: T) => workspace.containers.includes(placed.get(w.id)?.place ?? '');
   const company = new Set(windows.filter(w => inside(w) && !asleep(w)).map(w => placed.get(w.id)!.place));
   const alone = new Set<string>();
   const group = windows.filter(w => {
@@ -93,8 +93,8 @@ export function forward<T extends Shown>(windows: T[], workspace: Workspace, pla
   const front = group.filter(w => !placed.get(w.id)!.behind);
   const main = front.filter(w => extras[placed.get(w.id)!.place]?.role === 'main');
   const last = [main, front, group].flatMap(list => [list.find(w => !asleep(w)), list[0]]).find(Boolean)!;
-  const rest = group.filter(w => w !== last && !w.fullscreen), covered = windows.findIndex(w => !inside(w) && !asleep(w));
-  if (last.focused && rest.every(w => !asleep(w) && (covered < 0 || windows.indexOf(w) < covered))) return [];
+  const rest = group.filter(w => w !== last && !w.fullscreen), covered = windows.findIndex(w => !inside(w) && !asleep(w) && !w.parked);
+  if (last.focused && rest.every(w => !asleep(w) && !w.parked && (covered < 0 || windows.indexOf(w) < covered))) return [];
   const behind = (w: T) => Number(!placed.get(w.id)!.behind);
   return [...rest.reverse().sort((a, b) => behind(a) - behind(b)), last].map(w => w.id);
 }
@@ -161,6 +161,11 @@ export function limit(all: Workspaces, container: string, capacity: number | nul
   if (capacity !== null && !fits(capacity)) return all;
   const { capacity: _, ...rest } = all.extras[container] ?? {};
   return { ...all, extras: { ...all.extras, [container]: { ...rest, ...(capacity === null ? {} : { capacity }), overflow } } };
+}
+/** The window of a main container has the keyboard when its workspace is shown. */
+export function setMain(all: Workspaces, container: string, main: boolean): Workspaces {
+  const { role: _, ...rest } = all.extras[container] ?? {};
+  return { ...all, extras: { ...all.extras, [container]: main ? { ...rest, role: 'main' } : rest } };
 }
 /** The container was removed by the user. */
 export function forget(all: Workspaces, container: string): Workspaces {

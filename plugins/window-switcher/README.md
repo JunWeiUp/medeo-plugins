@@ -41,25 +41,42 @@ Only numbers that have a container are taken. A key that another app already has
 A workspace is a group of containers that come to the front together. Without one, everything stays as it was.
 
 - **Save:** run Save Windows as a Workspace in the launcher. Each app on screen gets a container; those that have one keep it. You see which containers it will hold before anything is saved.
-- **Switch:** click its name at the top of the list at the side, or press the shortcut you gave it. Its windows come to the front; the others stay behind them, neither hidden nor moved. A window you minimized stays so, unless it is all its container has.
+- **Switch:** click its name at the top of the list at the side, or press the shortcut you gave it. Its windows go to their places, and the others are hidden. A hidden window is still in the list, and a click brings it back; when Medeo ends, all of them come back. Windows you open later are not hidden. A window you minimized stays so.
 - **Change:** ⋯ on its name renames it, sets a shortcut, chooses its containers, changes the order or removes it. Its containers stay.
 
 ![Workspaces in the list at the side](media/en/workspaces.png)
 
 With a workspace the list has two more places: In no container, and Set aside, for windows you put off for later. A container can also be limited to a number of windows: those used last stay, the others are set aside or stack behind.
 
+### Places
+
+⋯ on a container, then Place on the display…: a half, a third, a quarter or all of a display, an area you draw, or simply where its window is now. It is kept as a part of the display, so another resolution changes nothing. Saving a workspace keeps where its windows are.
+
+![Choosing the place of a container](media/en/place.png)
+
+- **Every set of displays has its own places.** Plug one in or out, and the windows go where they belong with these. A set you have not arranged yet gets a suggestion; change it once and it is kept. Locking and unlocking moves nothing.
+- **After a restart** of an app or of Medeo, windows go back to their containers and places, also those you put somewhere by hand. One that cannot be told from another is not moved: it is listed in no container until you put it somewhere once.
+- **Changed your mind?** At the top of the list: Undo takes back the last move as a whole, Show all, As before (every window back to where it was before anything was arranged, also after a restart), and Pause.
+- **An app you want to keep for yourself:** tick Never move or hide under ⋯ on its window.
+
+Windows move by themselves at four moments only: a workspace is shown, an app was opened again, the displays changed, Medeo was started. Full screens are left alone.
+
+Hiding and arranging need a Medeo that can do it. On an earlier one a workspace only comes to the front, and these choices are not there.
+
 ## Settings
 
-Which side of the screen, and the edge and the shortcut each on or off. The keys for containers can be ⌃, ⌥ or ⌃⌥ with the number, or off; on Windows they start as Alt, because browsers and editors change tabs with Ctrl and a number. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
+Which side of the screen, and the edge and the shortcut each on or off. When a workspace is shown, the other windows can be hidden, minimized or left alone. The keys for containers can be ⌃, ⌥ or ⌃⌥ with the number, or off; on Windows they start as Alt, because browsers and editors change tabs with Ctrl and a number. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
 
 ## What it does not do
 
 - Containers and workspaces stay on this computer: they are not synced.
-- Switching to a workspace hides no other window, arranges none, and opens no app.
+- Switching to a workspace opens no app, and has nothing to do with Spaces or virtual desktops.
+- macOS cannot hide a single window of an app: it goes to a corner of the display, where 1 pixel of it stays in view, or is minimized where the corner borders on another display.
+- Some apps do not become as small as an area. Their windows stay in view.
 - Opening an app opens just the app, without a file, project or address. An app that is open already, only without a window whose title fits, is not opened again.
 - macOS: a window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
 - When the system does not bring a window forward, the list says so. It never switches to a different one instead.
 
 ## Permissions
 
-Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of an empty container), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved: what you chose is kept with a print of the title (a salted hash) that does not show it. Nothing is sent.
+Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of an empty container), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Nothing is sent.

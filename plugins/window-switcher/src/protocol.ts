@@ -1,21 +1,36 @@
 // Messages between the worker, which decides everything, and the panel page, which draws it.
 import type { Box, Mode, Row, Side, Tab } from './model.ts';
+import type { Area, Region } from './regions.ts';
 import type { Overflow } from './workspaces.ts';
 
 /** What the panel shows in place of the list: where to put a window, one container, one workspace, a new workspace, or
  * the names an app goes by. */
 export type Edit =
-  | { window: Row; title: string; slot: number; aside?: boolean }
+  /** `leave`: its app is neither moved nor hidden; missing where nothing is. */
+  | { window: Row; title: string; slot: number; aside?: boolean; leave?: boolean }
   | { container: string }
   | { workspace: string }
   | { create: { name: string; /** What it would hold; `fresh`: a container made for it. */ boxes: { slot: number; name: string; fresh: boolean }[]; left: string[] } }
-  | { app: Row; own: { id: string; names: string[] }[] };
+  | { app: Row; own: { id: string; names: string[] }[] }
+  | { region: Place };
+/** Where the windows of a container go. `others`: those shown together with it. */
+export interface Place {
+  container: string; displays: { key: string; n: number; width: number; height: number }[];
+  now: Region | null; suggested: boolean;
+  /** Apps whose windows did not become as small as the area. */
+  stubborn?: string;
+  others: { slot: number; name: string; display: string; area: Area }[];
+}
+/** What can be done about windows that were moved or hidden. */
+export interface Tools { undo: boolean; restore: boolean; hidden: number; paused: boolean }
 export interface Show {
   type: 'show'; session: number; mode: Mode; side: Side;
   state: 'ready' | 'starting' | 'denied';
   rows: Row[]; boxes: Box[]; selected: string | null;
   /** The workspaces; empty, there are none and nothing says that there could be. */
   tabs: Tab[];
+  /** Missing where Medeo cannot arrange windows, or there is no workspace. */
+  tools?: Tools;
   /** What was typed to find a window. The page has it already, unless it was loaded anew. */
   query: string;
   /** Why a switch did not work; shown instead of the list. */
@@ -26,7 +41,7 @@ export interface Show {
 }
 export type FromWorker =
   | Show
-  | { type: 'rows'; session: number; rows: Row[]; selected: string | null }
+  | { type: 'rows'; session: number; rows: Row[]; selected: string | null; tools?: Tools }
   | { type: 'select'; session: number; selected: string | null }
   /** `slide`: play the way out before the window is hidden. */
   | { type: 'close'; session: number; slide: boolean }
@@ -46,7 +61,7 @@ export type FromPage =
   /** The container's latest window, as its key does. */
   | { type: 'jump'; session: number; slot: number }
   /** Shows where to put a window, a container, a workspace, a new one, the names of a window's app, or with none of them the list again. */
-  | { type: 'edit'; session: number; window?: string; container?: string; workspace?: string; create?: boolean; names?: boolean }
+  | { type: 'edit'; session: number; window?: string; container?: string; workspace?: string; create?: boolean; names?: boolean; region?: string }
   /** With `title` only windows whose title contains it, otherwise all of the app. */
   | { type: 'put'; session: number; window: string; slot: number; title?: string }
   | { type: 'out'; session: number; window: string }
@@ -67,6 +82,15 @@ export type FromPage =
   | { type: 'member'; session: number; workspace: string; container: string }
   | { type: 'keys'; session: number; workspace: string; keys: string | null }
   | { type: 'remove-workspace'; session: number; workspace: string }
+  /** It gets the keyboard when its workspace is shown. */
+  | { type: 'main'; session: number; container: string; on: boolean }
+  // Places.
+  /** `area` null: its windows stay where they are. */
+  | { type: 'region'; session: number; container: string; display: string; area: Area | null }
+  /** Where its window is now. */
+  | { type: 'region-here'; session: number; container: string }
+  | { type: 'tool'; session: number; do: 'undo' | 'restore' | 'show' | 'pause' }
+  | { type: 'leave-app'; session: number; window: string; on: boolean }
   // The names of apps.
   | { type: 'add-name'; session: number; window: string; name: string }
   | { type: 'drop-app'; session: number; app: string };
