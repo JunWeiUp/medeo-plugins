@@ -1,0 +1,14 @@
+{
+  "plugin.name": "離線保存網頁",
+  "plugin.description": "將 Chrome 網頁完整歸檔至 Medeo 並離線重播預覽 .medeoweb 檔案。",
+  "command.offline-pages.open-file": "開啟離線網頁歸檔",
+  "command.offline-pages.status": "接收服務狀態",
+  "command.offline-pages.prepare-replay": "預覽離線網頁",
+  "command.offline-pages.delete": "刪除快取歸檔",
+  "window.preview_host": "離線保存網頁",
+  "notification.saved_title": "已離線保存網頁",
+  "notification.saved_synced_body": "{name} · 已寫入同步雲碟",
+  "notification.uploaded_title": "已同步至 My assets",
+  "drive.request_reason": "將離線保存的網頁寫入你的 Medeo 同步雲碟並同步至 My assets。",
+  "ui.allow_drive": "請在確認視窗中允許保存至你的 Medeo 同步雲碟…"
+}

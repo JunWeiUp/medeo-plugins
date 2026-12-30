@@ -1,0 +1,14 @@
+{
+  "plugin.name": "离线保存网页",
+  "plugin.description": "将 Chrome 网页完整归档到 Medeo 并离线回放预览 .medeoweb 文件。",
+  "command.offline-pages.open-file": "打开离线网页归档",
+  "command.offline-pages.status": "接收服务状态",
+  "command.offline-pages.prepare-replay": "预览离线网页",
+  "command.offline-pages.delete": "删除缓存归档",
+  "window.preview_host": "离线保存网页",
+  "notification.saved_title": "已离线保存网页",
+  "notification.saved_synced_body": "{name} · 已写入同步盘",
+  "notification.uploaded_title": "已同步到 My assets",
+  "drive.request_reason": "将离线保存的网页写入你的 Medeo 同步盘并同步到 My assets。",
+  "ui.allow_drive": "请在确认框中允许保存到你的 Medeo 同步盘…"
+}
