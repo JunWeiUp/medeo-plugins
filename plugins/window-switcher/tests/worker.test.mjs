@@ -527,3 +527,14 @@ test('an app that was updated since the list was read is found with a new list',
     assert.deepEqual([launches(desk), desk.activated()], [['7', '8'], ['x']]);
   });
 });
+
+test('an app that was removed since the list was read is said to be missing, though it was about to be opened', async () => {
+  await desktop({ windows: NOTES, apps: [CODE], appsLater: [], ...kept(box(2, 'Dev', 'Code')) }, async desk => {
+    desk.onLaunch = async () => { await sleep(150); throw new Error('application_changed'); };
+    desk.tab('slot-2');
+    await until(() => notices(desk).at(-1) === 'container.not_installed Code', 'the reason');
+    assert.deepEqual([notices(desk)[0], launches(desk)], ['container.opening Code', ['7']]);
+    await sleep(100);
+    assert.equal(desk.panel.visible, true, 'and it is there to be read');
+  });
+});

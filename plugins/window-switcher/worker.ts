@@ -253,7 +253,13 @@ function jump(slot: number): void {
 }
 /** Opens the app of a container without a window and goes to the window when it comes, unless the user has gone elsewhere. */
 async function open(container: containers.Container, windows: DesktopWindow[], turn: number): Promise<void> {
-  const say = async (key: string, values: Record<string, string>) => { const text = await i18n.t(`container.${key}`, values); if (course === turn) void tell(text).catch(() => {}); };
+  // What is said last counts: it takes the place of the word that the app is being opened.
+  const say = async (key: string, values: Record<string, string>) => {
+    const text = await i18n.t(`container.${key}`, values);
+    if (course !== turn) return;
+    if (view?.notice) close();
+    void tell(text).catch(() => {});
+  };
   const from = windows.find(w => w.focused)?.id;
   const mark = opening = { id: container.id, turn };
   try {
@@ -266,13 +272,13 @@ async function open(container: containers.Container, windows: DesktopWindow[], t
       if (!choice) return await say('empty', { name: container.name });
       name = choice.name;
       if (!choice.app) { if (again) return await say('not_installed', { app: name }); continue; }
-      await say('opening', { app: name });
+      if (!view?.notice) await say('opening', { app: name });
       if (course !== turn) return;
       const error = await launch(choice.app.id);
       // An outcome that is not known may still bring a window.
       if (!error || error === 'application_outcome_unknown') break;
       console.warn('open', error);
-      if (again || !['application_changed', 'application_missing'].includes(error)) return await fail('open_failed', name);
+      if (again || !['application_changed', 'application_missing'].includes(error)) return await say('open_failed', { app: name });
     }
     for (const end = Date.now() + OPEN_MS; Date.now() < end; await pause(150)) {
       const now = (await read()).windows, here = kept.containers.find(c => c.id === container.id);
@@ -287,10 +293,8 @@ async function open(container: containers.Container, windows: DesktopWindow[], t
         return;
       }
     }
-    await fail('no_window', name);
+    await say('no_window', { app: name });
   } finally { if (opening === mark) opening = undefined; }
-
-  async function fail(key: string, app: string): Promise<void> { if (course === turn && view?.notice) close(); await say(key, { app }); }
 }
 async function installed(again: boolean): Promise<containers.Installed[]> {
   let list = await applications.list(again);
