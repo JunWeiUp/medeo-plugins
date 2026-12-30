@@ -18,7 +18,7 @@ const DESK = [win('n', 'Notes', 'n', { focused: true }), win('a', 'Chrome', 'Doc
 const live = desk => { desk.activate = async id => { await sleep(5); desk.windows = [{ ...desk.windows.find(w => w.id === id), focused: true }, ...desk.windows.filter(w => w.id !== id).map(w => ({ ...w, focused: false }))]; return { focused: true }; }; };
 
 // ---------------------------------------------------------------- finding by typing
-test('⌥Tab and a few letters: letting go switches to what they find', async () => {
+test('⌥Tab and a few letters: letting go leaves the list open, Return switches to what they find', async () => {
   await desktop({ pointer: HELD }, async desk => {
     desk.tab();
     await until(() => desk.panel?.visible, 'the list');
@@ -32,7 +32,15 @@ test('⌥Tab and a few letters: letting go switches to what they find', async ()
     desk.say({ type: 'find', text: '' });
     await until(() => desk.last('rows').rows.length === 3, 'all of them again');
     assert.deepEqual([desk.last('rows').selected, desk.panel.bounds.height], ['b', height]);
-    // The letters and the key let go arrive one right after the other.
+    desk.say({ type: 'find', text: 'chr' });
+    desk.pointer = { ...HELD, modifiers: [] };
+    await sleep(400);
+    assert.deepEqual([desk.panel.visible, desk.activated()], [true, []], 'there is more to type');
+    // The shortcut goes on through what was found, instead of opening anew.
+    const { session } = desk.last('show');
+    desk.tab();
+    await until(() => desk.last('select')?.selected === 'c' && desk.last('rows').selected === 'a', 'the next of them');
+    assert.equal(desk.last('show').session, session);
     desk.say({ type: 'find', text: 'mail' });
     desk.say({ type: 'commit' });
     await until(() => desk.activated().length, 'the switch');

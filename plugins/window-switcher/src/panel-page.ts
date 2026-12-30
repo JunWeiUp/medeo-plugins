@@ -423,7 +423,7 @@ channel.onMessage<FromWorker>(m => {
     case 'show': {
       const again = view?.session === m.session;
       view = m;
-      if (!again) { rewind(); list.scrollTop = 0; field.value = m.query; }
+      if (!again) { rewind(); list.scrollTop = 0; field.value = m.query; held = false; }
       draw(); enter();
       break;
     }
@@ -456,9 +456,12 @@ const find = () => { if (view) send({ type: 'find', session: view.session, text:
 field.addEventListener('input', event => { if (!(event as InputEvent).isComposing) find(); });
 field.addEventListener('compositionend', find);
 /** The field has the caret. At the side only after a click on it: until then the app in use has the keyboard. While ⌥ is held the
- * letters are put into it (see `act`); a click makes that a list that stays, and letting go of ⌥ no longer switches. */
+ * letters are put into it (see `act`); the first one, or a click, makes that a list that stays when ⌥ is let go. */
 const writes = (v: Show) => v.mode === 'list' || !!v.finding;
-field.addEventListener('pointerdown', () => { if (!view || writes(view)) return; change({ type: 'look' }); if (view.mode === 'switch') view = { ...view, mode: 'list' }; });
+field.addEventListener('pointerdown', () => { if (!view || writes(view)) return; change({ type: 'look' }); if (view.mode === 'switch') stay(); });
+/** From ⌥Tab to a list that stays, with the caret in the field. The keys mean the same until ⌥ is let go (`held`). */
+let held = false;
+function stay(): void { if (!view) return; view = { ...view, mode: 'list' }; held = true; root.dataset.mode = 'list'; field.focus(); }
 window.addEventListener('focus', () => { if (view && writes(view) && !field.hidden) field.focus(); });
 window.addEventListener('keydown', event => {
   if (!view) return;
@@ -470,7 +473,7 @@ window.addEventListener('keydown', event => {
   }
   // The fields of a form have their keys to themselves; Esc goes back to the list.
   if (view.edit) { if (event.key === 'Escape' && !composing(event)) leave(); return; }
-  const session = view.session, what = act(event, view.mode === 'switch' ? 'switch' : 'list');
+  const session = view.session, what = act(event, view.mode === 'switch' || held ? 'switch' : 'list');
   if (what === 'cancel') send({ type: 'cancel', session });
   // Return on the button of a message is the button's.
   else if (what === 'commit') { if (view.rows.length && (!(view.stays || view.finding) || view.selected)) send({ type: 'commit', session }); }
@@ -478,10 +481,11 @@ window.addEventListener('keydown', event => {
   else if (what && (view.mode !== 'edge' || view.finding) && view.state === 'ready' && !view.notice) {
     event.preventDefault();
     field.value = what === 'erase' ? [...field.value].slice(0, -1).join('') : field.value + what.text;
+    if (view.mode === 'switch' && field.value) stay();
     find();
   }
 });
-window.addEventListener('keyup', event => { if (event.key === 'Alt' && view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
+window.addEventListener('keyup', event => { if (event.key !== 'Alt') return; held = false; if (view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
 // A click elsewhere: Medeo hides the window, the worker has to know.
 window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit || view.stays || view.finding)) { flush(); send({ type: 'cancel', session: view.session }); } });
 

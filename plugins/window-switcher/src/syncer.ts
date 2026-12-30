@@ -61,7 +61,7 @@ export function syncer(ports: Ports, disk: ReturnType<typeof shelf>) {
       if (!on) return undefined;
       const state = await ports.call<State>('sync_state', {});
       now = { ...now, ...state };
-      // The user turned it off, or another account was signed in since: Medeo asks again before it is on. What is removed here until
+      // The user turned it off, or another account was signed in since. What is removed here until
       // then may be somebody else's doing, so both sides are put together afterwards, as the first time.
       if (state.status === 'off' && (base.account || Object.keys(base.records).length)) {
         const none = { ...base, account: '', records: {}, order: [] };

@@ -10,7 +10,7 @@ See the windows of every app at the side of the screen, and switch to exactly th
 
 ## Find a window by typing
 
-Click the field at the top of the list at the side and type; the list then stays until you choose a window, press Esc, or click elsewhere. The list of ⌥Tab has the same field: just type while you hold ⌥, or click it and let go of ⌥. In the list of Show All Windows you can type right away. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
+Click the field at the top of the list at the side and type; the list then stays until you choose a window, press Esc, or click elsewhere. The list of ⌥Tab has the same field: type a letter while you hold ⌥, or click the field; from then on the list stays when you let go of ⌥, and Return switches. In the list of Show All Windows you can type right away. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
 
 ![Finding a window by typing](media/en/find.png)
 
@@ -74,7 +74,7 @@ Hiding, arranging and attaching files need a Medeo that can do it. On an earlier
 
 ## The same on every device
 
-Off until you turn it on: ⋯ on a container, then Use on my other devices…, or Same Containers on Every Device in the launcher. Click Turn on… and agree in Medeo's own dialog. Every device that is signed in to the same Medeo account and has it turned on then uses one set, and the same number leads to the same container on each.
+On by itself once you are signed in to Medeo: every device signed in to the same account uses one set, and the same number leads to the same container on each. To see how it stands or to turn it off: ⋯ on a container, then Sync across devices…, or Same Containers on Every Device in the launcher.
 
 ![The same on every device](media/en/sync.png)
 
@@ -86,7 +86,7 @@ Off until you turn it on: ⋯ on a container, then Use on my other devices…, o
 - A change from another device changes containers and workspaces and moves none of your windows. When the workspace that is shown is removed elsewhere, the windows it hid come back.
 - A container or workspace can be about 4 KB. One with many long addresses may be more; it stays on this computer only, and the window says so.
 - Turn it off and this computer stops. What both sides have stays. What you remove here while it is off comes back when you turn it on again.
-- **Another account:** when somebody signs in to Medeo with another account on this computer, it is off, also after you come back. Turn it on again; Medeo asks first, because what is on this computer by then is added to your account.
+- **Another account:** when somebody signs in to Medeo with another account on this computer, it turns off, also after you come back. Turn it on again; only then Medeo asks first, because what is on this computer by then is added to your account.
 
 ## Settings
 
@@ -107,4 +107,4 @@ Which side of the screen, and the edge and the shortcut each on or off. When a w
 
 ## Permissions
 
-Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of a container and what you attached to it), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, the addresses and names of files attached to containers (never a path), what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Nothing is sent, unless you turn on The same on every device: then what is listed there as going along, and nothing else, is kept in your Medeo account.
+Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of a container and what you attached to it), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, the addresses and names of files attached to containers (never a path), what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Once you are signed in to Medeo, what is listed under The same on every device as going along is kept in your Medeo account, until you turn that off; nothing else is sent.

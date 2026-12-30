@@ -59,6 +59,8 @@ interface View {
   beside?: WindowFrame;
   /** The field at the top of the side panel was clicked: the panel has the keyboard and stays, as beside a window. */
   finding?: boolean;
+  /** Opened by ⌥Tab, then something was typed: letting go of ⌥ no longer switches, and ⌥Tab goes on through what was found. */
+  written?: boolean;
 }
 /** The side panel, when keys choose in it. */
 const keyed = (v: View) => !!v.beside || !!v.finding;
@@ -331,7 +333,7 @@ async function leaveIfAway(v: View): Promise<void> {
 /** ⌥Tab: the first press chooses the window before this one, each further press the next. */
 async function press(by: 1 | -1): Promise<void> {
   course++;
-  if (view?.mode === 'switch' && !view.notice) { move(view, by); return; }
+  if ((view?.mode === 'switch' || view?.written) && !view.notice) { move(view, by); return; }
   if (view) close();
   const v: View = view = newView({ mode: 'switch', index: by });
   try {
@@ -348,7 +350,7 @@ async function press(by: 1 | -1): Promise<void> {
     if (view !== v) return;
     await present(v);
     // The page hears ⌥ being let go, unless that happened before it had the keyboard.
-    // A click on the field makes it a list that stays: from then on ⌥ is let go to write.
+    // A letter, or a click on the field, makes it a list that stays: ⌥ is let go to go on writing.
     while (view === v && v.mode === 'switch') { await pause(120); if (view === v && v.mode === 'switch' && !await holding() && v.mode === 'switch') return commit(v); }
   } catch (error) { if (view === v) close(); throw error; }
 }
@@ -445,14 +447,15 @@ function learn(text: string, window: DesktopWindow): void {
 async function lookFor(v: View): Promise<void> {
   if (v.mode === 'list' || v.finding || v.notice || v.edit || v.state !== 'ready') return;
   course++;
-  if (v.mode === 'switch') v.mode = 'list'; else { v.finding = true; v.index = -1; }
+  if (v.mode === 'switch') { v.mode = 'list'; v.written = true; } else { v.finding = true; v.index = -1; }
   void print(v.recent).catch(() => {});
   await present(v, v.bounds);
 }
-/** All that is typed by now. It is done at once: ⌥ let go right after a letter goes by what that letter finds. */
+/** All that is typed by now. It is done at once: ⌥ let go right after a letter must find the list staying. */
 function find(v: View, typed: string): void {
   if ((v.mode === 'edge' && !v.finding) || v.notice || v.edit || v.state !== 'ready') return;
   const text = typed.trim() ? typed.slice(0, 200) : '';
+  if (text && v.mode === 'switch') { v.mode = 'list'; v.written = true; }
   v.home ??= v.index;
   v.query = text;
   v.found = text ? look(v.recent, text) : [];
