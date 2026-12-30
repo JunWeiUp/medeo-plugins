@@ -19,7 +19,7 @@ A container is a fixed place with a number from 1 to 9 that windows go into by t
 ![Containers in the list at the side](media/en/containers.png)
 
 - **Put a window in:** point at it in the list at the side, click ⋯ (or right-click) and choose a number: for every window of the app, or only those whose title contains a text. Windows like it go there from then on, also after a restart.
-- **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them; with none, it says so.
+- **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them. With none, it opens the app of the first rule that has no window and goes to the window when it comes; if you have gone elsewhere meanwhile, it leaves you there (macOS).
 - **Change:** ⋯ after the container's name renames it, gives it another number, removes a rule or the container. The others keep their numbers.
 - A window is in one container at most. A rule with a title comes before one for the whole app, and a window you moved by hand stays there until it closes.
 
@@ -31,10 +31,11 @@ Which side of the screen, and the edge and the shortcut each on or off. The keys
 
 ## What it does not do
 
-- Containers stay on this computer: they are not synced. A container without a window does not open an app for you.
+- Containers stay on this computer: they are not synced.
+- Opening an app opens just the app, without a file, project or address. An app that is open already, only without a window whose title fits, is not opened again.
 - macOS: a window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
 - When the system does not bring a window forward, the list says so. It never switches to a different one instead.
 
 ## Permissions
 
-Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed) and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved, and nothing is sent.
+Window management (to list other apps' windows and bring one forward; macOS asks for Accessibility, Windows for nothing), applications (the list of installed apps, only to open the one of an empty container), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed) and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved, and nothing is sent.
