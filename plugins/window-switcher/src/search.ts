@@ -32,11 +32,13 @@ function known(word: string, name: string): number {
   if (name.startsWith(word) || (word.length > 1 && name.replace(/[^\p{L}\p{N}]+/gu, '').startsWith(word))) return 95;
   return name.includes(word) ? 45 : 0;
 }
-/** Start of the text, start of a word, anywhere, then the letters in order. */
+/** Start of the text, start of a word, anywhere, then the letters in order. Wherever it fits best counts: the `t` of `Beta Test` is
+ * the one of `Test`. */
 function rate(word: string, text: string, bonus: number): number {
-  const at = text.indexOf(word);
-  if (at === 0) return 100 + bonus;
-  if (at > 0) return (/[\p{L}\p{N}]/u.test(text[at - 1]) && !/[^\x00-\x7f]/.test(word) ? 40 : 80) + bonus;
+  const first = text.indexOf(word), begins = (at: number) => !/[\p{L}\p{N}]/u.test(text[at - 1]) || /[^\x00-\x7f]/.test(word);
+  if (first === 0) return 100 + bonus;
+  for (let at = first; at > 0; at = text.indexOf(word, at + 1)) if (begins(at)) return 80 + bonus;
+  if (first > 0) return 40 + bonus;
   if (word.length < 2) return 0;
   if (initials(text).includes(word)) return 60 + bonus;
   let from = 0;

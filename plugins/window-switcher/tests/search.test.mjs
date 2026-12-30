@@ -20,6 +20,15 @@ test('an app is found by the name it has on the other system or in the other lan
   for (const query of ['微信', 'wechat', 'weixin']) assert.deepEqual(search(windows, query).map(w => w.id), ['2'], query);
 });
 
+test('a letter counts where it begins a word, also when it is in an earlier word already', () => {
+  const windows = [win('1', 'Alpha', 'the beta of it'), win('2', 'Beta Test', 'one'), win('3', 'Gamma', 'about beta')];
+  const found = query => search(windows, query).map(w => w.id);
+  assert.deepEqual(found('beta t'), ['2', '1', '3']);
+  // The same in a title; and inside words only, it still counts for less.
+  assert.deepEqual(search([win('a', 'X', 'better letters'), win('b', 'X', 'letters tea')], 't').map(w => w.id), ['b', 'a']);
+  assert.deepEqual(search([win('a', 'X', 'aaa'), win('b', 'X', 'b a')], 'aa').map(w => w.id), ['a'], 'found over itself as well, and it ends');
+});
+
 test('the same letters again lead where they led the last time', () => {
   const windows = [win('a', 'Chrome', 'Docs one'), win('b', 'Chrome', 'Docs two'), win('c', 'Notes', 'Docs')];
   const print = title => `#${title}`, found = list => search(list, 'docs');
