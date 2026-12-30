@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chord, containerOf, dropRule, lasting, parse, put, remove, rename, renumber, stored, takeOut, target } from '../src/containers.ts';
+import { chord, containerOf, dropRule, lasting, parse, put, remove, rename, renumber, stored, takeOut, target, toOpen } from '../src/containers.ts';
 
 const win = (id, app, title, more = {}) => ({ id, title, application: app, application_id: `id.${app}`, focused: false, ...more });
 const box = (slot, name, ...rules) => ({ id: `c${slot}`, slot, name, rules });
@@ -38,6 +38,20 @@ test('the number goes to the latest window of the container, then through all of
   assert.deepEqual(visited, ['a', 'c', 'b', 'a', 'c']);
   assert.equal(target(windows, empty, containers, NONE), undefined);
   assert.equal(target([win('a', 'Chrome', '1', { focused: true })], web, containers, NONE), undefined, 'already there');
+});
+
+test('for an empty container the app to open is the first one without any window', () => {
+  const installed = [{ id: '1', title: 'WeChat', bundle_id: 'id.微信' }, { id: '2', title: 'Code', bundle_id: 'other.id' }, { id: '3', title: 'Paint', bundle_id: '', application_id: 'id.画图' }];
+  const open = (container, windows = []) => { const found = toOpen(container, windows, installed); return found && [found.name, found.app?.id]; };
+  assert.deepEqual(open(box(1, 'x', app('微信'))), ['微信', '1'], 'by its id where the list has another name');
+  assert.deepEqual(open(box(1, 'x', app('Code', 'medeo'))), ['Code', '2'], 'by its name where it has another id');
+  assert.deepEqual(open(box(1, 'x', app('画图'))), ['画图', '3'], 'by the id its windows have');
+  // Code has a window, only not the one the rule wants: opening it again would not bring that.
+  assert.deepEqual(open(box(1, 'x', app('Code', 'medeo'), app('微信')), [win('a', 'Code', 'other')]), ['微信', '1']);
+  assert.equal(open(box(1, 'x', app('Code', 'medeo')), [win('a', 'Code', 'other')]), undefined);
+  assert.deepEqual(open(box(1, 'x', app('Gone'), app('微信'))), ['微信', '1'], 'one that is not installed does not stop the next');
+  assert.deepEqual(open(box(1, 'x', app('Gone'))), ['Gone', undefined]);
+  assert.equal(open(box(1, 'x')), undefined);
 });
 
 test('putting a window somewhere takes its like along, and out of where they were', () => {

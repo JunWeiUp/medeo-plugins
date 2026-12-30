@@ -89,6 +89,23 @@ export function target<T extends Known & Pick<DesktopWindow, 'focused'>>(windows
   return members.filter(w => !w.focused).at(-1);
 }
 
+/** An installed app, as Medeo lists it. `application_id`: the id its windows go by, where that is another one. */
+export interface Installed { id: string; title: string; bundle_id: string; application_id?: string }
+/** What to open for a container without a window: the app of its first rule that has no window at all. One that has some is
+ * left alone, as opening it would not bring the window the rule asks for. `app` is missing where it is not installed;
+ * undefined: nothing to open. */
+export function toOpen(container: Container, windows: Known[], installed: Installed[]): { name: string; app?: Installed } | undefined {
+  let missing: { name: string } | undefined;
+  for (const rule of container.rules) {
+    if (windows.some(w => ofApp(rule, w))) continue;
+    const app = installed.find(a => rule.ids.includes(a.bundle_id) || (!!a.application_id && rule.ids.includes(a.application_id)))
+      ?? installed.find(a => !!rule.app && fold(a.title) === fold(rule.app));
+    if (app) return { name: rule.app || app.title, app };
+    missing ??= { name: rule.app };
+  }
+  return missing;
+}
+
 // ---------------------------------------------------------------- changes the user makes
 export interface Change { containers: Container[]; pins: Pins }
 const sameRule = (a: Rule, b: Rule) => fold(a.title ?? '') === fold(b.title ?? '') && (fold(a.app) === fold(b.app) || a.ids.some(id => b.ids.includes(id)));

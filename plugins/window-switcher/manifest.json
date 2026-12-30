@@ -17,7 +17,8 @@
     "window_management",
     "global_shortcuts",
     "app_windows",
-    "storage"
+    "storage",
+    "applications"
   ],
   "activation_events": [
     "onStartup"
