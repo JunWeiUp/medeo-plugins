@@ -24,6 +24,10 @@ export function act(e: Press, mode: 'switch' | 'list'): Act {
   return undefined;
 }
 
+/** The field has the caret. At the side only after a click on it (`finding`): until then the app in use has the keyboard. Never while
+ * ⌥ is held: there ⌥E, ⌥I, ⌥N and ⌥U would put an accent into it that waits for the next letter, so `act` writes the letters. */
+export const writing = (v: { mode: 'edge' | 'switch' | 'list'; finding?: boolean }, held: boolean) => !held && (v.mode === 'list' || !!v.finding);
+
 // ---------------------------------------------------------------- a shortcut the user presses
 const ORDER = ['Command', 'Control', 'Alt', 'Shift'] as const;
 /** As Medeo takes it, `Control+Alt+1`; undefined for one that would take a plain key from every app. */

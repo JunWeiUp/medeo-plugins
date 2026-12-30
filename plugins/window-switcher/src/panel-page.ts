@@ -2,7 +2,7 @@
 // beyond the last message and what is typed, so a reload or a new session starts clean.
 import { channel, i18n, operations, windowManagement } from '@one2x/medeo-plugin-sdk';
 import { NAME_LENGTH, SLOTS, TITLE_LENGTH } from './containers.ts';
-import { act, chordOf, composing } from './keys.ts';
+import { act, chordOf, composing, writing } from './keys.ts';
 import { sections, single, type Box, type Row, type Section, type Tab } from './model.ts';
 import type { Edit, FromPage, FromWorker, Place, Show, Tools } from './protocol.ts';
 import { PRESETS, isArea, type Area } from './regions.ts';
@@ -455,16 +455,19 @@ window.addEventListener('contextmenu', event => {
 const find = () => { if (view) send({ type: 'find', session: view.session, text: field.value }); };
 field.addEventListener('input', event => { if (!(event as InputEvent).isComposing) find(); });
 field.addEventListener('compositionend', find);
-/** The field has the caret. At the side only after a click on it: until then the app in use has the keyboard. While ⌥ is held the
- * letters are put into it (see `act`); the first one, or a click, makes that a list that stays when ⌥ is let go. */
-const writes = (v: Show) => v.mode === 'list' || !!v.finding;
-field.addEventListener('pointerdown', () => { if (!view || writes(view)) return; change({ type: 'look' }); if (view.mode === 'switch') stay(); });
-/** From ⌥Tab to a list that stays, with the caret in the field. The keys mean the same until ⌥ is let go (`held`). */
+/** From ⌥Tab to a list that stays: a letter or a click on the field does it. ⌥ is still down then (`held`). */
 let held = false;
-function stay(): void { if (!view) return; view = { ...view, mode: 'list' }; held = true; root.dataset.mode = 'list'; field.focus(); }
-window.addEventListener('focus', () => { if (view && writes(view) && !field.hidden) field.focus(); });
+function stay(alt: boolean): void { if (!view) return; view = { ...view, mode: 'list' }; held = alt; root.dataset.mode = 'list'; caret(); }
+const writes = (v: Show) => writing(v, held);
+function caret(): void { if (!view || view.edit || field.hidden) return; if (writes(view)) field.focus(); else field.blur(); }
+/** ⌥ is up. The page may have missed it, so the next key without it says the same. */
+function letGo(): void { if (!held) return; held = false; caret(); }
+field.addEventListener('pointerdown', event => { if (!view || view.mode === 'list' || view.finding) return; change({ type: 'look' }); if (view.mode === 'switch') stay(event.altKey); });
+field.addEventListener('mousedown', event => { if (held) event.preventDefault(); });
+window.addEventListener('focus', () => { if (view && writes(view)) caret(); });
 window.addEventListener('keydown', event => {
   if (!view) return;
+  if (!event.altKey) letGo();
   if (record) {
     event.preventDefault();
     const keys = chordOf(event), done = record;
@@ -481,11 +484,11 @@ window.addEventListener('keydown', event => {
   else if (what && (view.mode !== 'edge' || view.finding) && view.state === 'ready' && !view.notice) {
     event.preventDefault();
     field.value = what === 'erase' ? [...field.value].slice(0, -1).join('') : field.value + what.text;
-    if (view.mode === 'switch' && field.value) stay();
+    if (view.mode === 'switch' && field.value) stay(event.altKey);
     find();
   }
 });
-window.addEventListener('keyup', event => { if (event.key !== 'Alt') return; held = false; if (view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
+window.addEventListener('keyup', event => { if (event.key !== 'Alt') return; letGo(); if (view?.mode === 'switch') send({ type: 'commit', session: view.session }); });
 // A click elsewhere: Medeo hides the window, the worker has to know.
 window.addEventListener('blur', () => { if (view && (view.mode !== 'edge' || view.edit || view.stays || view.finding)) { flush(); send({ type: 'cancel', session: view.session }); } });
 

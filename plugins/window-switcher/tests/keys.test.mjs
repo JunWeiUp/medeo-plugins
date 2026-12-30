@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, chordOf, composing, label } from '../src/keys.ts';
+import { act, chordOf, composing, label, writing } from '../src/keys.ts';
 
 const key = (key, code, more = {}) => ({ key, code, keyCode: 0, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...more });
 
@@ -19,6 +19,12 @@ test('in the list that stays, letters and Backspace belong to the field', () => 
   assert.equal(act(key('v', 'KeyV'), 'list'), undefined);
   assert.equal(act(key('Backspace', 'Backspace'), 'list'), undefined);
   assert.equal(act(key('v', 'KeyV', { metaKey: true }), 'list'), undefined);
+});
+
+test('the caret is in the field where letters go into it by themselves, and never while ⌥ is held: a dead key would wait in it', () => {
+  assert.deepEqual([writing({ mode: 'list' }, false), writing({ mode: 'edge', finding: true }, false)], [true, true]);
+  assert.deepEqual([writing({ mode: 'edge' }, false), writing({ mode: 'edge', finding: false }, false), writing({ mode: 'switch' }, false)], [false, false, false]);
+  assert.deepEqual([writing({ mode: 'list' }, true), writing({ mode: 'edge', finding: true }, true)], [false, false]);
 });
 
 test('the keys that choose', () => {
