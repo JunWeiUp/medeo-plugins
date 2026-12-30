@@ -33,6 +33,8 @@ interface View {
   screens: ManagedScreen[]; screen?: ManagedScreen; pointerY?: number; bounds?: WindowFrame;
   /** The side panel while the user changes something: it has the keyboard and stays when the pointer leaves. */
   edit?: { window: DesktopWindow } | { container: string };
+  /** The window the user was in when the form took the keyboard. */
+  from?: string;
 }
 let view: View | undefined, sessions = 0, stopped = false;
 /** The last answer, or the question still under way: two who ask at once get the same list. */
@@ -334,10 +336,14 @@ function change(v: View, make: (now: containers.Change) => containers.Change, af
 async function turn(v: View, edit: View['edit']): Promise<void> {
   const [now, pointer] = await Promise.all([edit ? undefined : read(), pointerNow().catch(() => undefined)]);
   if (view !== v) return;
+  const back = v.edit && !edit;
+  if (edit && !v.edit) v.from = v.windows.find(w => w.focused)?.id;
   v.edit = edit;
   if (now) v.windows = keepOrder(v.windows.map(w => w.id), now.windows);
   if (pointer) v.pointerY = pointer.y;
   await present(v);
+  // macOS gives the keyboard back by itself. On Windows no window at all has it once the panel lets go.
+  if (WINDOWS && back && v.from && view === v) await wait(windowManagement.activate(v.from)).catch(error => console.warn('focus', code(error)));
 }
 const redraw = async (v: View) => { await post(message(v)); await resize(v); };
 

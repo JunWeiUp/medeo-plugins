@@ -538,3 +538,20 @@ test('an app that was removed since the list was read is said to be missing, tho
     assert.equal(desk.panel.visible, true, 'and it is there to be read');
   });
 });
+
+test('on Windows the window the user was in gets the keyboard back after a form, on macOS it never lost it', async t => {
+  const edit = async desk => {
+    await open(desk);
+    desk.say({ type: 'edit', window: 'b' });
+    await until(() => desk.last('show').edit, 'the form');
+    assert.deepEqual(desk.activated(), []);
+    desk.say({ type: 'put', window: 'b', slot: 2 });
+    await until(() => !desk.last('show').edit, 'the list');
+    await sleep(60);
+    assert.equal(desk.panel.visible, true, 'the list is still there to be seen');
+    return desk.activated();
+  };
+  await desktop({}, async desk => assert.deepEqual(await edit(desk), []));
+  t.mock.getter(navigator, 'userAgent', () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+  await desktop({}, async desk => assert.deepEqual(await edit(desk), ['a']));
+});
