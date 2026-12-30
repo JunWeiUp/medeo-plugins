@@ -94,6 +94,7 @@ Which side of the screen, and the edge and the shortcut each on or off. When a w
 - Places, attached files and what you typed to find a window do not go to other devices.
 - Switching to a workspace by itself opens no app, and has nothing to do with Spaces or virtual desktops.
 - macOS cannot hide a single window of an app: it goes to a corner of the display, where 1 pixel of it stays in view, or is minimized where the corner borders on another display.
+- On Windows a hidden window is minimized: its button stays on the taskbar and brings it back as well. Windows that run as administrator are neither moved nor hidden. Consoles, terminals and script programs cannot be opened with files or addresses.
 - Some apps do not become as small as an area. Their windows stay in view.
 - With nothing attached, opening an app opens just the app, and one that is open already, only without a window whose title fits, is not opened again.
 - An app may open a file or address in a window it has. There are no command line arguments, and no choice of a Chrome profile.

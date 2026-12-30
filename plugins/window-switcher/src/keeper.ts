@@ -256,7 +256,8 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
     }
     if (list.length) await put(list, await ports.screens());
   }
-  const show = async (ids?: string[]) => (await (ids ? inParts(ids, ports.show) : ports.show())).filter(r => r.by).map(r => r.id);
+  const bringBack = (ids?: string[]) => ids ? inParts(ids, ports.show) : ports.show();
+  const show = async (ids?: string[]) => (await bringBack(ids)).filter(r => r.by).map(r => r.id);
   async function hide(windows: Window[], ids: string[], method: 'auto' | 'minimize') {
     const hid: string[] = [];
     for (const part of batches(windows, ids)) for (const row of await ports.hide(part, method)) if (row.by) hid.push(row.id);
@@ -311,7 +312,15 @@ export function keeper(ports: Ports, disk: ReturnType<typeof shelf>) {
       try {
         const { moved, stubborn } = await arrange(windows, layouts.paused ? [] : todo.place, screens, true);
         step.moved = moved;
-        if (todo.show.length) step.shown = await show(todo.show);
+        if (todo.show.length) {
+          const back = await bringBack(todo.show);
+          step.shown = back.filter(r => r.by).map(r => r.id);
+          // A hidden window takes its place only when it is back: until then Medeo says what was asked for, not what the app allows.
+          const off = moved.filter(m => back.some(r => r.id === m.id && r.frame && !regions.close(r.frame, m.to))).map(m => todo.place.find(p => p.id === m.id)!);
+          const late = await arrange(windows, off, screens, false);
+          step.moved = moved.map(m => late.moved.find(l => l.id === m.id) ?? m);
+          stubborn.push(...late.stubborn.filter(app => !stubborn.includes(app)));
+        }
         // Somebody who went on to a window meanwhile keeps it.
         if (hiding !== 'off' && !layouts.paused && wanted()) step.hid = await hide(windows, todo.hide, hiding);
         return { focus: todo.focus, raise: hiding === 'off' || layouts.paused, suggested: moved.length > 0 && suggested.length > 0, stubborn, hid: step.hid.length };

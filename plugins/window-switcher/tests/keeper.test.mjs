@@ -25,8 +25,8 @@ function world(options = {}) {
   const row = (id, make) => { const one = w.windows.find(o => o.id === id); if (!one) return { id, error: 'resource_missing' }; if (w.refuse[one.application]) return { id, error: w.refuse[one.application] }; return { id, ...make(one) }; };
   const ports = {
     now: () => w.clock, screens: async () => w.screens, print: async text => `print(${text.length}:${[...text].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 7)})`, salt: () => 'salt', id: () => `m${++next}`,
-    place: async items => { w.calls.push(['place', items.map(i => i.id)]); return items.map(({ id, ...frame }) => row(id, one => { const [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.frame = { ...frame, width: Math.max(mw, frame.width), height: Math.max(mh, frame.height) }; return { frame: one.frame, resized: true }; })); },
-    show: async ids => { ids ??= w.windows.filter(o => o.parked).map(o => o.id); w.calls.push(['show', ids]); return ids.map(id => row(id, one => { const by = one.parked ? 'application' : null; one.parked = one.hidden = false; return { by, frame: one.frame }; })); },
+    place: async items => { w.calls.push(['place', items.map(i => i.id)]); return items.map(({ id, ...frame }) => row(id, one => { if (w.lazy && one.parked) { one.frame = frame; return { frame, resized: true }; } const [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.frame = { ...frame, width: Math.max(mw, frame.width), height: Math.max(mh, frame.height) }; return { frame: one.frame, resized: true }; })); },
+    show: async ids => { ids ??= w.windows.filter(o => o.parked).map(o => o.id); w.calls.push(['show', ids]); return ids.map(id => row(id, one => { const by = one.parked ? 'application' : null, [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.parked = one.hidden = false; if (w.lazy && by) one.frame = { ...one.frame, width: Math.max(mw, one.frame.width), height: Math.max(mh, one.frame.height) }; return { by, frame: one.frame }; })); },
     hide: async ids => { w.calls.push(['hide', ids]); return ids.map(id => row(id, one => { const by = one.parked ? null : 'application'; one.parked = one.hidden = true; return { by }; })); },
     names: one => [one.application], where: windows => ws.places(windows, w, w.spaces, undefined, w.keeper.unsure),
     rule: one => containerOf(one, w.containers, new Map())?.id ?? null, exists: id => id === STASH || w.containers.some(c => c.id === id),
@@ -284,6 +284,23 @@ test('a window that will not be smaller stays in view, and is named', async () =
   const w = await two({ smallest: { Code: [1000, 500] } });
   const done = await w.go('w2');
   assert.deepEqual([w.of('x.ts').frame, done.stubborn], [{ x: 500, y: 40, width: 1000, height: 960 }, ['Code']]);
+});
+
+test('a hidden window that will not be smaller says so only when it is back: it is put into view then', async () => {
+  const w = await two({ lazy: true, smallest: { Code: [1000, 500] } });
+  await w.go('w1');
+  // It was moved while it could not be seen, so it has a way to go.
+  w.of('x.ts').frame = F(300);
+  w.calls.length = 0;
+  const done = await w.go('w2');
+  assert.deepEqual([w.of('x.ts').frame, done.stubborn], [{ x: 500, y: 40, width: 1000, height: 960 }, ['Code']]);
+  assert.deepEqual(w.calls.map(([n]) => n), ['place', 'show', 'place', 'place', 'hide'], 'asked, back, asked again, drawn into view');
+  await w.keeper.undo(w.windows);
+  assert.deepEqual([w.of('x.ts').frame.x, w.of('x.ts').parked], [300, true], 'undone as a whole');
+  // One that fits is not moved twice.
+  w.smallest = {}; w.calls.length = 0;
+  await w.go('w2');
+  assert.equal(w.moved(), 1);
 });
 
 test('an app that does not answer, a full screen, or a window another plugin hid does not stop the others', async () => {
