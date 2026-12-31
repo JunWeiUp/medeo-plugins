@@ -5,7 +5,7 @@ import { chordOf, heldName, holdName } from '../data/chords.ts';
 import { COLLECTION } from '../data/records.ts';
 import { texts } from '../i18n.ts';
 import type { FromHome, HomeStep, SettingsView, Tab, ToAll, ToHome } from '../messages.ts';
-import { button, el, iconOf, icons, send } from './dom.ts';
+import { button, el, iconOf, icons, send, steady } from './dom.ts';
 
 const root = document.getElementById('home')!, t = texts(), tr = t.tr, TABS: Tab[] = ['common', 'keys', 'apps', 'ignore', 'learn'];
 /** Keys that are not pressed in this time are not wanted. As in src/keyboard.ts. */
@@ -178,6 +178,7 @@ function paint(): void {
   const same = id && root.querySelector<HTMLElement>(`[data-f="${CSS.escape(id)}"]`);
   if (same) { same.focus({ preventScroll: true }); if (at && same instanceof HTMLInputElement) same.setSelectionRange(at[0], at[1]); }
 }
+const repaint = steady(paint);
 /** A form that has just come: its name is there already, and typing replaces it (R21). */
 function choose(id: string): void { const e = root.querySelector<HTMLInputElement>(`[data-f="${id}"]`); e?.focus(); e?.select(); e?.closest('.form')?.scrollIntoView({ block: 'nearest' }); }
 
@@ -205,14 +206,14 @@ document.addEventListener('compositionend', () => { composing = false; if (late)
 document.addEventListener('contextmenu', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });
 
 channel.onMessage<ToHome | ToAll>(m => {
-  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); if (view) paint(); } return; }
+  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); if (view) repaint(); } return; }
   if (m?.to !== 'home') return;
   if (m.type === 'step') {
     now = m; view = undefined;
     // The system asks at once; the button is there for whoever has closed that.
     if (m.step === 'grant' && asked !== 'grant') allow();
     asked = m.step; paint(); root.querySelector<HTMLElement>('.primary, .choice')?.focus();
-  } else if (m.type === 'settings') { const first = !view; now = undefined; asked = 'settings'; view = m.view; if (m.tab) tab = m.tab; paint(); if (first) root.querySelector<HTMLElement>(`[data-f="tab-${tab}"]`)?.focus({ focusVisible: false } as FocusOptions); }
+  } else if (m.type === 'settings') { const first = !view; now = undefined; asked = 'settings'; view = m.view; if (m.tab) tab = m.tab; if (first || m.tab) paint(); else repaint(); if (first) root.querySelector<HTMLElement>(`[data-f="tab-${tab}"]`)?.focus({ focusVisible: false } as FocusOptions); }
   else if (m.type === 'pressed') {
     if (recording?.id !== m.id) return;
     if (m.error) { wrong = { id: m.id, text: m.error }; paint(); return; }

@@ -2,7 +2,7 @@
 import { channel } from '@one2x/medeo-plugin-sdk';
 import { texts } from '../i18n.ts';
 import type { FromLaunch, LaunchRow, LaunchView, ToAll, ToLaunch } from '../messages.ts';
-import { button, el, iconOf, icons, send } from './dom.ts';
+import { button, el, iconOf, icons, send, steady } from './dom.ts';
 
 const card = document.getElementById('launch')!, t = texts(), tr = t.tr, TROUBLE = ['unsure', 'late', 'failed', 'absent', 'strange', 'elevated'];
 type Said = FromLaunch extends infer M ? M extends FromLaunch ? Omit<M, 'from'> : never : never;
@@ -28,10 +28,11 @@ function draw(): void {
   const height = Math.ceil(card.getBoundingClientRect().height + rows.scrollHeight - rows.clientHeight);
   if (height !== told) { told = height; tell({ type: 'size', height }); }
 }
+const redraw = steady(draw);
 document.addEventListener('contextmenu', e => e.preventDefault());
 channel.onMessage<ToLaunch | ToAll>(m => {
-  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); draw(); } return; }
-  if (m?.to === 'launch') { view = m.view; draw(); }
+  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); redraw(); } return; }
+  if (m?.to === 'launch') { view = m.view; redraw(); }
 });
 t.onChange(() => void t.load().then(draw).catch(() => {}));
 void t.load().catch(() => {}).finally(() => tell({ type: 'hello' }));

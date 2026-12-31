@@ -4,7 +4,7 @@ import { capabilities, channel } from '@one2x/medeo-plugin-sdk';
 import { SWIPE_AWAY } from '../defaults.ts';
 import { texts } from '../i18n.ts';
 import type { Deed, FromSide, GroupView, Place, RowView, SideView, SpaceView, ToAll, ToSide, Zone } from '../messages.ts';
-import { button, chevron, el, iconOf, icons, send } from './dom.ts';
+import { button, chevron, el, iconOf, icons, send, steady } from './dom.ts';
 import { face } from './shapes.ts';
 
 const n = Number(document.documentElement.dataset.n), me = `side-${n}`, t = texts(), tr = t.tr;
@@ -75,6 +75,7 @@ function draw(): void {
   if (menu?.row && !v.groups.some(g => g.rows.some(r => r.id === menu!.row))) shut();
   mark(); light(under_); zonesSoon();
 }
+const redraw = steady(draw);
 /** The row a menu is about stands out. */
 const mark = () => { for (const r of list.querySelectorAll<HTMLElement>('.row')) r.classList.toggle('about', !!menu?.row && r.dataset.id === menu.row); };
 
@@ -246,10 +247,10 @@ document.documentElement.addEventListener('pointerenter', () => { over = true; t
 document.documentElement.addEventListener('pointerleave', () => { over = false; if (!menu && !drag?.on) tell({ type: 'leave' }); });
 
 channel.onMessage<ToSide | ToAll>(m => {
-  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); if (!drag?.on) draw(); } return; }
+  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); if (!drag?.on) redraw(); } return; }
   if (m?.to !== me) return;
   if (m.type === 'over') { under_ = m.group; light(m.group); return; }
-  if (m.type === 'draw') { if (drag?.on) later = m.view; else { view = m.view; draw(); } }
+  if (m.type === 'draw') { if (drag?.on) later = m.view; else { view = m.view; redraw(); } }
   else { if (m.type === 'in') { told = ''; zonesSoon(); } if (m.type === 'out') { under_ = null; stop(); if (menu) { menu.box.remove(); menu = undefined; } over = false; } requestAnimationFrame(() => card.classList.toggle('in', m.type === 'in')); }
 });
 t.onChange(() => void t.load().then(draw).catch(() => {}));

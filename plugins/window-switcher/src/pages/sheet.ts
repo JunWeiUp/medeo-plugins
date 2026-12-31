@@ -2,7 +2,7 @@
 import { channel } from '@one2x/medeo-plugin-sdk';
 import { texts } from '../i18n.ts';
 import type { FromSheet, SheetView, ToAll, ToSheet } from '../messages.ts';
-import { button, el, icons, send } from './dom.ts';
+import { button, el, icons, send, steady } from './dom.ts';
 import { layout } from './layout.ts';
 
 const card = document.getElementById('sheet')!, t = texts(), tr = t.tr;
@@ -42,10 +42,11 @@ function draw(): void {
 }
 /** The window is as high as the card would like to be. */
 export function measure(): void { const body = card.querySelector('.body'); if (body) tell({ type: 'size', height: Math.ceil(card.getBoundingClientRect().height + body.scrollHeight - body.clientHeight) }); }
+const redraw = steady(draw);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); tell({ type: 'cancel' }); } });
 document.addEventListener('contextmenu', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });
 channel.onMessage<ToSheet | ToAll>(m => {
   if (m?.to === 'all') { if (m.type === 'icons') for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); return; }
-  if (m?.to === 'sheet') { view = m.view; draw(); }
+  if (m?.to === 'sheet') { view = m.view; redraw(); }
 });
 void t.load().catch(() => {}).finally(() => tell({ type: 'hello' }));

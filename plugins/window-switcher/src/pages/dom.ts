@@ -17,6 +17,20 @@ export function button(text: string, testid: string, run: (event: MouseEvent) =>
   e.type = 'button'; e.addEventListener('click', run);
   return e;
 }
+/** Longer than this nobody presses for a click. */
+const PRESS_MS = 1200;
+/** Draws at once, but not between pressing and letting go: what was pressed would be another element by then, and the click lost. */
+export function steady(draw: () => void): () => void {
+  let down: ReturnType<typeof setTimeout> | undefined, late = false;
+  // The click comes right after the pointer was let go.
+  const up = () => { clearTimeout(down); down = undefined; setTimeout(() => { if (late && !down) { late = false; draw(); } }, 0); };
+  // A list that opens has the pointer to itself.
+  window.addEventListener('pointerdown', e => { if (e.target instanceof HTMLSelectElement) return; clearTimeout(down); down = setTimeout(up, PRESS_MS); }, true);
+  for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, e => { if (down && (type !== 'blur' || e.target === window)) up(); }, true);
+  // It was let go outside.
+  window.addEventListener('pointermove', e => { if (down && !e.buttons) up(); }, true);
+  return () => { if (down) late = true; else draw(); };
+}
 /** Text with the parts that stand out. */
 export const rich = (text: string): (Node | string)[] => pieces(text).map(p => p.strong ? el('b', {}, p.text) : p.text);
 export const send = (message: object): void => { void channel.post(message).catch(() => {}); };

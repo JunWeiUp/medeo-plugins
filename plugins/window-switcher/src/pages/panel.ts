@@ -3,7 +3,7 @@
 import { channel } from '@one2x/medeo-plugin-sdk';
 import { texts } from '../i18n.ts';
 import type { Deed, FromPanel, PanelView, RowView, ToAll, ToPanel } from '../messages.ts';
-import { button, el, iconOf, icons, send } from './dom.ts';
+import { button, el, iconOf, icons, send, steady } from './dom.ts';
 
 const n = Number(document.documentElement.dataset.n), me = `panel-${n}`, t = texts(), tr = t.tr;
 const card = document.getElementById('panel')!, field = el('input', { class: 'field', testid: 'find' }), head = el('div', { class: 'head' }), list = el('div', { class: 'list', role: 'listbox', testid: 'results' }), foot = el('footer', { class: 'foot' });
@@ -57,6 +57,7 @@ function draw(): void {
   mark();
   take();
 }
+const redraw = steady(draw);
 let composing = false, said = '';
 const typed = () => { said = field.value; tell({ type: 'query', text: field.value }); };
 field.addEventListener('compositionstart', () => { composing = true; });
@@ -81,9 +82,9 @@ window.addEventListener('blur', () => { if (view?.field && view.here) tell({ typ
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 channel.onMessage<ToPanel | ToAll>(m => {
-  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); draw(); } return; }
+  if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); redraw(); } return; }
   if (m?.to !== me) return;
-  if (m.type === 'draw') { if (view?.n !== m.view.n) { said = ''; composing = false; field.value = ''; } view = m.view; card.classList.add('in'); draw(); }
+  if (m.type === 'draw') { const next = view?.n !== m.view.n; if (next) { said = ''; composing = false; field.value = ''; } view = m.view; card.classList.add('in'); if (next) draw(); else redraw(); }
   else if (m.type === 'at') { if (view?.n === m.n) { const { holding: _, ...rest } = view; view = { ...rest, at: m.at, ...(m.holding ? { holding: m.holding } : {}) }; mark(); } }
   else { view = undefined; card.classList.remove('in'); list.replaceChildren(); field.value = ''; }
 });
