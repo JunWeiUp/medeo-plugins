@@ -41,9 +41,10 @@ export function spaces(ports: Ports) {
     if (focus && ports.inUse()?.id !== focus) await ports.native.activate(focus).catch(ports.failed('undo'));
     await ports.refresh();
   }
-  /** To the front with a workspace, everything else out of sight. `focus`: the window it was asked for. */
+  /** To the front with a workspace, everything else out of sight. `focus`: the window it was asked for. The one that is shown, once more:
+   * its windows go back to their places (add. 8.1). */
   async function show(id: string, focus?: string): Promise<void> {
-    const turn = switching.moved(), keep = ports.keep();
+    const turn = switching.moved(), keep = ports.keep(), again = kept.now.workspace === id && focus === undefined;
     ports.leave();
     const { state, windows: list } = await ports.read(), space = ws.find(ids(), id);
     if (state !== 'ready' || !space) return;
@@ -56,6 +57,7 @@ export function spaces(ports: Ports) {
       if (switching.course() === turn) for (const id of go) await ports.native.activate(id);
       if (done?.hid && !ports.told('hidden')) { ports.say({ text: tr('workspace.hidden') }); ports.tell('hidden'); }
       else if (done?.stubborn.length) ports.say({ text: tr('workspace.stubborn', { app: done.stubborn.join(', ') }) });
+      else if (done && again) ports.say({ text: tr('arranged.toast'), ...(done.moved || done.hid || done.shown ? { actions: [undoing()] } : {}) });
       else if (done?.moved) ports.say({ text: tr('moved.toast', { n: done.moved }), actions: [undoing()] });
     } catch (error) { ports.failed('workspace')(error); if (!known(error, 'superseded')) ports.say({ text: tr(known(error, 'os_permission_denied') ? 'error.os_permission_denied' : 'workspace.failed') }); }
     await ports.refresh();

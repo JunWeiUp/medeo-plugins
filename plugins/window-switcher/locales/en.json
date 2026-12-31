@@ -39,6 +39,7 @@
   "area.top": "Top",
   "area.topleft": "Top left",
   "area.topright": "Top right",
+  "arranged.toast": "Your windows are in place",
   "assigned.none": "“{window}” belongs to no group any more",
   "assigned.that": "Remembered: {app} with {what} now belongs to “{name}”",
   "assigned.toast": "Remembered: “{window}” now belongs to “{name}”",

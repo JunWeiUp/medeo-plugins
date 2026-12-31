@@ -55,8 +55,8 @@ export interface Ports {
 }
 /** Everything one step did. */
 interface Step { moved: Move[]; hid: string[]; shown: string[]; was: Workspace | undefined; focus?: string }
-/** What there is to tell about it. */
-export interface Done { focus?: string; moved: number; hid: number; suggested: boolean; stubborn: string[] }
+/** What there is to tell about it. `shown`: windows that were out of sight and are back. */
+export interface Done { focus?: string; moved: number; hid: number; shown?: number; suggested: boolean; stubborn: string[] }
 const STEPS = 10;
 /** Whoever drags a window has let it go by then. A window that is in view this long was brought back by the user: before that it may
  * be Medeo that ends and shows all of them. */
@@ -251,7 +251,7 @@ export function keeper(ports: Ports) {
         // Somebody who went on to a window meanwhile keeps it.
         if (hiding !== 'off' && wanted()) step.hid = await hide(windows, todo.hide.filter(id => id !== focus), hiding);
         coming.clear();
-        return { focus: focus && windows.some(w => w.id === focus) ? focus : todo.focus, moved: step.moved.length, hid: step.hid.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
+        return { focus: focus && windows.some(w => w.id === focus) ? focus : todo.focus, moved: step.moved.length, hid: step.hid.length, shown: step.shown.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
       } finally { took(step); void ports.flush().catch(() => {}); }
     }),
     /** Windows that came because their app was opened for this container, to the place it has. */
