@@ -11,7 +11,7 @@ import { newDevice, store as storeOf } from './data/store.ts';
 import { syncer } from './data/syncer.ts';
 import { STASH, type Device, type Here, type Now, type SideSettings, type System, type Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
-import { CONTEXTS_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, WITHOUT_FN } from './defaults.ts';
+import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, WITHOUT_FN } from './defaults.ts';
 import { desk as deskOf } from './desk.ts';
 import { chordName, holdName } from './data/chords.ts';
 import { find, initialsOf, typed } from './find.ts';
@@ -170,14 +170,14 @@ export function run(context: PluginContext) {
     hide: id => appWindows.hide(id), post: m => void channel.post(m).catch(() => {}), after, failed: warn('panel'), list, deeds,
     find(pool, query, kind) { const all = [...pool, ...(kind === 'find' || kind === 'hold' ? boxes(rows()) : [])], taught = meant(pool, query, kept.shared.learned, id => !!windows.byId(id)); return { items: find(all, query, taught), ...(taught ? { taught: taught.id } : {}) }; },
     view: ({ list, ...s }) => panelView({ ...s, system, deeds: deeds(), ...(list.name ? { name: list.name } : {}), ...(list.only ? { only: list.only } : {}) }),
-    go: (item, how) => goTo(item, how), async act(item, deed) { const { asks } = await switching.act(item, deed); return !asks; }, learn, latin: on => able.input ? native.input(on ? 'latin' : 'restore') : Promise.resolve(),
+    go: async (item, how) => { await goTo(item, how); }, async act(item, deed) { const { asks } = await switching.act(item, deed); return !asks; }, learn, latin: on => able.input ? native.input(on ? 'latin' : 'restore') : Promise.resolve(),
   });
-  /** To one window, wherever it is: a hidden one comes back with its workspace (B21), a container as a whole. */
-  async function goTo(item: Item, why: string): Promise<void> {
+  /** To one window, wherever it is: a hidden one comes back with its workspace (B21), a container as a whole. Whether it is in front now. */
+  async function goTo(item: Item, why: string): Promise<boolean> {
     side.chosen();
-    if (item.box) { const space = shown(), ids = space && ws.forward([...desk.now().windows], space.containers.filter(c => `box:${c.id}` === item.id), assigned(desk.now().windows, space)); for (const id of ids ?? []) { const row = item.box.find(r => r.id === id); if (row && !await switching.go(row, why)) return; } return; }
-    if (item.state === 'away' && item.place && item.window) { await showWorkspace(item.place.id, item.window.id); return; }
-    await switching.go(item, why);
+    if (item.box) { const space = shown(), ids = space && ws.forward([...desk.now().windows], space.containers.filter(c => `box:${c.id}` === item.id), assigned(desk.now().windows, space)); for (const id of ids ?? []) { const row = item.box.find(r => r.id === id); if (row && !await switching.go(row, why)) return false; } return true; }
+    if (item.state === 'away' && item.place && item.window) { await showWorkspace(item.place.id, item.window.id); return inUse()?.id === item.window.id; }
+    return switching.go(item, why);
   }
   /** These letters did not lead there: the next time they do (B13). */
   function learn(query: string, item: Item): void {
@@ -302,7 +302,7 @@ export function run(context: PluginContext) {
     const display = side.displayOf(m.n);
     if (!display) return;
     switch (m.type) {
-      case 'pick': { const row = rowBy(m.id); if (row) { await goTo(row, 'sidebar'); await hint(row); } else await refresh(); break; }
+      case 'pick': { const row = rowBy(m.id); if (!row) await refresh(); else if (await goTo(row, 'sidebar')) await hint(row); break; }
       case 'do': { const row = rowBy(m.id); if (row) { const { asks } = await switching.act(row, m.deed); if (asks) side.chosen(); } break; }
       case 'group': await setSide(display, { group: m.group }); break;
       case 'range': await setSide(display, { range: m.range }); break;
@@ -459,7 +459,12 @@ export function run(context: PluginContext) {
   command('window-switcher.sync', whenOn(() => home.show('common')));
   const signal = (name: string, job: () => unknown) => on(events.onSignal(name as 'windows', async () => { if (started) await job(); }));
   signal('windows', async () => { desk.windowsChanged(); lookSoon(LOOK_MS); await refresh(); });
-  signal('displays', async () => { desk.screensChanged(); await side.displays(); const { state, windows: list } = await desk.windows(); if (state !== 'ready') return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); tellMoved(done.moved); } });
+  let rest: (() => void) | undefined;
+  signal('displays', async () => {
+    desk.screensChanged(); await side.displays();
+    // The sidebars follow at once, the windows only when nobody plugs and unplugs any more.
+    rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); tellMoved(done.moved); } })().catch(warn('displays')));
+  });
   signal('edges', async () => { for (const e of await native.edgeEvents()) if (e.kind === undefined || e.kind === 'edge' || e.kind === 'trackpad') { const key = keyOfScreen(e.display_id); if (key) { if (!side.isOpen(key)) void desk.apps(true).then(() => draw()).catch(() => {}); await side.slide(key, e.kind === 'trackpad' ? 'trackpad' : 'edge'); } } });
   signal('keys', () => keys.pull());
   signal('sync', () => syncSoon(0));

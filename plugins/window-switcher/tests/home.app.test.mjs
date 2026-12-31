@@ -43,4 +43,4 @@ test('whoever had 0.3.0 finds it on: the new sidebar at once, but ⌘Tab only on
 test('and says yes there: ⌘Tab is ours', async () => plugin({ storage: await old('workspaces') }, async t => {
   await until(() => step(t) === 'intro', 'the introduction'); t.fromHome({ type: 'on' }); await until(() => closed(t) && chords(t)[0] === 'Command+Tab' && t.side()?.first, 'it to be ours'); assert.ok(t.kept('wm.index').workspaces.length, 'the workspaces are there');
 }));
-test('installed by hand and started by itself it asks first', () => plugin(fresh({ able: { arrange: true, apps: true, keys: true } }), async t => { await until(() => t.shows('home'), 'the introduction'); assert.ok(quiet(t)); assert.equal(t.home().keeps, false); }));
+test('installed by hand and started by itself it asks first', () => plugin(fresh({ able: { arrange: true, apps: true, keys: true } }), async t => { await until(() => t.shows('home') && step(t) === 'intro', 'the introduction'); assert.ok(quiet(t)); assert.equal(t.home().keeps, false); }));

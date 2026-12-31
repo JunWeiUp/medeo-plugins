@@ -8,8 +8,7 @@
 import type { DesktopWindow } from '@one2x/medeo-plugin-sdk';
 import type { System, WindowBinding, Place } from './types.ts';
 import { identify, type Book } from './catalog.ts';
-import { partOf } from './store.ts';
-import { fold, same } from '../text.ts';
+import { same } from '../text.ts';
 import { qualifierOf, sameQualifier, stem } from './titles.ts';
 
 export type Window = DesktopWindow & { parked?: boolean; role?: string; document_key?: string; class_name?: string };
@@ -242,6 +241,3 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
   };
 }
 export type Recognizer = ReturnType<typeof recognizer>;
-/** The parts a set of bindings is stored in. */
-export const partsOf = (all: readonly WindowBinding[]) => new Set(all.map(b => partOf(b.id)));
-export const sameTitle = (a: string, b: string) => fold(a) === fold(b);

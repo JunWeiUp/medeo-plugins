@@ -92,9 +92,13 @@ export function keyboard(ports: Ports) {
       refused = answer.refused; others = answer.others ?? [];
       ports.changed();
       if (find && !lost && !ports.wish().here.keys.find) { lost = find; ports.foundElse(find); again = true; }
-    }).catch(error => { sent = ''; ports.failed(error); });
+    }).catch(error => { sent = ''; state = { state: 'off', reason: 'stopped' }; ports.failed(error); askLater(); ports.changed(); });
     work = job.then(() => { if (again && !session) { again = false; void apply(); } });
     return job;
+  }
+  function askLater(): void {
+    tries = tries.filter(at => ports.now() - at < CALM_MS);
+    if (tries.length < AGAIN_MS.length) { ports.after(AGAIN_MS[tries.length], () => { if (on && state.state === 'off') { sent = ''; void apply(); } }); tries.push(ports.now()); }
   }
   function taken(by?: string): void {
     state = { state: 'off', reason: 'other', ...(by ? { application: by } : {}) }; ports.changed();
@@ -128,8 +132,7 @@ export function keyboard(ports: Ports) {
         if (next.state === 'off') {
           // Off means until they are asked for again.
           session = undefined;
-          tries = tries.filter(at => ports.now() - at < CALM_MS);
-          if (next.reason !== 'permission' && tries.length < AGAIN_MS.length) { ports.after(AGAIN_MS[tries.length], () => { if (on && state.state === 'off') { sent = ''; void apply(); } }); tries.push(ports.now()); }
+          if (next.reason !== 'permission') askLater();
         }
         ports.changed(); break;
       }

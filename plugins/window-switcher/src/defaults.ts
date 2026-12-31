@@ -32,8 +32,9 @@ export const SWIPE_AWAY: 'left' | 'right' = 'left';
 export const EDGE_LINE = true;
 /** Windows that belong to no container go out of sight with the others when a workspace is shown (the user, 2026-12-30). */
 export const HIDE_UNASSIGNED = true;
-/** When displays come and go several times within this time, only the last counts (B24). */
-export const DISPLAYS_REST_MS = 5000;
+/** When displays come and go several times within this time, only the last counts (B24). Medeo says so once they have rested for
+ * `DISPLAYS_TOLD_MS`. */
+export const DISPLAYS_REST_MS = 5000, DISPLAYS_TOLD_MS = 1500;
 
 export const SIDE: SideSettings = { group: 'app', range: 'all', pinned: false };
 /** `Command` is ⌘, and the Windows key on Windows. `free`: once ⌘Tab was given back to the system. */

@@ -1,5 +1,6 @@
 // Finding a window by a few letters (PRD, table 3-3). The same windows and the same letters always give the same order: how recently
 // a window was used never counts. Plain functions.
+import { FORGIVE_LETTERS } from './defaults.ts';
 import { isHan, letters } from './pinyin.ts';
 import { fold } from './text.ts';
 
@@ -7,8 +8,6 @@ import { fold } from './text.ts';
 export interface Findable { name: string; title: string; /** Other names of the app. */ also?: readonly string[] }
 /** Lower is better. Between two of these the PRD's table decides, within one the finer steps. */
 export const RANK = { taught: 0, start: 10, run: 11, skip: 12, word: 20, inside: 30, scattered: 40, typo: 50 } as const;
-/** So many letters it takes until one may be wrong. */
-const FORGIVE = 4;
 
 /** A text cut into what one types: every character with the letters it goes by, and whether a word begins there. */
 interface Shape { text: string; at: string[]; starts: number[]; /** Where the title begins, among `starts`. */ second: number }
@@ -74,7 +73,7 @@ function score(s: Shape, typed: string): number | undefined {
   for (const c of s.text) if (c === q[i]) i++;
   if (i === q.length) return RANK.scattered;
   // A slip at the very first letter is rare, and forgiving it would find almost anything.
-  if (q.length >= FORGIVE && s.starts.some(from => goes(s, from, q[0]) && [q.length - 1, q.length, q.length + 1].some(n => nearly(typed, [...s.text].slice(from, from + n).join(''))))) return RANK.typo;
+  if (q.length >= FORGIVE_LETTERS && s.starts.some(from => goes(s, from, q[0]) && [q.length - 1, q.length, q.length + 1].some(n => nearly(typed, [...s.text].slice(from, from + n).join(''))))) return RANK.typo;
   return undefined;
 }
 /** How well it fits what was typed; undefined: not at all. Words apart from each other all have to fit, and the worst counts. */
