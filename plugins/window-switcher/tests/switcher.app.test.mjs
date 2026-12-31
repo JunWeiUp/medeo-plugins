@@ -30,6 +30,20 @@ test('held, Tab goes down, with ⇧ up, around the ends; letting go switches to 
   t.medeo.keys.end(); await until(() => front(t) === 'ob' && !t.shows('panel-1'), 'the window');
   assert.deepEqual(t.activated(), ['ob']);
 }));
+test('holding Tab or ` does not keep stepping; only another tap moves on, while arrows still repeat (the user, 2026-12-31)', () => plugin({}, async t => {
+  await hold(t, 'switch'); assert.equal(chosen(t), 'vs2');
+  for (let i = 0; i < 4; i++) t.medeo.keys.key('Tab', { repeat: true });
+  await sleep(40); assert.equal(chosen(t), 'vs2', 'holding Tab stays on the second row');
+  t.medeo.keys.key('Tab', { repeat: false }); await until(() => chosen(t) === 'ob', 'next tap moves down');
+  t.medeo.keys.key('Tab', { shift: true, repeat: true }); await sleep(40); assert.equal(chosen(t), 'ob', 'holding ⇧Tab stays too');
+  t.medeo.keys.key('Down', { repeat: true }); await until(() => chosen(t) === 'ch1', 'holding Down still steps');
+  t.medeo.keys.end('escape'); await until(() => !t.shows('panel-1'), 'panel closes');
+  await hold(t, 'app', '`'); assert.equal(chosen(t), 'vs2');
+  for (let i = 0; i < 3; i++) t.medeo.keys.key('`', { repeat: true });
+  await sleep(40); assert.equal(chosen(t), 'vs2', 'holding ` stays too');
+  t.medeo.keys.key('`', { repeat: false }); await until(() => chosen(t) === 'vs1', 'next ` tap moves on');
+  t.medeo.keys.end('escape');
+}));
 test('it comes on the display the pointer is on now, each time (the user, 2026-12-31)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)] }, async t => {
   await hold(t, 'switch'); t.medeo.keys.end('escape'); await until(() => !t.shows('panel-1'), 'the panel to go');
   t.medeo.pointer = { ...t.medeo.pointer, x: 1800 }; t.medeo.keys.start('switch', 'Tab'); await until(() => t.shows('panel-2'), 'the panel on the other display');

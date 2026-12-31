@@ -69,7 +69,7 @@ document.addEventListener('keydown', e => {
   if (!v || e.isComposing || composing || e.keyCode === 229) return;
   const command = v.system === 'mac' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey, deed = command && !e.altKey && !e.shiftKey ? ({ KeyW: 'close', KeyQ: 'quit', KeyM: 'minimize', KeyH: 'hide' } as Record<string, Deed>)[e.code] : undefined;
   const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) || (e.ctrlKey && e.code === 'KeyN') ? 1 : e.key === 'ArrowUp' || e.key === 'Tab' || (e.ctrlKey && e.code === 'KeyP') ? -1 : 0;
-  if (deed) { e.preventDefault(); if (!e.repeat) tell({ type: 'do', deed }); } else if (step) { e.preventDefault(); tell({ type: 'step', by: step }); } else if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) tell({ type: 'commit' }); } else if (e.key === 'Escape') { e.preventDefault(); tell({ type: 'cancel' }); }
+  if (deed) { e.preventDefault(); if (!e.repeat) tell({ type: 'do', deed }); } else if (step) { e.preventDefault(); if (e.key !== 'Tab' || !e.repeat) tell({ type: 'step', by: step }); } else if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) tell({ type: 'commit' }); } else if (e.key === 'Escape') { e.preventDefault(); tell({ type: 'cancel' }); }
 });
 list.addEventListener('mousedown', e => e.preventDefault()); // the field keeps the keyboard
 list.addEventListener('click', e => { const row = (e.target as HTMLElement).closest<HTMLElement>('.row'); if (row) tell({ type: 'pick', id: row.dataset.id! }); });

@@ -149,8 +149,11 @@ export function panels(ports: Ports) {
     key: (key: string, { shift = false, repeat = false } = {}) => inTurn(async () => {
       const s = now;
       if (!s || s.field) return;
+      // Holding ⌘Tab or ⌘` stays on the current row; only a fresh tap moves on (the user, 2026-12-31).
+      const next = key === 'Tab' || (key === '`' && s.kind !== 'hold' && !s.query);
+      if (next && repeat) return;
       if (s.down && s.down.key !== key) { const { key: typed, done } = s.down; s.down = undefined; if (!done) type(s, s.query + typed); }
-      if (key === 'Tab' || (key === '`' && s.kind !== 'hold' && !s.query)) return step(s, shift ? -1 : 1);
+      if (next) return step(s, shift ? -1 : 1);
       if (key === 'Down' || key === 'Right') return step(s, 1);
       if (key === 'Up' || key === 'Left') return step(s, -1);
       if (key === 'Home' || key === 'End') { s.at = key === 'Home' ? 0 : Math.max(0, s.items.length - 1); return mark(s); }
