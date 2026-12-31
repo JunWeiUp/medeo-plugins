@@ -5,6 +5,7 @@ import { address } from '../data/targets.ts';
 import type { Overflow, Priority, Target } from '../data/types.ts';
 import type { BoxView, FromHome, SettingsView, SpaceChange, ToHome } from '../messages.ts';
 import { actions, field, input, name, pick, row, small, toggle } from './controls.ts';
+import type { Gone } from '../trash.ts';
 import { button, el, iconOf } from './dom.ts';
 import { NAMES, face, shape } from './shapes.ts';
 
@@ -23,6 +24,8 @@ interface Ports {
 }
 /** A window is found, or an app, a moment after the last letter; a name counts then. */
 const ASK_MS = 120, NAME_MS = 300;
+/** For so long a button that asks once more waits for the answer. */
+const SURE_MS = 5000;
 /** As many apps as are offered before somebody types. */
 const OFFERED = 12, CAPACITY = [1, 2, 3, 4, 5, 6];
 const SIGNS = { folder: '▤', file: '▯', address: '⌁' } as const;
@@ -164,10 +167,23 @@ export function spacesPage({ tr, locale, tell, paint, hold, drawing, keys, fault
     paint();
   }
 
+  // ---------------------------------------------------------------- what was deleted
+  /** This one is about to go for good: the button asks once more (add. 11.4). */
+  let sure: string | undefined, unsure: ReturnType<typeof setTimeout> | undefined;
+  function goneRow(g: Gone): HTMLElement {
+    const purge = small(tr(sure === g.id ? 'trash.sure' : 'trash.purge'), `purge-${g.id}`, () => {
+      clearTimeout(unsure);
+      if (sure === g.id) { sure = undefined; tell({ type: 'purge', id: g.id }); return; }
+      sure = g.id; unsure = setTimeout(() => { sure = undefined; paint(); }, SURE_MS); paint();
+    }, 'danger');
+    return row(el('b', {}, g.name), [[tr('trash.groups', { n: g.groups }), tr('trash.days', { n: g.days })].join(locale().startsWith('zh') ? '，' : ' · ')], small(tr('trash.restore'), `restore-${g.id}`, () => { show(undefined); tell({ type: 'restore', id: g.id }); }), purge);
+  }
+  const goneList = (all: Gone[]): Node[] => all.length ? [el('h2', {}, tr('trash.title')), ...all.map(goneRow)] : [];
+
   // ---------------------------------------------------------------- the page
   function draw(v: SettingsView): Node[] {
     const { list, at, full } = v.spaces;
-    if (!at) return [el('p', { class: 'empty', testid: 'no-spaces' }, tr('space.none'))];
+    if (!at) return [el('p', { class: 'empty', testid: 'no-spaces' }, tr('space.none')), ...goneList(v.spaces.gone)];
     const i = list.findIndex(w => w.id === at.id), put = (change: SpaceChange, box?: string) => tell({ type: 'edit', id: at.id, ...(box ? { box } : {}), change }), ids = list.map(w => w.id);
     if (open && !at.boxes.some(b => b.id === open)) { open = undefined; add(undefined); }
     const tabs = el('div', { class: 'tabs', role: 'radiogroup', label: tr('side.workspaces') }, ...list.map((w, n) => {
@@ -185,7 +201,8 @@ export function spacesPage({ tr, locale, tell, paint, hold, drawing, keys, fault
       row(tr('space.open'), tr(at.open ? 'space.open.on' : 'space.open.off'), toggle(at.open, 'space-open', tr('space.open'), on => put({ what: 'open', on }))),
       el('h2', {}, tr('space.groups'), el('small', {}, tr('space.groups.drag'))),
       el('div', { class: 'boxes', testid: 'boxes' }, ...at.boxes.map(b => b.id === open ? form(b, v, change => put(change, b.id)) : line(b, at.boxes, change => put(change, b.id)))),
-      actions(adds),
+      actions(adds, el('span', { class: 'space' }), small(tr('space.remove', { name: at.name }), 'space-remove', () => { show(undefined); put({ what: 'remove' }); }, 'danger')),
+      ...goneList(v.spaces.gone),
     ];
   }
   return {
@@ -197,7 +214,7 @@ export function spacesPage({ tr, locale, tell, paint, hold, drawing, keys, fault
       else if (adding?.kind === 'title' && adding.text === m.text && adding.app === m.app) { adding.windows = m.windows; paint(); }
     },
     /** Another page is shown. */
-    leave(): void { open = undefined; drawings = undefined; add(undefined); typed.clear(); },
+    leave(): void { open = undefined; drawings = undefined; sure = undefined; add(undefined); typed.clear(); },
   };
 }
 export type SpacesPage = ReturnType<typeof spacesPage>;

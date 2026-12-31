@@ -120,7 +120,7 @@ function workspaces(from: HTMLElement): void {
     '-', { id: 'workspace-none', text: tr('side.show_all'), run: () => tell({ type: 'workspace', id: null }) }, ...(v.restore ? [{ id: 'restore', text: tr('side.restore'), run: () => tell({ type: 'restore' }) }] : [])), ...under(from));
 }
 /** Of a workspace, where they come first of all (add. 8). */
-function spaceMenu(id: string, x: number, y: number): void { const w = view?.workspaces.find(w => w.id === id); if (w) show(menuOf(w.name, { id: 'launch', text: tr('side.launch'), run: () => tell({ type: 'workspace', id }) }, { id: 'edit', text: tr('side.edit'), run: () => tell({ type: 'edit', id }) }), x, y, id); }
+function spaceMenu(id: string, x: number, y: number): void { const w = view?.workspaces.find(w => w.id === id); if (w) show(menuOf(w.name, { id: 'launch', text: tr('side.launch'), run: () => tell({ type: 'workspace', id }) }, { id: 'edit', text: tr('side.edit'), run: () => tell({ type: 'edit', id }) }, '-', { id: 'remove', text: tr('side.remove'), run: () => tell({ type: 'remove', id }) }), x, y, id); }
 function rowMenu(id: string, x: number, y: number): void {
   const row = view?.groups.flatMap(g => g.rows).find(r => r.id === id);
   if (!view || !row) return;

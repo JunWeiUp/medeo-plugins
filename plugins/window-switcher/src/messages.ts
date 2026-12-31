@@ -3,6 +3,7 @@
 import type { Regions, Shape } from './data/layout.ts';
 import type { Grouping, HoldKey, Overflow, Priority, Range, System, Target } from './data/types.ts';
 import type { State } from './rows.ts';
+import type { Gone } from './trash.ts';
 import type { Group } from './sidebar.ts';
 
 export interface Button { id: string; label: string }
@@ -70,7 +71,7 @@ export type FromSide = { from: 'side'; n: number } & (
   | { type: 'assign'; id: string; container: string | null } | { type: 'zones'; zones: Zone[] }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
   /** `null`: none of them, and every window is there. `restore`: to where they were before anything was arranged. `get`: to its download page. */
-  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'layout' } | { type: 'edit'; id: string } | { type: 'get'; id: string });
+  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'layout' } | { type: 'edit'; id: string } | { type: 'remove'; id: string } | { type: 'get'; id: string });
 
 /** How a panel was opened: ⌘Tab, ⌘` for the app in use, a switcher the user added; the search, and typing while a key is held. */
 export type PanelKind = 'switch' | 'app' | 'custom' | 'find' | 'hold';
@@ -141,9 +142,11 @@ export interface BoxView {
 /** All workspaces, and the one that is looked at. `own`: the key is not the one of its place. `full`: it can have no more groups. */
 export interface SpacesView {
   list: SpaceView[]; kinds: { id: string; name: string }[]; full?: true;
+  /** Deleted ones that can still be brought back. */
+  gone: Gone[];
   at?: { id: string; name: string; icon: string; keys: string; own?: true; by?: string; open: boolean; boxes: BoxView[] };
 }
-/** What is changed about a workspace, or about one of its groups. */
+/** What is changed about a workspace, or about one of its groups. A workspace that is removed can be brought back for a while. */
 export type SpaceChange =
   | { what: 'name'; text: string } | { what: 'icon'; icon: string } | { what: 'move'; before: string | null } | { what: 'remove' }
   /** Of a workspace: whether launching it opens what is not open; one more group. */
@@ -195,7 +198,7 @@ export type FromHome = { from: 'home' } & (
   /** The user is about to press new keys: until they have, none are ours. */
   | { type: 'record'; on: boolean }
   /** The workspace that is looked at; what is changed about it, or about its group `box`; apps of this computer by a few letters. */
-  | { type: 'space'; id: string } | { type: 'edit'; id: string; box?: string; change: SpaceChange } | { type: 'seek'; text: string }
+  | { type: 'space'; id: string } | { type: 'restore'; id: string } | { type: 'purge'; id: string } | { type: 'edit'; id: string; box?: string; change: SpaceChange } | { type: 'seek'; text: string }
   /** For one of the three, or `space-` and a workspace; for a switcher (`switcher`, or a new one) they are only looked at. `null`: the usual ones again. */
   | { type: 'press'; id: string; keys: string | null }
   | { type: 'switcher'; id?: string; name: string; workspace: string; container: string | null; keys: string } | { type: 'switcher-gone'; id: string }

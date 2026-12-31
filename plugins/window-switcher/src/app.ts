@@ -44,11 +44,12 @@ import { freshId, printed } from './text.ts';
 import { toaster, type Said } from './toast.ts';
 import { shown as shownTitle } from './data/titles.ts';
 import { groupViews, panelView } from './views.ts';
+import { trash as trashOf } from './trash.ts';
 import { wants, type Want } from './wants.ts';
 
 /** Windows that changed are looked at so much later, and what is known of them is written down later still, but before their order is
  * (`LATER_MS` in src/keeping.ts), which means nothing without it. */
-const LOOK_MS = 300, KEEP_MS = 2000, SYNC_MS = 2000;
+const LOOK_MS = 300, KEEP_MS = 2000, SYNC_MS = 2000, SWEEP_MS = 6 * 3600_000;
 /** How often to ask whether somebody has signed in: Medeo does not tell a plugin that asked before anybody was. */
 const SIGNED_OUT_MS = 30_000;
 /** As many icons as fit into one message. */
@@ -311,6 +312,10 @@ export function run(context: PluginContext) {
     preview(space, then) { if (kept.here.laid.includes(space.id) || kept.displays.configurations.some(c => space.id in c.layouts)) return false; void layouting.open(space.id, then).catch(warn('layout')); return true; },
   });
 
+  const trash = trashOf({ kept, windows: () => windows, keep: () => keep, spaces, read: () => desk.windows(), changed: () => desk.windowsChanged(), refresh, change, put: (name, next) => kept.put(name, next).catch(failedToSave), tr, say, now });
+  /** Every now and then, as Medeo may run for weeks. */
+  const sweepSoon = soon(async () => { await trash.sweep(); sweepSoon(SWEEP_MS); }, 'trash');
+
   // -------------------------------------------------------------- a workspace is launched
   /** What was there today, by day: apps the user has closed since stay closed while he goes to and fro, and what is opened along with an app is
    * opened once (add. 8.2). Not written down: after the computer was started again everything is opened. */
@@ -435,7 +440,7 @@ export function run(context: PluginContext) {
   let rounds: Promise<unknown> = Promise.resolve();
   const syncSoon = soon(() => rounds = rounds.then(async () => {
     if (!syncing.on()) return;
-    if (await syncing.round()) draw();
+    if (await syncing.round()) { await trash.sweep(); draw(); }
     home.update();
     if (syncing.state().status === 'signed_out') syncSoon(SIGNED_OUT_MS);
   }).catch(warn('sync')), 'sync');
@@ -464,6 +469,7 @@ export function run(context: PluginContext) {
       case 'save': side.chosen(); await saving.start(); break;
       case 'layout': if (kept.now.workspace) { side.chosen(); await layouting.open(kept.now.workspace); } break;
       case 'edit': side.chosen(); editing.look(m.id); await home.show('spaces'); break;
+      case 'remove': await trash.remove(m.id); break;
       case 'assign': { const row = rowBy(m.id); if (row) await (m.container === STASH ? spaces.stash(row) : spaces.assign(row, m.container)); break; }
       case 'zones': side.zones(m.n, m.zones); break;
       case 'chip': await chipAsked(m.what); break;
@@ -522,7 +528,7 @@ export function run(context: PluginContext) {
   });
   const allRows = () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; };
   const editing = editorOf({
-    kept, system: () => system, book: books, locale: () => texts.locale(), tr, say, post: m => void channel.post(m).catch(() => {}), windows: () => windows, list: () => desk.now().windows, all: allRows, assigned, installed, spaces, views: () => spaceViews(false), change,
+    kept, system: () => system, book: books, locale: () => texts.locale(), tr, say, post: m => void channel.post(m).catch(() => {}), windows: () => windows, list: () => desk.now().windows, all: allRows, assigned, installed, spaces, trash, views: () => spaceViews(false), change,
     put: (name, next) => kept.put(name, next).catch(failedToSave), refused: id => settings.refused(id), changed: () => draw(), failed: warn('editor'),
     icons: ids => { if (ids.some(id => !desk.icons.has(id))) void icons(ids).catch(warn('icons')); },
   });
@@ -536,7 +542,7 @@ export function run(context: PluginContext) {
     if (m.type === 'sync') { syncSoon(0); return; }
     if (m.type === 'chip') { await chipAsked(m.what); return; }
     if (m.type === 'hello' || m.type === 'later' || m.type === 'on' || m.type === 'contexts' || m.type === 'tab') return home.heard(m);
-    if (started) await (m.type === 'space' || m.type === 'edit' || m.type === 'seek' || (m.type === 'preview' && m.into) ? editing : settings).heard(m);
+    if (started) await (m.type === 'space' || m.type === 'edit' || m.type === 'restore' || m.type === 'purge' || m.type === 'seek' || (m.type === 'preview' && m.into) ? editing : settings).heard(m);
   }
   /** Hidden windows come back, the keys are the system's again, and nothing is watched any more (B32, R17). */
   async function turnOff(): Promise<void> { panel.close(); if (keep.on()) await keep.release().catch(warn('off')); await set({ on: false }); await turn(false); await home.off(); }
@@ -558,7 +564,7 @@ export function run(context: PluginContext) {
       now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: w => showing(ws.find(kept.shared.workspaces, w?.id)), assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), laid: id => kept.here.laid.includes(id), hidden: () => kept.now.hidden ?? [], setHidden: ids => kept.drift('now', { hidden: ids }), hiding: () => hiding, dragging: () => desk.dragging(), pause, nameOf: setName, reserve: () => side.pinned(),
       repositions: () => kept.here.reposition, leave, aside: w => roleOf(w, books()) === 'ignore' || isIgnored(books().ofWindow(w), w.title, kept.shared.apps, kept.shared.ignore), traits: w => books().traits(w.application_id), later: ms => lookSoon(ms), flush,
     });
-    await keep.load(able.arrange);
+    await keep.load(able.arrange); sweepSoon(ASKED_MS);
     // Places of windows nobody knows any more are no places.
     const { order } = kept.here, there = (id: string) => !!windows.byId(id), clean = (ids: string[]) => lasting(ids, there, LIMITS.order);
     kept.drift('here', { order: { apps: order.apps, app: clean(order.app), use: clean(order.use), none: clean(order.none) } });

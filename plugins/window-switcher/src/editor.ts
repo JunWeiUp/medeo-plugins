@@ -24,6 +24,7 @@ import { spanOf } from './sidebar.ts';
 import type { Spaces } from './spaces.ts';
 import { fold, tidy } from './text.ts';
 import type { Said } from './toast.ts';
+import type { Trash } from './trash.ts';
 
 /** As many apps as are offered at once, found by a few letters. */
 const FOUND = 12;
@@ -36,7 +37,7 @@ export interface Ports {
   all(): { rows: Row[]; bare: Row[] };
   assigned(list: readonly Window[], workspace: Pick<Workspace, 'id' | 'containers'>): Map<string, Assigned>;
   installed: Pick<Apps, 'load' | 'map' | 'find' | 'forKind'>;
-  spaces: Pick<Spaces, 'edit' | 'recall'>; views(): SpaceView[];
+  spaces: Pick<Spaces, 'edit' | 'recall'>; trash: Trash; views(): SpaceView[];
   change(make: (shared: Shared) => Partial<Shared>): Promise<unknown>; put<K extends 'displays' | 'files'>(name: K, next: Values[K]): Promise<unknown>;
   /** Somebody else has these keys. */
   refused(id: string): { by?: string };
@@ -83,7 +84,7 @@ export function editor(ports: Ports) {
     if (space) void ports.installed.load();
     const keys = space && spaceKeys(kept.here, system, kept.shared.workspaces).get(space.id);
     const out: SpacesView = {
-      list: ports.views(), kinds: KINDS.map(id => ({ id, name: ports.book().kindName(id, ports.locale()) })), ...(space && space.containers.length >= LIMITS.containers ? { full: true as const } : {}),
+      list: ports.views(), gone: ports.trash.list(), kinds: KINDS.map(id => ({ id, name: ports.book().kindName(id, ports.locale()) })), ...(space && space.containers.length >= LIMITS.containers ? { full: true as const } : {}),
       ...(space ? { at: { id: space.id, name: space.name, icon: space.icon, keys: keys ? chordName(keys, system === 'windows', tr('key.space')) : '', ...(space.hotkey[system] ? { own: true as const } : {}), ...ports.refused(`space-${space.id}`), open: space.openMissing, boxes: space.containers.map((c, i) => boxView(space, c, i)) } } : {}),
     };
     ports.icons(out.at?.boxes.flatMap(b => b.takes.map(t => t.icon)).filter(Boolean) ?? []);
@@ -142,7 +143,7 @@ export function editor(ports: Ports) {
         ports.post({ to: 'home', type: 'added', id: next.id });
         break;
       }
-      case 'remove': if (box) await remove(space, box); break;
+      case 'remove': if (box) await remove(space, box); else await ports.trash.remove(id); break;
       case 'take': if (box) await take(space, box, c); break;
       case 'drop': if (box) await drop(space, box, c.key); break;
       case 'priority': if (box) await edit(id, all => ws.setPriority(all, id, box.id, c.priority)); break;
@@ -182,6 +183,8 @@ export function editor(ports: Ports) {
     look(id: string): void { at = id; },
     async heard(m: FromHome): Promise<void> {
       if (m.type === 'space') { at = m.id; ports.changed(); }
+      else if (m.type === 'restore') { if (await ports.trash.restore(m.id)) at = m.id; ports.changed(); }
+      else if (m.type === 'purge') { await ports.trash.purge(m.id); ports.changed(); }
       else if (m.type === 'edit') await change(m.id, m.box, m.change);
       else if (m.type === 'preview' && m.into) preview(m.app, m.text, m.into);
       else if (m.type === 'seek') await seek(m.text).catch(ports.failed);

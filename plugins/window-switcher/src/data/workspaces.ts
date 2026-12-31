@@ -93,7 +93,8 @@ export function move<T extends { id: string; order: number }>(all: T[], id: stri
 /** Into the trash, from where it can come back for 30 days. The oldest go when there are too many. */
 export const TRASH_MS = 30 * 86400_000;
 export const trash = (all: Workspace[], id: string, now: number): Workspace[] => sweep(edit(all, id, w => ({ ...w, trashed: now })), now);
-export const restore = (all: Workspace[], id: string): Workspace[] => edit(all, id, ({ trashed: _, ...w }) => ({ ...w, order: last(active(all)) }));
+/** Back among the others: as the last of them, or where it was (`order`). */
+export const restore = (all: Workspace[], id: string, order = last(active(all))): Workspace[] => edit(all, id, ({ trashed: _, ...w }) => ({ ...w, order }));
 export function sweep(all: Workspace[], now: number): Workspace[] {
   const gone = all.filter(w => w.trashed !== undefined).sort((a, b) => b.trashed! - a.trashed!).filter((w, i) => i >= LIMITS.trashed || now - w.trashed! > TRASH_MS);
   return gone.length ? all.filter(w => !gone.includes(w)) : all;
