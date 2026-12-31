@@ -8,13 +8,14 @@ import { asleep, batches, moves, plan, type Move } from './arrange.ts';
 import { LATE, SETTLE, type Recognizer } from './data/bindings.ts';
 import type { Traits } from './data/catalog.ts';
 import * as displays from './data/displays.ts';
-import type { Displays, Workspace } from './data/types.ts';
+import type { Regions } from './data/layout.ts';
+import type { Displays, Part, Workspace } from './data/types.ts';
 import type { Assigned } from './data/workspaces.ts';
 import type { Hidden, ManagedScreen, Placed, Window, WindowFrame } from './native.ts';
 
 export type Hiding = 'auto' | 'minimize' | 'off';
 export interface Ports {
-  now(): number;
+  now(): number; pause(ms: number): Promise<void>;
   screens(): Promise<ManagedScreen[]>;
   place(items: ({ id: string } & WindowFrame)[]): Promise<Placed[]>;
   show(ids?: string[]): Promise<Hidden[]>;
@@ -27,12 +28,21 @@ export interface Ports {
   assigned(windows: readonly Window[], workspace: Workspace): ReadonlyMap<string, Assigned>;
   displays(): Displays;
   setDisplays(next: Displays): Promise<void>;
+  /** The user has agreed to have this workspace laid out here: where nothing else is known, places are suggested. */
+  laid(workspace: string): boolean;
+  /** Windows, by their bindings, that are kept out of sight: written down, so that they are hidden again after a restart (B32). */
+  hidden(): readonly string[];
+  setHidden(ids: string[]): void;
   /** The name for a set of so many displays. */
   nameOf(displays: number): string;
   /** What pinned sidebars keep of the displays (B5). */
   reserve(): displays.Reserve;
   /** Windows go back to their places by themselves (R16). */
   repositions(): boolean;
+  /** What the user has chosen for windows of other workspaces. */
+  hiding(): Hiding;
+  /** The user is moving a window just now (R12). */
+  dragging(): boolean;
   /** Neither moved nor hidden. */
   leave(window: Window): boolean;
   /** No window to work in. */
@@ -48,13 +58,33 @@ interface Step { moved: Move[]; hid: string[]; shown: string[]; was: Workspace |
 /** What there is to tell about it. */
 export interface Done { focus?: string; moved: number; hid: number; suggested: boolean; stubborn: string[] }
 const STEPS = 10;
+/** Whoever drags a window has let it go by then. A window that is in view this long was brought back by the user: before that it may
+ * be Medeo that ends and shows all of them. */
+const DRAG_MS = 500, BACK_MS = 5000;
 
 export function keeper(ports: Ports) {
-  const known = ports.windows, history: Step[] = [];
-  let shape = '', on = false, work: Promise<unknown> = Promise.resolve();
+  const known = ports.windows, history: Step[] = [], seen = new Map<string, number>();
+  let shape = '', on = false, work: Promise<unknown> = Promise.resolve(), joint: Step | undefined, began: number | undefined;
   /** One thing after the other: a look at the windows must not see half of a switch. */
   const alone = <T>(job: () => Promise<T>): Promise<T> => { const next = work.then(job); work = next.catch(() => {}); return next; };
-  const took = (step: Step) => { if (step.moved.length || step.hid.length || step.shown.length) { history.push(step); if (history.length > STEPS) history.shift(); } };
+  /** Steps that belong together are undone together: a window goes back to where it was before the first one. */
+  function merge(into: Step, { moved, hid, shown, focus }: Step): void {
+    for (const m of moved) { const had = into.moved.find(o => o.id === m.id); if (had) had.to = m.to; else into.moved.push({ ...m }); }
+    for (const id of hid) if (into.shown.includes(id)) into.shown = into.shown.filter(o => o !== id); else if (!into.hid.includes(id)) into.hid.push(id);
+    for (const id of shown) if (into.hid.includes(id)) into.hid = into.hid.filter(o => o !== id); else if (!into.shown.includes(id)) into.shown.push(id);
+    into.focus ??= focus;
+  }
+  const took = (step: Step) => {
+    if (!step.moved.length && !step.hid.length && !step.shown.length) return;
+    if (joint) { merge(joint, step); if (history.at(-1) === joint) return; step = joint; }
+    history.push(step); if (history.length > STEPS) history.shift();
+  };
+  /** Which windows are out of sight by us, for the next time Medeo starts. */
+  function note(windows: readonly { id: string }[], hid: readonly string[], shown: readonly string[]): void {
+    const of = (ids: readonly string[]) => ids.flatMap(id => { const w = windows.find(o => o.id === id); return w ? known.of(id)?.id ?? known.ensure(w as Window).id : known.of(id)?.id ?? []; });
+    const back = new Set(of(shown)), next = [...ports.hidden().filter(id => !back.has(id)), ...of(hid).filter(id => !ports.hidden().includes(id))];
+    if (hid.length || next.length !== ports.hidden().length) ports.setHidden(next);
+  }
 
   const visible = (f: WindowFrame, screens: ManagedScreen[]) => {
     const at = displays.regionOf(f, screens);
@@ -94,17 +124,24 @@ export function keeper(ports: Ports) {
     }
     return { moved: done.moved, stubborn: [...new Set(done.stubborn.map(id => windowOf(id).application))] };
   }
+  const regionsFor = (screens: ManagedScreen[], workspace: Workspace) => displays.regionsFor(ports.displays(), screens, workspace, ports.laid(workspace.id));
+  /** `goal`: a window has its own part of the place its container has, where it did not take all of it (WF-4). */
   const areas = (screens: ManagedScreen[], workspace: Workspace) => {
-    const { regions, suggested } = displays.regionsFor(ports.displays(), screens, workspace), reserve = ports.reserve();
-    return { suggested, frames: new Map(Object.entries(regions).flatMap(([id, region]) => { const f = displays.frameOf(region, screens, reserve); return f ? [[id, f] as const] : []; })) };
+    const { regions, suggested } = regionsFor(screens, workspace), reserve = ports.reserve();
+    const frames = new Map(Object.entries(regions).flatMap(([id, region]) => { const f = displays.frameOf(region, screens, reserve); return f ? [[id, f] as const] : []; }));
+    const goal = (w: Window, container: string): WindowFrame | undefined => {
+      const place = known.of(w.id)?.places[workspace.id], f = frames.get(container);
+      return f && place?.container === container && place.area ? displays.partFrame(f, place.area) : f;
+    };
+    return { suggested, goal };
   };
   const mayMove = (w: Window) => !asleep(w) && !w.fullscreen && w.role !== 'dialog' && !ports.leave(w) && !ports.aside(w) && !w.limits?.includes('move') && !known.unsure.has(w.id);
   const loose = (w: Window) => ports.traits(w).loose;
   const shapeOf = (screens: ManagedScreen[]) => JSON.stringify(displays.keysOf(screens).map(({ key, screen: { frame: f } }) => [key, f.x, f.y, f.width, f.height]));
   /** The windows of the workspace that is shown, to where they belong now. */
   async function straighten(windows: readonly Window[], workspace: Workspace, screens: ManagedScreen[], which: (w: Window) => boolean): Promise<Done> {
-    const { frames, suggested } = areas(screens, workspace), placed = ports.assigned(windows, workspace), mine = new Set(workspace.containers.map(c => c.id));
-    const { moved, stubborn } = await arrange(windows, moves(windows.filter(w => which(w) && mayMove(w) && mine.has(placed.get(w.id)?.container ?? '')), w => frames.get(placed.get(w.id)!.container!), loose), screens, false);
+    const { goal, suggested } = areas(screens, workspace), placed = ports.assigned(windows, workspace), mine = new Set(workspace.containers.map(c => c.id));
+    const { moved, stubborn } = await arrange(windows, moves(windows.filter(w => which(w) && mayMove(w) && mine.has(placed.get(w.id)?.container ?? '')), w => goal(w, placed.get(w.id)!.container!), loose), screens, false);
     took({ moved, hid: [], shown: [], was: workspace });
     return { moved: moved.length, hid: 0, suggested: moved.length > 0 && suggested.length > 0, stubborn };
   }
@@ -121,12 +158,43 @@ export function keeper(ports: Ports) {
     }
     if (list.length) await put(list, await ports.screens());
   }
-  const bringBack = (ids?: string[]) => ids ? inParts(ids, part => ports.show(part)) : ports.show();
-  const back = async (ids?: string[]) => (await bringBack(ids)).filter(r => r.by).map(r => r.id);
+  const bringBack = async (windows: readonly { id: string }[], ids: readonly string[]) => { const rows = ids.length ? await inParts(ids, part => ports.show(part)) : []; note(windows, [], rows.filter(r => !r.error).map(r => r.id)); return rows; };
+  const back = async (windows: readonly { id: string }[], ids: readonly string[]) => (await bringBack(windows, ids)).filter(r => r.by).map(r => r.id);
   async function hide(windows: readonly Window[], ids: readonly string[], method: 'auto' | 'minimize'): Promise<string[]> {
     const hid: string[] = [];
-    for (const part of batches(windows, ids)) for (const row of await ports.hide(part, method)) if (row.by) hid.push(row.id);
+    try { for (const part of batches(windows, ids)) for (const row of await ports.hide(part, method)) if (row.by) hid.push(row.id); } finally { note(windows, hid, []); }
     return hid;
+  }
+  /** Those the user has set aside stay there, whatever else comes back. */
+  const stashed = (w: { id: string }) => known.of(w.id)?.stash !== undefined;
+  /** Hidden windows that somebody else has brought back, such as the user by a click in the Dock: they are not hidden any more, and
+   * not set aside either (add. 10.4). */
+  function returned(windows: readonly Window[]): void {
+    const now = ports.now(), hidden = new Set(ports.hidden());
+    if (!hidden.size) { seen.clear(); return; }
+    const gone: string[] = [];
+    for (const w of windows) {
+      const b = known.of(w.id);
+      if (!b || !hidden.has(b.id) || w.parked || coming.has(b.id)) { seen.delete(w.id); continue; }
+      const since = seen.get(w.id) ?? now;
+      seen.set(w.id, since);
+      // In use it is what the user wants; otherwise it may only be on its way.
+      if (now - since < (b.stash !== undefined && w.focused ? 600 : BACK_MS)) { ports.later(b.stash !== undefined && w.focused ? 650 : BACK_MS); continue; }
+      seen.delete(w.id); gone.push(b.id);
+      if (b.stash !== undefined) known.edit(b, { stash: undefined }, true);
+    }
+    if (gone.length) ports.setHidden(ports.hidden().filter(id => !gone.includes(id)));
+  }
+  /** After a restart: those that were out of sight are so again, as soon as they are known for certain. Not the one the user is in. */
+  const coming = new Set<string>();
+  async function again(windows: readonly Window[]): Promise<void> {
+    const how = ports.hiding();
+    if (!coming.size) return;
+    if (how === 'off' || ports.now() - began! > LATE) { coming.clear(); return; }
+    const ids: string[] = [];
+    for (const w of windows) { const b = known.of(w.id); if (!b || !coming.has(b.id)) continue; coming.delete(b.id); if (!w.focused && !asleep(w) && !w.parked && !w.fullscreen && !ports.leave(w)) ids.push(w.id); }
+    if (ids.length) await hide(windows, ids, how);
+    if (coming.size) ports.later(SETTLE + 50);
   }
 
   return {
@@ -137,27 +205,32 @@ export function keeper(ports: Ports) {
     observe: (windows: readonly Window[]) => alone(async (): Promise<Done | undefined> => {
       await known.look(windows);
       if (!on) return undefined;
+      if (began === undefined) { began = ports.now(); for (const id of ports.hidden()) coming.add(id); }
+      await again(windows); returned(windows);
       await insist(windows);
-      const now = ports.now(), workspace = ports.workspace(), coming = (w: Window) => { const one = known.live(w.id)!; return one.how === 'back' && !one.done && now - one.first <= LATE; };
-      const ready = windows.filter(w => coming(w) && now - known.live(w.id)!.since >= SETTLE && !known.unsure.has(w.id));
+      const now = ports.now(), workspace = ports.workspace(), arriving = (w: Window) => { const one = known.live(w.id)!; return one.how === 'back' && !one.done && now - one.first <= LATE; };
+      const ready = windows.filter(w => arriving(w) && now - known.live(w.id)!.since >= SETTLE && !known.unsure.has(w.id));
       let done: Done | undefined;
-      if (workspace && ports.repositions() && ready.length) {
+      // Whoever is moving a window just now has let it go in a moment.
+      if (workspace && ports.repositions() && ready.length && ports.dragging()) ports.later(DRAG_MS);
+      else if (workspace && ports.repositions() && ready.length) {
         const placed = ports.assigned(windows, workspace), own = new Set(workspace.containers.map(c => c.id)), mine = ready.filter(w => own.has(placed.get(w.id)?.container ?? ''));
         known.settle(mine);
         done = await straighten(windows, workspace, await ports.screens(), w => mine.includes(w));
       }
-      const waiting = windows.filter(coming);
+      const waiting = windows.filter(arriving);
       if (waiting.length) ports.later(waiting.some(w => now - known.live(w.id)!.since < SETTLE) ? SETTLE + 50 : LATE);
       return done?.moved ? done : undefined;
     }),
     /** To the front with a workspace. Undefined where none of its windows is open. `focus`: this one gets the keyboard, else one of
-     * the main container (B21). `wanted`: nobody has gone on to something else. */
-    show: (workspace: Workspace, windows: readonly Window[], hiding: Hiding, { focus, wanted = () => true }: { focus?: string; wanted?: () => boolean } = {}) => alone(async (): Promise<Done | undefined> => {
+     * the main container (B21). `keep`: this one stays in view although it belongs elsewhere. `wanted`: nobody has gone on to something
+     * else. */
+    show: (workspace: Workspace, windows: readonly Window[], hiding: Hiding, { focus, keep, wanted = () => true }: { focus?: string; keep?: string; wanted?: () => boolean } = {}) => alone(async (): Promise<Done | undefined> => {
       await known.look(windows);
       const screens = await ports.screens(), was = ports.workspace(), main = new Set(workspace.containers.filter(c => c.priority === 'main').map(c => c.id));
       shape = shapeOf(screens);
-      const { frames, suggested } = areas(screens, workspace);
-      const todo = plan({ windows, placed: ports.assigned(windows, workspace), containers: new Set(workspace.containers.map(c => c.id)), main, frames, leave: ports.leave, aside: ports.aside, loose, unsure: known.unsure });
+      const { goal, suggested } = areas(screens, workspace);
+      const todo = plan({ windows, placed: ports.assigned(windows, workspace), containers: new Set(workspace.containers.map(c => c.id)), main, goal, ...(keep ? { keep } : {}), leave: ports.leave, aside: ports.aside, loose, unsure: known.unsure });
       if (!todo) return undefined;
       const step: Step = { moved: [], hid: [], shown: [], was, focus: windows.find(w => w.focused)?.id };
       await ports.setWorkspace(workspace);
@@ -167,7 +240,7 @@ export function keeper(ports: Ports) {
         step.moved = moved;
         const come = [...new Set([...todo.show, ...(focus && windows.some(w => w.id === focus && w.parked) ? [focus] : [])])];
         if (come.length) {
-          const rows = await bringBack(come);
+          const rows = await bringBack(windows, come);
           step.shown = rows.filter(r => r.by).map(r => r.id);
           // A hidden window takes its place only when it is back: until then Medeo says what was asked for, not what the app allows.
           const off = moved.filter(m => rows.some(r => r.id === m.id && r.frame && !displays.close(r.frame, m.to))).map(m => todo.place.find(p => p.id === m.id)!);
@@ -177,6 +250,7 @@ export function keeper(ports: Ports) {
         }
         // Somebody who went on to a window meanwhile keeps it.
         if (hiding !== 'off' && wanted()) step.hid = await hide(windows, todo.hide.filter(id => id !== focus), hiding);
+        coming.clear();
         return { focus: focus && windows.some(w => w.id === focus) ? focus : todo.focus, moved: step.moved.length, hid: step.hid.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
       } finally { took(step); void ports.flush().catch(() => {}); }
     }),
@@ -186,15 +260,20 @@ export function keeper(ports: Ports) {
       const mine = windows.filter(w => ids.includes(w.id));
       known.settle(mine);
       if (!on) return { moved: 0, hid: 0, suggested: false, stubborn: [] };
-      const screens = await ports.screens(), { frames } = areas(screens, workspace);
-      const { moved, stubborn } = await arrange(windows, moves(mine.filter(mayMove), () => frames.get(container), loose), screens, true);
-      took({ moved, hid: [], shown: [], was: ports.workspace() });
+      const screens = await ports.screens(), { goal } = areas(screens, workspace);
+      const { moved, stubborn } = await arrange(windows, ports.repositions() ? moves(mine.filter(mayMove), w => goal(w, container), loose) : [], screens, true);
+      // One that was out of sight comes along.
+      const shown = await back(windows, mine.filter(w => w.parked && !stashed(w)).map(w => w.id));
+      took({ moved, hid: [], shown, was: ports.workspace() });
       return { moved: moved.length, hid: 0, suggested: false, stubborn };
     }),
+    /** Everything from now on until `done` is one step to undo: a workspace that is launched has its windows one after the other. */
+    join: (): { done(): void } => { const step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() }; joint = step; return { done: () => { if (joint === step) joint = undefined; } }; },
     /** The displays changed, or the computer woke up. Undefined where nothing had to be done. */
     displays: (windows: readonly Window[]) => alone(async (): Promise<Done | undefined> => {
       const screens = await ports.screens(), now = shapeOf(screens), workspace = ports.workspace();
       if (!on || now === shape || !screens.length) return undefined;
+      for (let n = 0; n < 20 && ports.dragging(); n++) await ports.pause(DRAG_MS);
       shape = now;
       if (!workspace || !ports.repositions()) return undefined;
       await known.look(windows);
@@ -211,12 +290,13 @@ export function keeper(ports: Ports) {
     /** Takes back the last step as a whole. A window that was moved since is the user's. */
     undo: (windows: readonly Window[]) => alone(async (): Promise<{ focus?: string }> => {
       const step = history.pop();
+      joint = undefined;
       if (!step) return {};
       const here = new Map(windows.map(w => [w.id, w]));
       const { moved } = await put(step.moved.filter(m => here.has(m.id) && displays.close(here.get(m.id)!.frame, m.to)).map(m => ({ id: m.id, from: m.to, to: m.from })), []);
       for (const { id, to } of moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
       const come = step.hid.filter(id => here.get(id)?.parked), away = step.shown.filter(id => here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
-      if (come.length) await back(come);
+      if (come.length) await back(windows, come);
       if (away.length) await hide(windows, away, 'auto');
       await ports.setWorkspace(step.was);
       await ports.flush();
@@ -230,53 +310,66 @@ export function keeper(ports: Ports) {
       const { moved } = await put(list, []);
       step.moved = moved;
       for (const { id } of moved) known.edit(known.of(id)!, { before: undefined, at: undefined });
-      step.shown = await back();
+      step.shown = await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id));
       took(step);
       await ports.setWorkspace(undefined);
       await ports.flush();
     }),
     /** Every hidden window back, where it is, and no workspace shown. */
-    showAll: () => alone(async () => {
-      took({ moved: [], hid: [], shown: await back(), was: ports.workspace() });
+    showAll: (windows: readonly Window[]) => alone(async () => {
+      took({ moved: [], hid: [], shown: await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id)), was: ports.workspace() });
       await ports.setWorkspace(undefined);
     }),
-    /** It is turned off: every hidden window is back, and the workspace stays the one for when it is on again (B32). */
-    release: () => alone(async () => { if (on) await back(); }),
+    /** It is turned off: every hidden window is back, those that were set aside too. The workspace stays the one for when it is on
+     * again, and so does what was hidden (B32). */
+    release: () => alone(async () => { if (on) await ports.show(); began = undefined; seen.clear(); coming.clear(); }),
     /** Hidden or brought back by themselves, such as a window that is set aside (B26). */
     away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto') => alone(() => hide(windows, ids, hiding)),
-    back: (ids: readonly string[]) => alone(() => back([...ids])),
-    regions: (screens: ManagedScreen[], workspace: Workspace) => displays.regionsFor(ports.displays(), screens, workspace),
+    back: (ids: readonly string[], windows: readonly Window[]) => alone(() => back(windows, ids)),
+    regions: (screens: ManagedScreen[], workspace: Workspace) => regionsFor(screens, workspace),
     /** A place for a container on the displays there are now; its windows go there at once. What was only suggested for the others
      * of the workspace is kept with it. */
     setRegion: (container: string, region: displays.Region | null, windows: readonly Window[], workspace: Workspace) => alone(async (): Promise<Done> => {
-      const screens = await ports.screens(), { regions: now, suggested } = displays.regionsFor(ports.displays(), screens, workspace);
+      const screens = await ports.screens(), { regions: now, suggested } = regionsFor(screens, workspace);
       const others = Object.fromEntries(suggested.filter(id => id !== container).map(id => [id, now[id]]));
       await ports.setDisplays(displays.put(ports.displays(), screens, workspace.id, { ...others, [container]: region }, ports.now(), ports.nameOf));
       if (!region) return { moved: 0, hid: 0, suggested: false, stubborn: [] };
       await known.look(windows);
-      const { frames } = areas(screens, workspace), placed = ports.assigned(windows, workspace);
-      const { moved, stubborn } = await arrange(windows, moves(windows.filter(w => mayMove(w) && placed.get(w.id)?.container === container), () => frames.get(container), loose), screens, true);
+      const { goal } = areas(screens, workspace), placed = ports.assigned(windows, workspace);
+      const { moved, stubborn } = await arrange(windows, moves(windows.filter(w => mayMove(w) && placed.get(w.id)?.container === container), w => goal(w, container), loose), screens, true);
       took({ moved, hid: [], shown: [], was: ports.workspace() });
       await ports.flush();
       return { moved: moved.length, hid: 0, suggested: false, stubborn };
     }),
-    /** A workspace was saved from what is on screen: its containers stay where they are now. One whose windows lie in several
-     * places has none. */
-    adopt: (workspace: Workspace, windows: readonly Window[]) => alone(async () => {
-      const screens = await ports.screens(), placed = ports.assigned(windows, workspace), reserve = ports.reserve(), found: Record<string, displays.Region> = {};
-      for (const { id } of workspace.containers) {
-        const mine = windows.filter(w => placed.get(w.id)?.container === id && !w.minimized && !w.hidden && !w.fullscreen && w.role !== 'dialog');
-        if (!mine.length || !mine.every(w => displays.close(w.frame, mine[0].frame, 40))) continue;
-        const region = displays.regionOf(mine[0].frame, screens, reserve);
-        if (region) found[id] = region;
-      }
-      if (Object.keys(found).length) await ports.setDisplays(displays.put(ports.displays(), screens, workspace.id, found, ports.now(), ports.nameOf));
+    /** The layout of a workspace on the displays there are now, as the user has set it. Nothing moves yet. `null`: as it is suggested. */
+    setLayout: (workspace: Workspace, regions: Regions | null) => alone(async () => {
+      const screens = await ports.screens();
+      await ports.setDisplays(regions ? displays.put(ports.displays(), screens, workspace.id, regions, ports.now(), ports.nameOf) : displays.unput(ports.displays(), screens, workspace.id));
+    }),
+    /** A workspace was saved from what is on screen: its containers are where their windows are, and nothing moves. */
+    adopt: (workspace: Workspace, regions: Regions) => alone(async () => {
+      const screens = await ports.screens();
+      shape = shapeOf(screens);
+      await ports.setDisplays(displays.put(ports.displays(), screens, workspace.id, regions, ports.now(), ports.nameOf));
       await ports.setWorkspace(workspace);
     }),
+    /** Where its windows are now, as places for its containers, and for each window its part of them. A container without a window in
+     * view keeps the place it has. */
+    present: (workspace: Workspace, windows: readonly Window[]) => alone(async (): Promise<{ regions: Regions; parts: Map<string, Part | undefined> }> => {
+      const screens = await ports.screens(), placed = ports.assigned(windows, workspace), reserve = ports.reserve(), { regions } = regionsFor(screens, workspace), parts = new Map<string, Part | undefined>();
+      for (const { id } of workspace.containers) {
+        const mine = windows.filter(w => placed.get(w.id)?.container === id && !asleep(w) && !w.parked && !w.fullscreen && w.role !== 'dialog' && !ports.aside(w));
+        const region = mine.length ? displays.regionOf(displays.around(mine.map(w => w.frame)), screens, reserve) : undefined, f = region && displays.frameOf(region, screens, reserve);
+        if (!region || !f) continue;
+        regions[id] = region;
+        for (const w of mine) parts.set(w.id, displays.close(w.frame, f) ? undefined : displays.partOf(w.frame, f));
+      }
+      return { regions, parts };
+    }),
     /** The workspace that is shown is no more. */
-    ended: (workspace: string) => alone(async () => {
+    ended: (workspace: string, windows: readonly Window[]) => alone(async () => {
       if (ports.workspace()?.id !== workspace) return;
-      took({ moved: [], hid: [], shown: await back(), was: undefined });
+      took({ moved: [], hid: [], shown: await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id)), was: undefined });
       await ports.setWorkspace(undefined);
     }),
     /** What the last step can be taken back, and whether some window still knows where it was before all of it. */

@@ -51,9 +51,8 @@ test('displays that give the same id are told apart by where they are; one witho
 });
 test('displays nobody arranged yet: what fits stays, what lost its display goes together, and nothing is stored', () => {
   const all = put([SIDE, LAPTOP, WIDE], { ask: at('side', ...FULL), write: at('lap', ...FULL), look: at('wide', ...FULL) }), one = of(all, [LAPTOP], ['write', 'ask', 'look'], 'write');
-  assert.deepEqual([one.suggested.sort(), one.regions.write], [['ask', 'look', 'write'], at('lap', 0, 0, 0.6, 1)]);
-  const areas = Object.values(one.regions).map(r => r.area);
-  for (const [i, a] of areas.entries()) for (const b of areas.slice(i + 1)) assert.ok(a[0] + a[2] <= b[0] + 1e-9 || b[0] + b[2] <= a[0] + 1e-9 || a[1] + a[3] <= b[1] + 1e-9 || b[1] + b[3] <= a[1] + 1e-9, 'none covers another');
+  assert.deepEqual([one.suggested.sort(), one.regions.write], [['ask', 'look', 'write'], at('lap', 0, 0, 2 / 3, 1)]);
+  assert.deepEqual([one.regions.ask, one.regions.look], [at('lap', 2 / 3, 0, 1 - 2 / 3, 1), at('lap', 0, 0, 2 / 3, 1)], 'the first of the others has the rest, the next one is behind (WF-6)');
   const halves = put([LAPTOP, WIDE], { a: at('wide', ...LEFT), b: at('wide', ...RIGHT), c: at('lap', ...FULL) }), other = screen('new', 1500, 0, 2000, 1200);
   assert.deepEqual(of(halves, [LAPTOP, other], ['a', 'b', 'c']).regions, { a: at('new', ...LEFT), b: at('new', ...RIGHT), c: at('lap', ...FULL) });
   assert.equal(all.configurations.length, 1);

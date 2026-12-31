@@ -40,6 +40,8 @@ export interface SideView {
   first?: true;
   /** What this Medeo can do with windows. */
   deeds: Deed[];
+  /** What is on screen can be saved: the way to it is always at the bottom (WF-3). */
+  save?: true;
 }
 export type SideId = `side-${number}`;
 export type ToSide = { to: SideId } & ({ type: 'draw'; view: SideView } | { type: 'in' } | { type: 'out' });
@@ -55,7 +57,7 @@ export type FromSide = { from: 'side'; n: number } & (
   /** A row was dragged into another container. */
   | { type: 'assign'; id: string; container: string }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
-  | { type: 'workspace'; id: string | null });
+  | { type: 'workspace'; id: string | null } | { type: 'save' });
 
 /** How a panel was opened: ⌘Tab, ⌘` for the app in use, a switcher the user added; the search, and typing while a key is held. */
 export type PanelKind = 'switch' | 'app' | 'custom' | 'find' | 'hold';
@@ -81,6 +83,13 @@ export type FromPanel = { from: 'panel'; n: number } & (
   | { type: 'pick'; id: string } | { type: 'do'; deed: Deed }
   /** It lost the keyboard: the user has clicked elsewhere. */
   | { type: 'blur' });
+
+/** The dialog (src/sheet.ts): what is on screen is saved as a workspace (WF-3). `left`: apps that were only open for a moment. */
+export type SheetView = { kind: 'save'; name: string; groups: { name: string; where: string; apps: string }[]; left: string[] };
+export type ToSheet = { to: 'sheet'; type: 'draw'; view: SheetView };
+export type FromSheet = { from: 'sheet' } & (
+  | { type: 'hello' } | { type: 'size'; height: number } | { type: 'cancel' }
+  | { type: 'save'; name: string; names: string[] });
 
 /** Icons, for every page that asks for them; what is meant for all of them. */
 export type ToAll = { to: 'all'; type: 'icons'; icons: Record<string, string> };

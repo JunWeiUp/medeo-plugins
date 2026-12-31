@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { recognizer } from '../src/data/bindings.ts';
 import { book, ownId } from '../src/data/catalog.ts';
 import * as displays from '../src/data/displays.ts';
-import { STASH } from '../src/data/types.ts';
 import * as ws from '../src/data/workspaces.ts';
 import { keeper } from '../src/keeper.ts';
 import { roleOf } from '../src/rows.ts';
@@ -19,7 +18,7 @@ const space = (id, ...containers) => ({ id, name: id, icon: '', order: 1, hotkey
 const WEB = box('web', rule('Webby')), DEV = box('dev', rule('Devy'));
 
 function world(options = {}) {
-  const w = { clock: 1_000_000_000_000, run: 1, windows: [], screens: [LAP], disk: { bindings: [], displays: displays.NONE }, calls: [], smallest: {}, refuse: {}, timers: [], reposition: true, left: new Set(), reserve: new Map(), spaces: [space('w1', WEB), space('w2', DEV)], ...options };
+  const w = { clock: 1_000_000_000_000, run: 1, windows: [], screens: [LAP], disk: { bindings: [], displays: displays.NONE, hidden: [] }, calls: [], smallest: {}, refuse: {}, timers: [], reposition: true, hiding: 'auto', dragging: false, laid: new Set(), left: new Set(), reserve: new Map(), spaces: [space('w1', WEB), space('w2', DEV)], ...options };
   let next = 0;
   w.open = (app, title, more = {}) => { const one = { id: `r${w.run}-${++next}`, title, application: app, application_id: `id.${app}`, frame: F(0), minimized: false, hidden: false, fullscreen: false, focused: false, parked: false, role: 'standard', document_key: '', ...more }; w.windows.unshift(one); return one; };
   w.of = title => w.windows.find(o => o.title === title);
@@ -27,7 +26,7 @@ function world(options = {}) {
   const row = (id, make) => { const one = w.windows.find(o => o.id === id); if (!one) return { id, error: 'resource_missing' }; if (w.refuse[one.application]) return { id, error: w.refuse[one.application] }; return { id, ...make(one) }; };
   const where = (windows, workspace) => ws.assign(windows, workspace, { book: known, binding: id => w.recog.of(id), unsure: w.recog.unsure });
   const ports = {
-    now: () => w.clock, screens: async () => w.screens, workspace: () => w.disk.now, setWorkspace: async s => { save('now', s); }, assigned: where, nameOf: n => `${n}`, reserve: () => w.reserve, repositions: () => w.reposition, leave: o => w.left.has(o.application),
+    now: () => w.clock, pause: async ms => { w.clock += ms; w.dragging = false; }, laid: id => w.laid.has(id), hidden: () => w.disk.hidden, setHidden: ids => save('hidden', ids), hiding: () => w.hiding, dragging: () => w.dragging, screens: async () => w.screens, workspace: () => w.disk.now, setWorkspace: async s => { save('now', s); }, assigned: where, nameOf: n => `${n}`, reserve: () => w.reserve, repositions: () => w.reposition, leave: o => w.left.has(o.application),
     displays: () => w.disk.displays, setDisplays: async next => save('displays', next), aside: o => roleOf(o, known) === 'ignore', traits: o => known.traits(o.application_id), later: ms => w.timers.push(ms), flush: async () => save('bindings', w.recog.stored()),
     place: async items => { w.calls.push(['place', items.map(i => i.id)]); return items.map(({ id, ...frame }) => row(id, one => { if (w.lazy && one.parked) { one.frame = frame; return { frame, resized: true }; } const [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.frame = { ...frame, width: Math.max(mw, frame.width), height: Math.max(mh, frame.height) }; return { frame: one.frame, resized: true }; })); },
     show: async ids => { ids ??= w.windows.filter(o => o.parked).map(o => o.id); w.calls.push(['show', ids]); return ids.map(id => row(id, one => { const by = one.parked ? 'application' : null, [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.parked = one.hidden = false; if (w.lazy && by) one.frame = { ...one.frame, width: Math.max(mw, one.frame.width), height: Math.max(mh, one.frame.height) }; return { by, frame: one.frame }; })); },
@@ -37,7 +36,7 @@ function world(options = {}) {
   w.start = async (ids = true) => {
     if (ids) { w.run++; for (const o of w.windows) o.id = `r${w.run}-${++next}`; }
     for (const o of w.windows) if (o.parked) o.parked = o.hidden = false;
-    w.recog = recognizer({ now: () => w.clock, id: () => `m${++next}`, system: 'mac', book: () => known, print: async (text, salt) => digest(`${salt} ${text}`), workspace: () => w.disk.now?.id ?? w.spaces[0].id, rule: o => ws.byRule(o, w.disk.now ?? w.spaces[0], known)?.id ?? null, exists: id => id === STASH || w.spaces.some(s => s.containers.some(c => c.id === id)), later: ms => w.timers.push(ms), changed: () => {} }, structuredClone(w.disk.bindings));
+    w.recog = recognizer({ now: () => w.clock, id: () => `m${++next}`, system: 'mac', book: () => known, print: async (text, salt) => digest(`${salt} ${text}`), workspace: () => w.disk.now?.id ?? w.spaces[0].id, rule: o => ws.byRule(o, w.disk.now ?? w.spaces[0], known)?.id ?? null, exists: id => w.spaces.some(s => s.containers.some(c => c.id === id)), later: ms => w.timers.push(ms), changed: () => {} }, structuredClone(w.disk.bindings));
     w.keeper = keeper({ ...ports, windows: w.recog }); await w.keeper.load(w.old !== true); await w.look();
   };
   w.moves = [];
@@ -170,11 +169,28 @@ test('of many desktops with twins, late titles and slow quits, no window ends up
   }
   assert.ok(put > 300, String(put));
 });
-test('Medeo was started again: the workspace is still the one, its windows are put back, nothing is hidden by itself', async () => {
+test('Medeo was started again: the workspace is still the one, its windows are put back, and those that were hidden are hidden again, but not the one the user is in (B32)', async () => {
   const w = await two();
   await w.go('w1'); await w.wait(500); w.of('Docs').frame = F(5, 45); // as the app opened it
   await w.start(); await w.wait(3000);
-  assert.deepEqual([w.current(), w.of('Docs').frame, w.hid()], ['w1', L, []]);
+  assert.deepEqual([w.current(), w.of('Docs').frame, w.hid()], ['w1', L, ['inbox', 'todo', 'x.ts']]);
+  for (const o of w.windows) o.focused = o.title === 'inbox';
+  await w.start(); await w.wait(3000);
+  assert.deepEqual(w.hid(), ['todo', 'x.ts'], 'somebody is in this one'); await w.wait(6000); assert.equal(w.disk.hidden.length, 2);
+  // Turned off, everything is there; on again it is as it was.
+  await w.keeper.release(); assert.deepEqual(w.hid(), []); await w.look(); await w.wait(1500); assert.deepEqual(w.hid(), ['todo', 'x.ts']);
+  // Without hiding nothing is.
+  w.hiding = 'off'; await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), []);
+});
+test('a hidden window that somebody else brings back is not hidden any more, after a restart either (add. 10.4)', async () => {
+  const w = await two(); await w.go('w1'); Object.assign(w.of('todo'), { parked: false, hidden: false }); await w.wait(6000);
+  assert.deepEqual(w.hid(), ['inbox', 'x.ts']); await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), ['inbox', 'x.ts']);
+});
+test('what the user has set aside stays there, whatever comes back; from the Dock it comes back for good (B26)', async () => {
+  const w = await two(); const mail = w.of('inbox'); await w.keeper.away([mail.id], w.windows); w.recog.edit(w.recog.ensure(mail), { stash: w.clock }, true);
+  await w.go('w1'); await w.keeper.showAll(w.windows); assert.deepEqual(w.hid(), ['inbox']); await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), ['inbox']);
+  for (const o of w.windows) o.focused = o.title === 'inbox'; Object.assign(w.of('inbox'), { parked: false, hidden: false }); await w.wait(2000);
+  assert.equal(w.recog.of(w.of('inbox').id).stash, undefined); await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), []);
 });
 test('only the plugin was started again: a window the user has moved stays where it is', async () => {
   const w = await two();
@@ -243,12 +259,13 @@ test('the window of an app that was opened for a container goes to its place', a
   assert.deepEqual(late.frame, F(5));
 });
 test('removing the workspace that is shown brings back what it hid; so does showing all of them', async () => {
-  const w = await two(); await w.go('w1'); await w.keeper.ended('w2');
+  const w = await two(); await w.go('w1'); await w.keeper.ended('w2', w.windows);
   assert.equal(w.hid().length, 3);
-  await w.keeper.ended('w1');
+  await w.keeper.ended('w1', w.windows);
   assert.deepEqual([w.hid(), w.current()], [[], null]);
-  await w.go('w1'); await w.keeper.showAll();
+  await w.go('w1'); await w.keeper.showAll(w.windows);
   assert.deepEqual([w.hid(), w.current()], [[], null]);
+  await w.keeper.undo(w.windows); assert.deepEqual([w.hid().length, w.current()], [3, 'w1'], 'that can be undone as well');
 });
 test('a window that will not be smaller stays in view, and is named', async () => {
   const w = await two({ smallest: { Devy: [1000, 500] } }), done = await w.go('w2');
@@ -285,11 +302,27 @@ test('an older Medeo: nothing is moved or hidden, and the windows are known all 
   const w = world({ old: true }); w.open('Webby', 'Docs'); await w.start(); await w.wait(3000);
   assert.deepEqual([w.keeper.on(), w.calls, w.recog.all().length], [false, [], 1]);
 });
-test('saving a workspace keeps where its windows are, unless they lie in several places', async () => {
-  const w = world({ spaces: [space('w1', WEB, DEV, box('chat', rule('Maily')))] });
-  w.open('Webby', 'a', { frame: L }); w.open('Webby', 'b', { frame: L }); w.open('Devy', 'x', { frame: F(0) }); w.open('Devy', 'y', { frame: F(800) }); w.open('Maily', 'm', { frame: R });
-  await w.start(); await w.wait(1500); await w.keeper.adopt(w.spaces[0], w.windows);
-  const { regions } = w.keeper.regions([LAP], w.spaces[0]);
-  assert.deepEqual([regions.web.area.map(n => Math.round(n * 100)), regions.dev, regions.chat.area.map(n => Math.round(n * 100))], [[0, 0, 50, 100], undefined, [50, 0, 50, 100]]);
-  assert.deepEqual([w.current(), w.moved()], ['w1', 0]);
+test('a workspace that is saved is the one that is shown, and nothing moves; a window that has a part of the place of its group goes back to that part (WF-4)', async () => {
+  const w = world({ spaces: [space('w1', WEB, DEV), space('w2', box('mail', rule('Maily')))] }), top = { ...L, height: 480 }, low = { ...L, y: 520, height: 480 };
+  const a = w.open('Webby', 'a', { frame: top }), b = w.open('Webby', 'b', { frame: low }); w.open('Devy', 'x', { frame: R }); w.open('Maily', 'm', { frame: F(300) });
+  await w.start(); await w.wait(1500);
+  const { regions, parts } = await w.keeper.present(w.spaces[0], w.windows); assert.deepEqual([regions, ['a', 'b', 'x'].map(t => parts.get(w.of(t).id))], [{ web: at('lap', ...LEFT), dev: at('lap', ...RIGHT) }, [[0, 0, 100, 50], [0, 50, 100, 50], undefined]]);
+  await w.keeper.adopt(w.spaces[0], regions); assert.deepEqual([w.current(), w.moved(), w.hid()], ['w1', 0, []]);
+  for (const o of [a, b]) w.recog.place(o, 'w1', { container: 'web', by: 'rule', at: w.clock, area: parts.get(o.id) });
+  await w.go('w2'); a.frame = F(10); b.frame = F(20); await w.go('w1'); assert.deepEqual([a.frame, b.frame], [top, low]);
+});
+test('nobody has laid it out here yet: nothing moves; once the user has agreed to it, its windows go to the places that are suggested', async () => {
+  const w = world({ spaces: [space('w1', { ...WEB, priority: 'main' }, DEV)] }); w.open('Devy', 'x', { frame: F(300) }); w.open('Webby', 'Docs', { frame: F(100) }); await w.start(); await w.wait(1500);
+  await w.go('w1'); assert.deepEqual([w.moved(), w.of('Docs').frame], [0, F(100)]);
+  w.laid.add('w1'); assert.ok((await w.go('w1')).suggested); assert.deepEqual([w.of('Docs').frame, w.of('x').frame], [{ x: 0, y: 40, width: 1000, height: 960 }, { x: 1000, y: 40, width: 500, height: 960 }]);
+});
+test('a workspace that is opened bit by bit is undone as a whole (R12, add. 14.7)', async () => {
+  const w = await two({ spaces: BOTH }); await w.quit('Webby'); const before = w.windows.map(o => [o.title, o.frame, o.parked]);
+  const job = w.keeper.join(); await w.go('w1'); const late = w.open('Webby', 'Docs', { frame: F(5) }); await w.wait(1500); await w.keeper.bring('web', [late.id], w.windows, w.spaces[0]); job.done();
+  assert.deepEqual([w.of('x.ts').frame, late.frame, w.hid()], [R, L, ['inbox', 'todo']]);
+  await w.keeper.undo(w.windows); assert.deepEqual([w.windows.filter(o => o !== late).map(o => [o.title, o.frame, o.parked]), near(late.frame, F(5)), w.current()], [before, true, null]);
+});
+test('while the user drags a window nothing else moves (R12)', async () => {
+  const w = await two({ spaces: BOTH }); await w.go('w1'); await w.wait(1500); await w.quit('Webby'); w.dragging = true; const docs = w.open('Webby', 'Docs', { frame: F(5) }); await w.wait(3000); assert.deepEqual(docs.frame, F(5));
+  w.dragging = false; await w.wait(1000); assert.deepEqual(docs.frame, L);
 });

@@ -57,7 +57,8 @@ function draw(): void {
   }));
   if (v.mode === 'starting' || !v.groups.length) list.replaceChildren(el('p', { class: 'empty' }, tr(v.mode === 'starting' ? 'side.starting' : 'side.empty')));
   list.scrollTop = at;
-  foot.replaceChildren(...(v.missing ? [el('span', { class: 'note' }, tr('side.missing', { n: v.missing })), button(tr('side.all'), 'all', () => tell({ type: 'range', range: 'all' }), 'plain')] : v.first ? [el('span', { class: 'note' }, tr('side.first'))] : []));
+  const drag = v.group === 'use' && v.groups.some(g => g.kind === 'rest') && !v.missing && !v.first;
+  foot.replaceChildren(...(v.missing ? [el('span', { class: 'note' }, tr('side.missing', { n: v.missing })), button(tr('side.all'), 'all', () => tell({ type: 'range', range: 'all' }), 'plain')] : v.first ? [el('span', { class: 'note' }, tr('side.first'))] : drag ? [el('span', { class: 'note' }, tr('side.drag'))] : []), ...(v.save ? [button(tr('side.save'), 'save', () => tell({ type: 'save' }), v.workspaces.length ? 'save' : 'primary save')] : []));
   if (menu?.row && !v.groups.some(g => g.rows.some(r => r.id === menu!.row))) shut();
   mark();
 }

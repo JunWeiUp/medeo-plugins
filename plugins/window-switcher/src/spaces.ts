@@ -1,0 +1,95 @@
+// Workspaces at work: going to one, back to all windows, and what the user changes about where windows belong. Which windows move and
+// hide is decided in src/keeper.ts, which app is opened for one that is missing in src/launch.ts; this puts it into order and says what
+// became of it.
+import type { Recognizer } from './data/bindings.ts';
+import type { Assigned } from './data/workspaces.ts';
+import * as ws from './data/workspaces.ts';
+import type { Shared, Workspace } from './data/types.ts';
+import type { Hiding, Keeper } from './keeper.ts';
+import type { Keeping } from './keeping.ts';
+import { known, type Native, type Window, type Windows } from './native.ts';
+import type { Row } from './rows.ts';
+import type { Switching } from './switching.ts';
+import type { Said } from './toast.ts';
+
+export interface Ports {
+  kept: Keeping; windows(): Recognizer; keep(): Keeper; switching: Switching; native: Pick<Native, 'activate'>;
+  read(): Promise<Windows>; changed(): void; inUse(): Window | undefined; hiding(): Hiding;
+  assigned(list: readonly Window[], workspace: Pick<Workspace, 'id' | 'containers'>): Map<string, Assigned>;
+  /** What "by use" groups by now. */
+  used(): Workspace | undefined;
+  tr(key: string, values?: Record<string, string | number>): string;
+  say(said: Said): void;
+  change(make: (shared: Shared) => Partial<Shared>): Promise<unknown>;
+  told(what: string): boolean; tell(what: string): void;
+  /** The sidebar and the panel make way. */
+  leave(): void;
+  draw(): void; refresh(): Promise<void>; look(ms: number): void;
+  now(): number;
+  failed(what: string): (error: unknown) => void;
+}
+export const nameOf = (row: Pick<Row, 'name' | 'title'>) => [row.name, row.title].filter(Boolean).join(' ');
+
+export function spaces(ports: Ports) {
+  const { kept, switching, tr } = ports, ids = () => kept.shared.workspaces;
+  const undoing = () => ({ id: 'undo', label: tr('moved.undo'), run: () => undo() });
+  /** Windows were moved: how many, and how to have it back (R12). */
+  function tellMoved(moved: number): void { if (moved) ports.say({ text: tr('moved.toast', { n: moved }), actions: [undoing(), { id: 'pause', label: tr('moved.pause'), run: () => kept.set({ reposition: false }) }] }); }
+  async function undo(): Promise<void> {
+    const { windows: list } = await ports.read(), { focus } = await ports.keep().undo(list);
+    ports.changed();
+    if (focus && ports.inUse()?.id !== focus) await ports.native.activate(focus).catch(ports.failed('undo'));
+    await ports.refresh();
+  }
+  /** To the front with a workspace, everything else out of sight. `focus`: the window it was asked for. */
+  async function show(id: string, focus?: string): Promise<void> {
+    const turn = switching.moved(), keep = ports.keep();
+    ports.leave();
+    const { state, windows: list } = await ports.read(), space = ws.find(ids(), id);
+    if (state !== 'ready' || !space) return;
+    try {
+      const done = keep.on() ? await keep.show(space, list, ports.hiding(), { ...(focus ? { focus } : {}), wanted: () => switching.course() === turn }) : undefined;
+      const go = done ? [done.focus!] : ws.forward([...list], space.containers, ports.assigned(list, space));
+      if (!keep.on()) await kept.put('now', { workspace: space.id, last: space.id, definition: space });
+      ports.changed();
+      if (!go) { ports.say({ text: tr('workspace.empty', { name: space.name }) }); return; }
+      if (switching.course() === turn) for (const id of go) await ports.native.activate(id);
+      if (done?.hid && !ports.told('hidden')) { ports.say({ text: tr('workspace.hidden') }); ports.tell('hidden'); }
+      else if (done?.stubborn.length) ports.say({ text: tr('workspace.stubborn', { app: done.stubborn.join(', ') }) });
+      else if (done?.moved) ports.say({ text: tr('moved.toast', { n: done.moved }), actions: [undoing()] });
+    } catch (error) { ports.failed('workspace')(error); if (!known(error, 'superseded')) ports.say({ text: tr(known(error, 'os_permission_denied') ? 'error.os_permission_denied' : 'workspace.failed') }); }
+    await ports.refresh();
+  }
+  /** No workspace: every window that was hidden is back where it was. */
+  async function all(): Promise<void> {
+    switching.moved(); ports.leave();
+    const { state, windows: list } = await ports.read();
+    if (state !== 'ready') return;
+    await ports.keep().showAll(list); ports.changed();
+    await ports.refresh();
+  }
+  /** A workspace is changed here: that counts at once, unlike what another device does (R14). */
+  async function edit(id: string, make: (all: Workspace[]) => Workspace[]): Promise<void> {
+    await ports.change(shared => ({ workspaces: make(shared.workspaces) }));
+    const next = ws.find(ids(), id);
+    if (next && kept.now.workspace === id) await kept.put('now', { ...kept.now, definition: next });
+    ports.draw();
+  }
+  /** Dragged into another container: it belongs there from now on, before any rule (R3, B20). What tells it from others stays here; only
+   * a window with a project, document or account of its own is one that other devices can know (Q9). */
+  async function assign(row: Row, container: string): Promise<void> {
+    const space = ports.used(), box = space?.containers.find(c => c.id === container);
+    if (!space || !box || !row.window) return;
+    const windows = ports.windows(), w = row.window, b = windows.ensure(w), was = b.places[space.id], before = ids();
+    // What tells it from others is found out now: its app may quit next.
+    ports.look(0);
+    windows.place(w, space.id, { container, by: 'hand', at: ports.now() });
+    await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, b.qualifier ? container : null));
+    const list = (await ports.read()).windows, keep = ports.keep();
+    if (kept.now.workspace === space.id && kept.here.reposition && keep.on()) { await keep.bring(container, [w.id], list, space).catch(ports.failed('bring')); ports.changed(); }
+    ports.say({ text: tr('assigned.toast', { window: nameOf(row), name: box.name }), actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { windows.place(w, space.id, was); await edit(space.id, all => all.map(o => o.id === space.id ? before.find(p => p.id === o.id) ?? o : o)); } }] });
+    ports.draw();
+  }
+  return { show, all, undo, edit, assign, tellMoved };
+}
+export type Spaces = ReturnType<typeof spaces>;

@@ -5,6 +5,8 @@ export const NOBODY: Windows = { state: 'starting', revision: 0, windows: [] };
 /** Badges are read by Medeo for ten seconds after they were asked for. */
 const BADGES_MS = 8000;
 export function desk(native: Native, able: () => Able, now: () => number) {
+  /** The window in use was somewhere else a moment ago: the user is moving it. */
+  let moving = 0;
   let windows: Promise<Windows> | undefined, apps: Promise<App[]> | undefined, screens: Promise<ManagedScreen[]> | undefined, last: Windows = NOBODY, lastApps: App[] = [], lastScreens: ManagedScreen[] = [], asked = 0;
   const icons = new Map<string, string>();
   /** The answer, or the question still under way: two who ask at once get the same. One that failed is asked again. */
@@ -13,7 +15,10 @@ export function desk(native: Native, able: () => Able, now: () => number) {
     windows(): Promise<Windows> {
       if (windows) return windows;
       const job: Promise<Windows> = windows = once(native.windows(), () => { if (windows === job) windows = undefined; });
-      void job.then(w => { last = w; if (w.state !== 'ready' && windows === job) windows = undefined; }, () => {});
+      void job.then(w => {
+        const front = w.windows.find(o => o.focused), was = front && last.windows.find(o => o.id === front.id);
+        if (was?.focused && (was.frame.x !== front!.frame.x || was.frame.y !== front!.frame.y)) moving = now();
+        last = w; if (w.state !== 'ready' && windows === job) windows = undefined; }, () => {});
       return job;
     },
     /** `badges`: what the icons in the Dock say is about to be shown. */
@@ -34,6 +39,8 @@ export function desk(native: Native, able: () => Able, now: () => number) {
     },
     /** The last answers, for what cannot wait. */
     now: (): { windows: Window[]; state: Windows['state']; apps: App[]; screens: ManagedScreen[] } => ({ windows: last.windows, state: last.state, apps: lastApps, screens: lastScreens }),
+    /** Within the last moments. */
+    dragging: (): boolean => now() - moving < 400,
     windowsChanged(): void { windows = undefined; apps = undefined; },
     screensChanged(): void { screens = undefined; },
     icons: icons as ReadonlyMap<string, string>,

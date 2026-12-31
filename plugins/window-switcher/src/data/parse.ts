@@ -5,7 +5,7 @@ import { isChord, tidyChord } from './chords.ts';
 import { here as freshHere, SIDE } from '../defaults.ts';
 import { isId, isObject, tidy } from '../text.ts';
 import * as targets from './targets.ts';
-import type { AppSetting, AssignmentRule, ContainerLayout, CustomSwitcher, DisplayConfiguration, Displays, Files, Grouping, Here, HoldKey, IgnoreRule, LearnedAbbreviation, LogicalWindow, Now, Place, Qualifier, ScreenRegion, SideSettings, WindowBinding, WindowContainer, Workspace } from './types.ts';
+import { STASH, type AppSetting, type AssignmentRule, type ContainerLayout, type CustomSwitcher, type DisplayConfiguration, type Displays, type Files, type Grouping, type Here, type HoldKey, type IgnoreRule, type LearnedAbbreviation, type LogicalWindow, type Now, type Part, type Qualifier, type ScreenRegion, type SideSettings, type WindowBinding, type WindowContainer, type Workspace } from './types.ts';
 
 export const LIMITS = { name: 40, title: 120, workspaces: 20, trashed: 10, containers: 12, rules: 24, windows: 40, urls: 8, apps: 200, ignore: 100, learned: 200, configurations: 12, switchers: 16, order: 600 } as const;
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
@@ -58,10 +58,11 @@ export function workspace(value: unknown, boxes?: unknown[]): Workspace | undefi
 export function app(value: unknown): AppSetting | undefined {
   if (!isObject(value) || !appId(value.id)) return undefined;
   const texts = (v: unknown, most: number) => { const all = each(v, t => tidy(t, APP_TEXT) || undefined, most); return all.length ? all : undefined; };
-  const names = texts(value.names, APP_NAMES), mac = texts(value.mac, APP_IDS), windows = texts(value.windows, APP_IDS);
+  const names = texts(value.names, APP_NAMES), mac = texts(value.mac, APP_IDS), windows = texts(value.windows, APP_IDS), other = isObject(value.instead) ? value.instead : {};
+  const instead = Object.fromEntries((['mac', 'windows'] as const).flatMap(s => other[s] === '' || (appId(other[s]) && other[s] !== value.id) ? [[s, other[s] as string]] : []));
   return {
     id: value.id, ...(names ? { names } : {}), ...(mac ? { mac } : {}), ...(windows ? { windows } : {}), ...(appId(value.category) ? { category: value.category } : {}),
-    show: value.show !== false, move: value.move !== false, pauseKeys: value.pauseKeys === true,
+    show: value.show !== false, move: value.move !== false, pauseKeys: value.pauseKeys === true, ...(Object.keys(instead).length ? { instead } : {}),
   };
 }
 export const apps = (value: unknown): AppSetting[] => each(value, app, LIMITS.apps, a => a.id);
@@ -104,16 +105,22 @@ export function displays(value: unknown): Displays {
 const isFrame = (f: unknown): f is WindowFrame => isObject(f) && [f.x, f.y, f.width, f.height].every(Number.isFinite);
 const qualifier = (value: unknown): Qualifier | undefined => isObject(value) && (value.kind === 'project' || value.kind === 'document' || value.kind === 'account') && typeof value.text === 'string' && value.text ? { kind: value.kind, text: value.text } : undefined;
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
+const part = (value: unknown): Part | undefined => Array.isArray(value) && value.length === 4 && value.every(percent) && value[2] >= 1 && value[3] >= 1 && value[0] + value[2] <= 100.02 && value[1] + value[3] <= 100.02 ? value as Part : undefined;
 export function binding(value: unknown): WindowBinding | undefined {
   if (!isObject(value) || !isId(value.id) || typeof value.app !== 'string' || typeof value.title !== 'string') return undefined;
   const places: WindowBinding['places'] = {}, print = value.print, q = qualifier(value.qualifier);
+  // Until now every workspace had a stash of its own.
+  let stash = typeof value.stash === 'number' ? value.stash : undefined;
   for (const [workspace, p] of Object.entries(isObject(value.places) ? value.places : {})) {
-    if (isId(workspace) && isObject(p) && (p.container === null || isId(p.container)) && (p.by === 'hand' || p.by === 'learned' || p.by === 'rule')) places[workspace] = { container: p.container, by: p.by, at: number(p.at, 0) } as Place;
+    if (!isId(workspace) || !isObject(p) || (p.container !== null && !isId(p.container)) || (p.by !== 'hand' && p.by !== 'learned' && p.by !== 'rule')) continue;
+    if (p.container === STASH) { stash ??= number(p.at, 0); continue; }
+    const area = part(p.area);
+    places[workspace] = { container: p.container, by: p.by, at: number(p.at, 0), ...(area ? { area } : {}) };
   }
   return {
     id: value.id, app: value.app, title: value.title, ...(q ? { qualifier: q } : {}), ...(text(value.documentKey) ? { documentKey: text(value.documentKey) } : {}), ...(text(value.className) ? { className: text(value.className) } : {}),
     ...(text(value.osWindow) ? { osWindow: text(value.osWindow) } : {}), seen: number(value.seen, 0), places, tells: typeof value.tells === 'string' ? value.tells.replace(/[^dqto]/g, '') : '',
-    ...(typeof value.closed === 'number' ? { closed: value.closed } : {}), ...(isFrame(value.before) ? { before: value.before } : {}), ...(isFrame(value.at) ? { at: value.at } : {}),
+    ...(stash !== undefined ? { stash } : {}), ...(typeof value.closed === 'number' ? { closed: value.closed } : {}), ...(isFrame(value.before) ? { before: value.before } : {}), ...(isFrame(value.at) ? { at: value.at } : {}),
     ...(isObject(print) && [print.app, print.salt, print.title].every(t => typeof t === 'string') ? { print: { app: print.app as string, salt: print.salt as string, title: print.title as string, only: print.only === true } } : {}),
   };
 }
@@ -144,12 +151,12 @@ export function here(value: unknown): Here {
     switchers: each(value.switchers, switcher, LIMITS.switchers, s => s.id),
     sides: Object.fromEntries(Object.entries(isObject(value.sides) ? value.sides : {}).slice(-24).map(([key, s]) => [key, side(s)])),
     order: { apps: ids(order.apps, appId), app: ids(order.app, (v): v is string => isId(v)), use: ids(order.use, (v): v is string => isId(v)), none: ids(order.none, (v): v is string => isId(v)) },
-    told: each(value.told, t => typeof t === 'string' && t.length < 40 ? t : undefined, 40, t => t),
+    told: each(value.told, t => typeof t === 'string' && t.length < 40 ? t : undefined, 40, t => t), laid: each(value.laid, id => isId(id) ? id : undefined, 40, id => id),
   };
 }
 export function now(value: unknown): Now {
   if (!isObject(value)) return { workspace: null };
-  const definition = workspace(value.definition), shown = isId(value.workspace) ? value.workspace : null;
-  return { workspace: shown, ...(isId(value.last) ? { last: value.last } : {}), ...(definition && definition.id === shown ? { definition } : {}) };
+  const definition = workspace(value.definition), shown = isId(value.workspace) ? value.workspace : null, hidden = each(value.hidden, id => isId(id) ? id : undefined, 400, id => id);
+  return { workspace: shown, ...(isId(value.last) ? { last: value.last } : {}), ...(definition && definition.id === shown ? { definition } : {}), ...(hidden.length ? { hidden } : {}) };
 }
 export const files = (value: unknown): Files => Object.fromEntries(Object.entries(isObject(value) ? value : {}).flatMap(([id, entries]) => { const good = each(entries, targets.target, targets.MOST, t => t.id); return isId(id) && good.length ? [[id, good]] : []; }));

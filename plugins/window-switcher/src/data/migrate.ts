@@ -9,14 +9,14 @@ import { PACKAGED, book as bookOf, identify, listed, ownId, settingOf, setApp, t
 import { isChord, tidyChord } from './chords.ts';
 import * as displays from './displays.ts';
 import type { Old, OldContainer } from './legacy.ts';
-import { STASH, type AppSetting, type Displays, type Files, type Here, type LearnedAbbreviation, type Now, type ScreenRegion, type Shared, type State, type System, type WindowBinding, type WindowContainer, type Workspace } from './types.ts';
+import { type AppSetting, type Displays, type Files, type Here, type LearnedAbbreviation, type Now, type ScreenRegion, type Shared, type State, type System, type WindowBinding, type WindowContainer, type Workspace } from './types.ts';
 
 export interface Context {
   now: number; system: System; screens: readonly ManagedScreen[]; catalog?: Catalog;
   /** `工作区 3`, and what a set of so many displays is called. */
   name(n: number): string; displays(count: number): string;
 }
-export interface Made { shared: Shared; displays: Displays; here: Pick<Here, 'reposition'>; now: Now; bindings: WindowBinding[]; files: Files; state: State }
+export interface Made { shared: Shared; displays: Displays; here: Pick<Here, 'reposition' | 'laid'>; now: Now; bindings: WindowBinding[]; files: Files; state: State }
 const idOf = (...parts: string[]) => digest(parts.join('\0'));
 /** The workspace of the containers no workspace had. */
 export const REST = 'rest';
@@ -77,6 +77,8 @@ export function convert(old: Old, { now, system, screens, catalog = PACKAGED, na
       const at: ScreenRegion | null | undefined = r === null ? null : displays.packed(r, l.displays);
       if (at !== undefined) layouts[to.workspace] = { ...layouts[to.workspace], [to.container]: at };
     }
+    // A container without a place had none: its windows stayed where they were, and still do.
+    for (const w of workspaces) if (layouts[w.id]) layouts[w.id] = { ...Object.fromEntries(w.containers.map(c => [c.id, null])), ...layouts[w.id] };
     places = { configurations: [...places.configurations, { id, name: named(l.displays.length), used: l.used, displays: [], layouts }], screens: { ...places.screens, [id]: l.displays } };
   }
   // Those that are there now learn where they are; the others do when they come back.
@@ -85,17 +87,17 @@ export function convert(old: Old, { now, system, screens, catalog = PACKAGED, na
   // -------------------------------------------------------------- windows: their titles come when they are seen again
   const bindings: WindowBinding[] = old.marks.map(m => {
     const known = book.of({ keys: [m.app] }), at = m.seen, placed: WindowBinding['places'] = {};
-    if (m.pin === null || m.pin === STASH) for (const w of workspaces) placed[w.id] = { container: m.pin, by: 'hand', at };
+    if (m.pin === null) for (const w of workspaces) placed[w.id] = { container: null, by: 'hand', at };
     else if (m.pin !== undefined) for (const to of copies.get(m.pin) ?? []) placed[to.workspace] = { container: to.container, by: 'hand', at };
     return {
-      id: idOf('window', m.id), app: book.app(known) ? known : '', title: '', ...(m.doc ? { documentKey: m.doc } : {}), seen: at, places: placed, tells: `${m.doc ? 'd' : ''}${m.title ? 't' : ''}${m.only ? 'o' : ''}`,
+      id: idOf('window', m.id), app: book.app(known) ? known : '', title: '', ...(m.doc ? { documentKey: m.doc } : {}), seen: at, places: placed, ...(m.pin === 'stash' ? { stash: at } : {}), tells: `${m.doc ? 'd' : ''}${m.title ? 't' : ''}${m.only ? 'o' : ''}`,
       ...(m.open ? {} : { closed: m.closed ?? m.seen }), ...(m.before ? { before: m.before } : {}), ...(m.at ? { at: m.at } : {}), print: { app: m.app, salt: old.salt, title: m.title, only: m.only },
     };
   });
   const letters = old.choices.filter(c => [...c.text].length <= LEARN_LETTERS), learned: LearnedAbbreviation[] = letters.map((c, i) => ({ text: c.text, app: book.of({ keys: [c.app] }), at: now - i }));
   const shown = workspaces.find(w => w.id === idOf('workspace', old.current ?? ''));
   return {
-    shared: { workspaces, apps: settings, ignore: [], learned }, displays: places, bindings, here: { reposition: !old.paused },
+    shared: { workspaces, apps: settings, ignore: [], learned }, displays: places, bindings, here: { reposition: !old.paused, laid: [...new Set(places.configurations.flatMap(c => Object.keys(c.layouts)))] },
     now: shown ? { workspace: shown.id, last: shown.id, definition: shown } : { workspace: null },
     files: Object.fromEntries(Object.entries(old.files).flatMap(([id, list]) => (copies.get(id) ?? []).map(to => [to.container, list]))),
     state: {

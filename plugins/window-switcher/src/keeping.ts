@@ -14,7 +14,9 @@ export interface Ports { store: Store; after(ms: number, run: () => void): () =>
 
 export function keeping(ports: Ports) {
   const values: Values = { shared: EMPTY, displays: displays.NONE, here: freshHere(), now: { workspace: null }, files: {} };
-  let device: Device | undefined, state: State | undefined, work: Promise<unknown> = Promise.resolve(), waiting: (() => void) | undefined, late: Here | undefined;
+  let device: Device | undefined, state: State | undefined, work: Promise<unknown> = Promise.resolve(), waiting: (() => void) | undefined;
+  const late = new Set<'here' | 'now'>();
+  function settle(): void { waiting = undefined; for (const name of late) { const next = values[name]; work = work.then(() => write(name, next)).catch(ports.failed); } late.clear(); }
   const listeners = new Set<(name: Name) => void>();
   const tell = (name: Name) => { for (const l of [...listeners]) l(name); };
   const write = async (name: Name, next: Values[Name]): Promise<void> => {
@@ -28,7 +30,7 @@ export function keeping(ports: Ports) {
     const before = values[name];
     if (next === before) return Promise.resolve();
     values[name] = next; tell(name);
-    if (name === 'here') { waiting?.(); waiting = undefined; late = undefined; }
+    if (name === 'here' || name === 'now') late.delete(name);
     const job = work.then(() => write(name, next)).catch(error => {
       // Not when somebody has changed it since: that is written next.
       if (values[name] === next) { values[name] = before; tell(name); }
@@ -46,12 +48,12 @@ export function keeping(ports: Ports) {
     change: (make: (shared: Shared) => Partial<Shared>): Promise<void> => put('shared', { ...values.shared, ...make(values.shared) }),
     set: (more: Partial<Here>): Promise<void> => put('here', { ...values.here, ...more }),
     /** The same, but written down only after a while: it may change again at once. */
-    drift(more: Partial<Here>): void {
-      values.here = { ...values.here, ...more }; late = values.here; tell('here');
-      waiting ??= ports.after(LATER_MS, () => { waiting = undefined; const next = late; late = undefined; if (next && next === values.here) work = work.then(() => ports.store.saveHere(next)).catch(ports.failed); });
+    drift<K extends 'here' | 'now'>(name: K, more: Partial<Values[K]>): void {
+      values[name] = { ...values[name], ...more }; late.add(name); tell(name);
+      waiting ??= ports.after(LATER_MS, settle);
     },
     /** What has time is written now: the plugin is about to end, or a test wants to see it. */
-    flush(): Promise<unknown> { if (waiting) { waiting(); waiting = undefined; const next = late; late = undefined; if (next) work = work.then(() => ports.store.saveHere(next)).catch(ports.failed); } return work; },
+    flush(): Promise<unknown> { waiting?.(); settle(); return work; },
     onChange(listener: (name: Name) => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
 }

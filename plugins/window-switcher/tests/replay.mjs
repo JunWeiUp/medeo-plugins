@@ -6,7 +6,6 @@
 import { recognizer } from '../src/data/bindings.ts';
 import { BUILT_IN as book } from '../src/data/catalog.ts';
 import * as displays from '../src/data/displays.ts';
-import { STASH } from '../src/data/types.ts';
 import * as ws from '../src/data/workspaces.ts';
 import { keeper } from '../src/keeper.ts';
 import { roleOf } from '../src/rows.ts';
@@ -15,15 +14,15 @@ const LEFT = [0, 0, 0.5, 1], RIGHT = [0.5, 0, 0.5, 1];
 export const isAside = w => roleOf(w, book) === 'ignore';
 export async function replay({ events, setup }) {
   let clock = 0, windows = [], screens = [], due, made = 0, config, known, keep;
-  const rows = new Map(), ours = new Map(), disk = { bindings: [], displays: displays.NONE }, acts = [], times = [];
+  const rows = new Map(), ours = new Map(), disk = { bindings: [], displays: displays.NONE, hidden: [] }, acts = [], times = [];
   const tell = (what, ids) => { if (ids.length) acts.push([clock, what, ids.join(' ')]); };
   const now = id => ({ ...rows.get(id), parked: false, role: 'standard', document_key: '', ...rows.get(id), ...ours.get(id) });
   const change = (id, more) => ours.set(id, { ...ours.get(id), ...more }), later = ms => { due = Math.min(due ?? Infinity, clock + ms); };
   const containers = () => config?.spaces.flatMap(s => s.containers) ?? [];
   function start() {
-    known = recognizer({ now: () => clock, id: () => `m${++made}`, system: 'mac', book: () => book, print: async text => text, workspace: () => disk.now?.id ?? config.spaces[0].id, rule: w => ws.byRule(w, disk.now ?? config.spaces[0], book)?.id ?? null, exists: id => id === STASH || containers().some(c => c.id === id), later, changed: () => {} }, structuredClone(disk.bindings));
+    known = recognizer({ now: () => clock, id: () => `m${++made}`, system: 'mac', book: () => book, print: async text => text, workspace: () => disk.now?.id ?? config.spaces[0].id, rule: w => ws.byRule(w, disk.now ?? config.spaces[0], book)?.id ?? null, exists: id => containers().some(c => c.id === id), later, changed: () => {} }, structuredClone(disk.bindings));
     keep = keeper({
-      now: () => clock, screens: async () => screens, windows: known, workspace: () => disk.now, setWorkspace: async s => { disk.now = structuredClone(s); }, assigned: (list, s) => ws.assign(list, s, { book, binding: id => known.of(id), unsure: known.unsure }),
+      now: () => clock, pause: async () => {}, laid: () => false, hidden: () => disk.hidden, setHidden: ids => { disk.hidden = ids; }, hiding: () => 'auto', dragging: () => false, screens: async () => screens, windows: known, workspace: () => disk.now, setWorkspace: async s => { disk.now = structuredClone(s); }, assigned: (list, s) => ws.assign(list, s, { book, binding: id => known.of(id), unsure: known.unsure }),
       displays: () => disk.displays, setDisplays: async next => { disk.displays = structuredClone(next); }, nameOf: String, reserve: () => new Map(), repositions: () => true, leave: w => !!book.traits(w.application_id).leave, aside: isAside, traits: w => book.traits(w.application_id), later, flush: async () => { disk.bindings = known.stored(); },
       place: async items => { tell('place', items.map(i => i.id)); return items.map(({ id, ...frame }) => { change(id, { frame }); return { id, frame, resized: true }; }); },
       hide: async ids => { tell('hide', ids); for (const id of ids) change(id, { parked: true, hidden: true }); return ids.map(id => ({ id, by: 'application' })); },

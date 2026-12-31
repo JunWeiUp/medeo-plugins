@@ -15,8 +15,10 @@ export interface Scene {
   placed: ReadonlyMap<string, Assigned>;
   /** The containers of the workspace, and among them the main ones. */
   containers: ReadonlySet<string>; main: ReadonlySet<string>;
-  /** Where the windows of a container go. */
-  frames: ReadonlyMap<string, WindowFrame>;
+  /** Where this window of that container goes. */
+  goal(window: Window, container: string): WindowFrame | undefined;
+  /** Stays in view, whatever it belongs to: the user is in it. */
+  keep?: string;
   /** Neither moved nor hidden: the user, or the catalog, says so for its app. */
   leave(window: Window): boolean;
   /** Not a window to work in: a small one over everything, or a panel. */
@@ -29,17 +31,17 @@ export interface Scene {
 export const moves = (windows: readonly Window[], to: (w: Window) => WindowFrame | undefined, loose: (w: Window) => number | undefined = () => undefined): Move[] =>
   windows.flatMap(w => { const goal = to(w); return goal && !close(w.frame, goal, loose(w)) ? [{ id: w.id, from: w.frame, to: goal }] : []; });
 /** Undefined where no window of the workspace is open. */
-export function plan({ windows, placed, containers, main, frames, leave, aside, loose, unsure }: Scene): Plan | undefined {
+export function plan({ windows, placed, containers, main, goal, keep, leave, aside, loose, unsure }: Scene): Plan | undefined {
   const boxOf = (w: Window) => placed.get(w.id)?.container ?? '', mine = windows.filter(w => containers.has(boxOf(w)) && !aside(w));
   if (!mine.length) return undefined;
   const awake = mine.filter(w => !asleep(w)), front = awake.filter(w => !placed.get(w.id)!.behind);
   const focus = [front.filter(w => main.has(boxOf(w))), front, awake, mine].find(list => list.length)![0];
-  const alone = windows.filter(w => !containers.has(boxOf(w)) && (HIDE_UNASSIGNED || placed.get(w.id)?.container !== null) && !asleep(w) && !w.parked && !w.fullscreen && !leave(w) && !aside(w) && !w.limits?.includes('hide'));
+  const alone = windows.filter(w => w.id !== keep && !containers.has(boxOf(w)) && (HIDE_UNASSIGNED || placed.get(w.id)?.container !== null) && !asleep(w) && !w.parked && !w.fullscreen && !leave(w) && !aside(w) && !w.limits?.includes('hide'));
   // A dialog goes with its app: by itself it would be a loose end, and without it the app would not go as a whole.
   const stays = new Set(windows.filter(w => !asleep(w) && !w.parked && w.role !== 'dialog' && !alone.includes(w)).map(w => w.application_id));
   for (const w of mine) if (!asleep(w)) stays.add(w.application_id);
   return {
-    place: moves(awake.filter(w => !w.fullscreen && w.role !== 'dialog' && !leave(w) && !w.limits?.includes('move') && !unsure.has(w.id)), w => frames.get(boxOf(w)), loose),
+    place: moves(awake.filter(w => !w.fullscreen && w.role !== 'dialog' && !leave(w) && !w.limits?.includes('move') && !unsure.has(w.id)), w => goal(w, boxOf(w)), loose),
     show: mine.filter(w => w.parked).map(w => w.id),
     hide: alone.filter(w => w.role !== 'dialog' || !stays.has(w.application_id)).map(w => w.id),
     focus: focus.id,

@@ -55,7 +55,7 @@ test('windows put somewhere by hand: in every workspace that has the container, 
   const kept = await memory(await old('workspaces')).migrate(), [write, cut, rest] = kept.shared.workspaces, of = app => kept.bindings.filter(b => b.print.app === app).map(b => b.places);
   assert.equal(kept.bindings.length, 8);
   assert.deepEqual(of('com.anthropic.claudefordesktop').map(p => Object.keys(p)), [[write.id]]);
-  assert.deepEqual(of('com.acme.notes').map(p => Object.values(p).map(x => x.container)), [['stash', 'stash', 'stash']]);
+  assert.deepEqual([of('com.acme.notes'), kept.bindings.filter(b => b.stash !== undefined).map(b => b.print.app)], [[{}], ['com.acme.notes']], 'there is one stash, whatever is shown');
   assert.ok(of('com.google.chrome').some(p => [write, cut, rest].every(w => p[w.id]?.container === null)), 'the one that was taken out');
   assert.ok(of('com.microsoft.vscode').some(p => p[write.id]?.container === boxOf(kept, '写方案', '写').id && p[cut.id]?.container === boxOf(kept, '剪视频', '写').id));
   assert.ok(kept.bindings.every(b => b.title === ''), '0.3.0 had no titles');

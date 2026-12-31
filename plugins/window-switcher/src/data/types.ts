@@ -53,6 +53,9 @@ export interface AppSetting {
   names?: string[]; mac?: string[]; windows?: string[]; category?: string;
   /** On the lists; moved and hidden with workspaces; the shortcuts go to it and the system while it is in front. */
   show: boolean; move: boolean; pauseKeys: boolean;
+  /** What is used in its place on that system, by its id, because it is not to be had there: the user has chosen it once (B30).
+   * Empty: nothing is, and nobody asks again. */
+  instead?: Partial<Record<System, string>>;
 }
 /** "These letters mean this window": learned when the user chose one that was not the first. */
 export interface LearnedAbbreviation { text: string; app: string; /** Of a `WindowBinding`. */ window?: string; at: number }
@@ -82,7 +85,16 @@ export interface Displays { configurations: DisplayConfiguration[]; screens: Rec
 export interface Qualifier { kind: 'project' | 'document' | 'account'; text: string }
 /** Who said that a window belongs somewhere, the strongest first (R3). */
 export type By = 'hand' | 'learned' | 'rule';
-export interface Place { /** A container, `STASH`, or `null`: in none. */ container: string | null; by: By; at: number }
+/** Left, top, width and height in per cent of the place its container has. */
+export type Part = [left: number, top: number, width: number, height: number];
+export interface Place {
+  /** A container, or `null`: in none. */
+  container: string | null;
+  /** `rule`: only remembered, for whoever wants to know what was in there. Where the window goes the rules say anew each time. */
+  by: By; at: number;
+  /** Two windows of one container that lay above each other do so again. Missing for one that takes all of the place. */
+  area?: Part;
+}
 export interface WindowBinding {
   /** The same as the `LogicalWindow` it stands for, where there is one. */
   id: string;
@@ -95,6 +107,8 @@ export interface WindowBinding {
   seen: number;
   /** By workspace: so it is never in two containers of one (R2). */
   places: Record<string, Place>;
+  /** When the user set it aside (B26). There is one stash, whatever workspace is shown. */
+  stash?: number;
   /** What told it from the others of its app when it was last seen: `d`ocument, `q`ualifier, `t`itle, `o`nly window. */
   tells: string;
   /** Closed while its app ran on. Without it, it was there when it was last seen. */
@@ -134,12 +148,17 @@ export interface Here {
   order: { apps: string[] } & Record<Grouping, string[]>;
   /** What was said once and is not said again. */
   told: string[];
+  /** Workspaces that were saved on this computer, or whose layout the user has agreed to here. Where nothing else is known
+   * of one, its containers get the places that are suggested; any other is not moved about (R14). */
+  laid: string[];
 }
 export interface Now {
   /** The workspace that is shown, and the one before it when none is. */
   workspace: string | null; last?: string;
   /** How it was when it was shown. What another device changes counts from the next time on (R14). */
   definition?: Workspace;
+  /** Windows, by their bindings, that Medeo keeps out of sight. They are all there again when it ends, and hidden again when it is back (B32). */
+  hidden?: string[];
 }
 export interface Target { id: string; kind: 'file' | 'folder'; name: string }
 /** By container. Medeo keeps the paths and gives ids for them that are good here only. */
@@ -158,5 +177,5 @@ export interface State {
   prints?: { salt: string; titles: Record<string, string> };
 }
 
-/** Windows the user put aside for later. It takes nothing by itself. */
+/** Where windows are that the user put aside for later, or that a full container has no room for. */
 export const STASH = 'stash';

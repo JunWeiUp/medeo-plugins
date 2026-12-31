@@ -36,7 +36,7 @@ fake.onOpen = (w, fresh) => {
   let f = frames.get(w.id);
   if (!f) { f = document.createElement('iframe'); f.name = w.id; f.src = `/${w.entry}`; frames.set(w.id, f); document.body.append(f); }
   if (w.id === 'home') titled = !w.panel;
-  fake.onBounds(w); f.style.display = 'block'; f.style.zIndex = { toast: 9, home: 5 }[w.id] ?? (w.id.startsWith('panel') ? 7 : 6);
+  fake.onBounds(w); f.style.display = 'block'; f.style.zIndex = { toast: 9, home: 5, sheet: 8 }[w.id] ?? (w.id.startsWith('panel') ? 7 : 6);
   // A window as the system draws it: with a title bar, and a shadow of its own.
   if (w.id === 'home') { f.style.borderRadius = w.panel ? '0' : '0 0 10px 10px'; f.style.boxShadow = w.panel ? 'none' : '0 12px 40px rgba(0,0,0,.35)'; bar.style.display = w.panel ? 'none' : 'flex'; bar.textContent = w.title; }
   if (w.focusable !== false && !fresh) f.contentWindow.focus();
@@ -61,5 +61,5 @@ globalThis.command = (id, args) => commands.get(id)(args);
 drawDesk();
 const { activate } = await import('../worker.ts');
 await activate(context);
-await scene.then?.({ fake, command: globalThis.command });
+await scene.then?.({ fake, command: globalThis.command, win, W, H });
 document.documentElement.dataset.ready = '1';

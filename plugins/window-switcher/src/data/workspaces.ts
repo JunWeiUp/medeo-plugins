@@ -9,18 +9,18 @@ import { STASH, type AssignmentRule, type By, type LogicalWindow, type Overflow,
 // ---------------------------------------------------------------- which window goes where
 type Known = Pick<DesktopWindow, 'id' | 'title' | 'application' | 'application_id'>;
 /** The rule fits. With both an app or a kind of app and a title, both have to. */
-export function takes(rule: AssignmentRule, window: Known, book: Book): boolean {
-  const app = book.ofWindow(window);
-  return (rule.app ? rule.app === app : !!rule.category && rule.category === book.category(app)) && (!rule.title || fold(window.title).includes(fold(rule.title)));
+export function takes(rule: AssignmentRule, { app, title }: { app: string; title: string }, book: Book): boolean {
+  return (rule.app ? rule.app === app || book.instead(rule.app) === app : !!rule.category && rule.category === book.category(app)) && (!rule.title || fold(title).includes(fold(rule.title)));
 }
 /** A longer title says more than a shorter one or none, the app itself more than its kind. */
 const weight = (rule: AssignmentRule) => fold(rule.title ?? '').length * 2 + (rule.app ? 1 : 0);
-/** The container whose rule says most about this window; between equals the first. */
-export function byRule(window: Known, workspace: Pick<Workspace, 'containers'>, book: Book): WindowContainer | undefined {
+/** The container whose rule says most about a window of this app with this title; between equals the first. */
+export function ruleFor(of: { app: string; title: string }, workspace: Pick<Workspace, 'containers'>, book: Book): WindowContainer | undefined {
   let best: WindowContainer | undefined, most = -1;
-  for (const c of workspace.containers) for (const rule of c.rules) if (weight(rule) > most && takes(rule, window, book)) { best = c; most = weight(rule); }
+  for (const c of workspace.containers) for (const rule of c.rules) if (weight(rule) > most && takes(rule, of, book)) { best = c; most = weight(rule); }
   return best;
 }
+export const byRule = (window: Known, workspace: Pick<Workspace, 'containers'>, book: Book) => ruleFor({ app: book.ofWindow(window), title: window.title }, workspace, book);
 
 export interface Assigned {
   /** A container of the workspace, `STASH`, or `null`: unassigned. */
@@ -41,7 +41,8 @@ export function assign(windows: readonly Known[], workspace: Pick<Workspace, 'id
   for (const w of windows) {
     const known = binding(w.id), place = known?.places[id];
     if (known) here.add(known.id);
-    if (place && (place.container === null || place.container === STASH || there.has(place.container))) { out.set(w.id, { container: place.container, by: place.by }); when.set(w.id, place.at); }
+    if (known?.stash !== undefined) out.set(w.id, { container: STASH, by: 'hand' });
+    else if (place && place.by !== 'rule' && (place.container === null || there.has(place.container))) { out.set(w.id, { container: place.container, by: place.by }); when.set(w.id, place.at); }
     else if (known && owner.has(known.id)) { out.set(w.id, { container: owner.get(known.id)!, by: 'hand' }); when.set(w.id, 0); }
     else if (unsure.has(w.id)) out.set(w.id, { container: null });
     else strange.push(w);

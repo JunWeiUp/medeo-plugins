@@ -9,6 +9,7 @@ import { LIMITS } from './data/parse.ts';
 import { COLLECTION } from './data/records.ts';
 import { newDevice, store as storeOf } from './data/store.ts';
 import { syncer } from './data/syncer.ts';
+import { usage as usageOf } from './data/snapshot.ts';
 import { STASH, type Device, type Here, type Now, type SideSettings, type System, type Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
 import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, WITHOUT_FN } from './defaults.ts';
@@ -21,14 +22,17 @@ import { keeper as keeperOf, type Hiding } from './keeper.ts';
 import { keeping } from './keeping.ts';
 import { keyboard as keyboardOf, spaceKeys } from './keyboard.ts';
 import { canLearn, letters, meant, teach } from './learned.ts';
-import type { Chip, Deed, FromHome, FromPanel, FromSide, FromToast, PanelKind, SideView, ToAll } from './messages.ts';
+import type { Chip, Deed, FromHome, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, ToAll } from './messages.ts';
 import { ableTo, code, downloaded, known, native, oldRecords, type Able, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
 import { bareOf, isIgnored, roleOf, rowsOf, type Row, type Sources } from './rows.ts';
+import { saving as savingOf } from './saving.ts';
 import { named, settings as settingsOf } from './settings.ts';
+import { sheets } from './sheet.ts';
 import { sidebars, type Why } from './side.ts';
 import { follow, followApps, groupsOf, inRange, keyOf, lasting, moved, numbersOf, type Group } from './sidebar.ts';
+import { nameOf, spaces as spacesOf } from './spaces.ts';
 import { switching as switchingOf } from './switching.ts';
 import { freshId, printed } from './text.ts';
 import { toaster, type Said } from './toast.ts';
@@ -57,7 +61,7 @@ export function run(context: PluginContext) {
   // -------------------------------------------------------------- what there is
   const disk = storeOf(storage), kept = keeping({ store: disk, after, failed: warn('write') }), desk = deskOf(native, () => able, now);
   let catalog: Catalog = PACKAGED, book: Book = bookOf([], catalog), bookFor = kept.shared.apps;
-  const books = (): Book => { if (bookFor !== kept.shared.apps) { bookFor = kept.shared.apps; book = bookOf(bookFor, catalog); } return book; };
+  const books = (): Book => { if (bookFor !== kept.shared.apps) { bookFor = kept.shared.apps; book = bookOf(bookFor, catalog, system); } return book; }, usage = usageOf(now);
   let windows!: Recognizer;
   /** The workspace that is shown, as it was when it was shown (R14). */
   const shown = (): Workspace | undefined => kept.now.workspace ? kept.now.definition ?? ws.find(kept.shared.workspaces, kept.now.workspace) : undefined;
@@ -74,6 +78,7 @@ export function run(context: PluginContext) {
     hide: () => appWindows.hide('toast'), post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, after, now, failed: warn('toast'),
   });
   const switching = switchingOf({ native, tr, say, after, stuck: () => draw(), note: (why, id) => console.info('switch', why, id) });
+  const told = (what: string) => kept.here.told.includes(what), tellOnce = (what: string) => void (told(what) || set({ told: [...kept.here.told, what] }));
 
   // -------------------------------------------------------------- the one list of windows
   /** The workspace that a window belongs to which is out of sight now. */
@@ -86,7 +91,7 @@ export function run(context: PluginContext) {
   /** New windows get their place at the end; nothing else changes the order (R10). */
   function ordered(rows: Row[]): void {
     const { order } = kept.here, next = { apps: followApps(order.apps, rows), app: follow(order.app, rows), use: follow(order.use, rows), none: follow(order.none, rows) };
-    if ((Object.keys(next) as (keyof typeof next)[]).some(k => next[k] !== order[k])) kept.drift({ order: next });
+    if ((Object.keys(next) as (keyof typeof next)[]).some(k => next[k] !== order[k])) kept.drift('here', { order: next });
   }
   const rows = (): Row[] => { const list = rowsOf(sources()); ordered(list); return list; };
   const inUse = () => desk.now().windows.find(w => w.focused);
@@ -116,7 +121,7 @@ export function run(context: PluginContext) {
     if (state === 'denied') return { ...base, mode: 'denied', groups: [], missing: 0 };
     if (state === 'starting') return why === 'edge' ? undefined : { ...base, mode: 'starting', groups: [], missing: 0 };
     const { groups, missing, side } = groupsOn(display, screen.id), held = numbered.on(display);
-    return { ...base, mode: 'list', groups: groupViews(groups, side.group === 'use', held?.numbers, held?.typed), missing, ...(kept.now.workspace ? { workspace: kept.now.workspace } : {}), ...(side.group === 'use' ? { of: used()!.id } : {}), ...(why === 'first' ? { first: true as const } : {}) };
+    return { ...base, mode: 'list', ...(able.arrange ? { save: true as const } : {}), groups: groupViews(groups, side.group === 'use', held?.numbers, held?.typed), missing, ...(kept.now.workspace ? { workspace: kept.now.workspace } : {}), ...(side.group === 'use' ? { of: used()!.id } : {}), ...(why === 'first' ? { first: true as const } : {}) };
   }
   const side = sidebars({
     screens: () => desk.screens(), post: m => void channel.post(m).catch(() => {}), pointer: () => native.pointer(), view: sideView, settings: sideOf, after, failed: warn('side'),
@@ -176,7 +181,7 @@ export function run(context: PluginContext) {
   async function goTo(item: Item, why: string): Promise<boolean> {
     side.chosen();
     if (item.box) { const space = shown(), ids = space && ws.forward([...desk.now().windows], space.containers.filter(c => `box:${c.id}` === item.id), assigned(desk.now().windows, space)); for (const id of ids ?? []) { const row = item.box.find(r => r.id === id); if (row && !await switching.go(row, why)) return false; } return true; }
-    if (item.state === 'away' && item.place && item.window) { await showWorkspace(item.place.id, item.window.id); return inUse()?.id === item.window.id; }
+    if (item.state === 'away' && item.place && item.window) { await spaces.show(item.place.id, item.window.id); return inUse()?.id === item.window.id; }
     return switching.go(item, why);
   }
   /** These letters did not lead there: the next time they do (B13). */
@@ -185,7 +190,7 @@ export function run(context: PluginContext) {
     const window = item.window && windows.ensure(item.window).id, letters = typed(query);
     lookSoon(0);
     void change(shared => ({ apps: named(shared.apps, books(), item), learned: teach(shared.learned, query, item.app, window, now()) }));
-    say({ text: tr('learn.toast', { letters: strong(letters), window: [item.name, item.title].filter(Boolean).join(' ') }) });
+    say({ text: tr('learn.toast', { letters: strong(letters), window: nameOf(item) }) });
   }
   /** What was learned under 0.3.0 is known by a print of the title only, until such a window is there. */
   async function remember(): Promise<void> {
@@ -203,7 +208,7 @@ export function run(context: PluginContext) {
   const paused = (): string[] => { const apps = new Set(kept.shared.apps.filter(a => a.pauseKeys).map(a => a.id)); return apps.size ? [...new Set([...desk.now().windows.filter(w => apps.has(books().ofWindow(w))).map(w => w.application_id), ...desk.now().apps.filter(a => apps.has(books().of({ name: a.application, ids: [a.application_id] }))).map(a => a.application_id)])].sort() : []; };
   const keys = keyboardOf({
     native, panel: { kind: () => panel.kind(), close: () => panel.close(), start: (kind, how) => panel.start(kind, how), key: (key, how) => panel.key(key, how), held: key => panel.held(key), up: key => panel.up(key), end: by => panel.end(by) }, numbers: numbered, after, now, failed: warn('keys'),
-    wish: () => ({ here: kept.here, system, workspaces: kept.shared.workspaces, pause: paused(), pinned: displays.keysOf(desk.now().screens).some(k => sideOf(k.key).pinned), ...(feeling ? { feel: true } : {}) }), felt: () => { if (feeling) feeling = 'felt'; }, workspace: id => void showWorkspace(id).catch(warn('workspace')),
+    wish: () => ({ here: kept.here, system, workspaces: kept.shared.workspaces, pause: paused(), pinned: displays.keysOf(desk.now().screens).some(k => sideOf(k.key).pinned), ...(feeling ? { feel: true } : {}) }), felt: () => { if (feeling) feeling = 'felt'; }, workspace: id => void spaces.show(id).catch(warn('workspace')),
     changed: () => { const { state, reason } = keys.state(), there = SIDEBAR_WORKS_WHILE_PAUSED || !(state === 'paused' && reason === 'secure_input'); if (started && side.on() !== there) void side.turn(there).catch(warn('side')); draw(); },
     foundElse: r => { if (kept.here.told.includes('find-else')) return; void set({ told: [...kept.here.told, 'find-else'] }); const read = (keys: string) => chordName(keys, system === 'windows', tr('key.space')), what = { taken: read(KEYS[system].find), keys: read(KEYS[system].findElse) }; say({ text: r.by === 'input_source' ? tr('find.else', what) : tr('find.else.other', { ...what, who: settings.whoHas(r) }) }); },
   });
@@ -231,33 +236,30 @@ export function run(context: PluginContext) {
   // -------------------------------------------------------------- places and workspaces
   let keep!: ReturnType<typeof keeperOf>;
   const setNow = (next: Now) => kept.put('now', next);
-  function showing(workspace: Workspace | undefined): Promise<void> { const { workspace: was, last } = kept.now, before = was ?? last; return setNow(workspace ? { workspace: workspace.id, last: workspace.id, definition: workspace } : { workspace: null, ...(before ? { last: before } : {}) }); }
+  function showing(workspace: Workspace | undefined): Promise<void> { const { workspace: was, last, hidden } = kept.now, before = was ?? last, more = hidden ? { hidden } : {}; return setNow(workspace ? { workspace: workspace.id, last: workspace.id, definition: workspace, ...more } : { workspace: null, ...(before ? { last: before } : {}), ...more }); }
   const leave = (w: Window) => { const app = books().ofWindow(w), s = settingOf(kept.shared.apps, app); return !s.move || !s.show || !!books().traits(w.application_id).leave; };
   const flush = () => disk.saveBindings(windows.stored());
-  /** Windows were moved by themselves: how many, and how to have it back (R12). */
-  const tellMoved = (moved: number) => { if (moved) say({ text: tr('moved.toast', { n: moved }), actions: [{ id: 'undo', label: tr('moved.undo'), run: () => undo() }, { id: 'pause', label: tr('moved.pause'), run: () => set({ reposition: false }) }] }); };
-  async function undo(): Promise<void> { const { windows: list } = await desk.windows(), { focus } = await keep.undo(list); desk.windowsChanged(); if (focus && inUse()?.id !== focus) await native.activate(focus).catch(warn('undo')); await refresh(); }
-  /** To the front with a workspace, everything else out of sight; `null`: all windows come back and none is shown. */
-  async function showWorkspace(id: string | null, focus?: string): Promise<void> {
-    const turn = switching.moved();
-    side.chosen(); panel.close();
-    const { state, windows: list } = await desk.windows();
-    if (state !== 'ready') return;
-    if (id === null) { await keep.showAll(); desk.windowsChanged(); return refresh(); }
-    const space = ws.find(kept.shared.workspaces, id);
-    if (!space) return;
-    try {
-      const done = keep.on() ? await keep.show(space, list, hiding, { ...(focus ? { focus } : {}), wanted: () => switching.course() === turn }) : undefined;
-      if (!keep.on()) await showing(space);
-      const ids = done ? [done.focus!] : ws.forward([...list], space.containers, assigned(list, space));
-      desk.windowsChanged();
-      if (!ids) { say({ text: tr('workspace.empty', { name: space.name }) }); return; }
-      if (switching.course() === turn) for (const id of ids) await native.activate(id);
-      if (done?.hid && !kept.here.told.includes('hidden')) { say({ text: tr('workspace.hidden') }); void set({ told: [...kept.here.told, 'hidden'] }); }
-      else if (done?.stubborn.length) say({ text: tr('workspace.stubborn', { app: done.stubborn.join(', ') }) });
-    } catch (error) { warn('workspace')(error); if (!known(error, 'superseded')) say({ text: tr(known(error, 'os_permission_denied') ? 'error.os_permission_denied' : 'workspace.failed') }); }
-    await refresh();
-  }
+  const spaces = spacesOf({
+    kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, used, tr, say, change, told, tell: tellOnce,
+    leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn,
+  });
+  const area = async () => (await pointed())?.visible_frame;
+  const sheet = sheets({
+    open: bounds => appWindows.open({ id: 'sheet', entry: 'ui/sheet.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: true }),
+    close: () => appWindows.close('sheet'), post: m => void channel.post(m).catch(() => {}), area, failed: warn('sheet'),
+  });
+  const saving = savingOf({
+    read: () => desk.windows(), screens: () => desk.screens(), rows, icons: () => sendIcons(), book: books, locale: () => texts.locale(), usage, windows: () => windows, sheets: sheet, tr, say, shared: () => kept.shared, change, now,
+    async adopt(space, regions) {
+      // From now on the sidebar is by what the windows are for, on every display (WF-3).
+      const all = new Set([...Object.keys(kept.here.sides), ...displays.keysOf(await desk.screens()).map(k => k.key)]);
+      await set({ laid: [...kept.here.laid, space.id], sides: Object.fromEntries([...all].map(key => [key, { ...(kept.here.sides[key] ?? SIDE), group: 'use' as const }])) });
+      if (keep.on()) await keep.adopt(space, regions); else await showing(space);
+      lookSoon(0); draw();
+      const display = keyOfScreen((await pointed())?.id);
+      if (display) await side.slide(display, 'asked');
+    },
+  });
 
   // -------------------------------------------------------------- windows change
   const lookSoon = soon(() => look(), 'look'), keepSoon = soon(() => flush(), 'windows');
@@ -265,8 +267,9 @@ export function run(context: PluginContext) {
   async function look(): Promise<void> {
     const { state, windows: list } = await desk.windows();
     if (state !== 'ready' || stopped) return;
+    usage.look(list);
     const done = await keep.observe(list);
-    if (done) { desk.windowsChanged(); tellMoved(done.moved); }
+    if (done) { desk.windowsChanged(); spaces.tellMoved(done.moved); }
     keepSoon(KEEP_MS); await remember(); draw();
   }
   /** It has seen windows: from now on not being able to is something to explain, not a step that is still to be done (table 7-4). */
@@ -311,29 +314,19 @@ export function run(context: PluginContext) {
       case 'pin': await setSide(display, { pinned: m.on }); break;
       case 'away': side.away(display); break;
       case 'move': { const order = kept.here.order, group = sideOf(display).group, key = (id?: string) => { const r = id === undefined ? undefined : rowBy(id); return r && keyOf(r); }, from = key(m.id); if (from) { void set({ order: { ...order, [group]: moved(order[group], from, { before: key(m.before), after: key(m.after) }) } }); numbered.again(); draw(); } break; }
-      case 'move-group': { const space = used(); if (sideOf(display).group === 'app') void set({ order: { ...kept.here.order, apps: moved(kept.here.order.apps, m.id, m) } }); else if (space) { const at = space.containers.findIndex(c => c.id === m.after), before = m.before ?? space.containers[at + 1]?.id ?? null; await edit(space.id, all => ws.moveContainer(all, space.id, m.id, before)); } numbered.again(); draw(); break; }
+      case 'move-group': { const space = used(); if (sideOf(display).group === 'app') void set({ order: { ...kept.here.order, apps: moved(kept.here.order.apps, m.id, m) } }); else if (space) { const at = space.containers.findIndex(c => c.id === m.after), before = m.before ?? space.containers[at + 1]?.id ?? null; await spaces.edit(space.id, all => ws.moveContainer(all, space.id, m.id, before)); } numbered.again(); draw(); break; }
       case 'ignore': { const row = rowBy(m.id); if (row) ignoreApp(row); break; }
-      case 'workspace': await showWorkspace(m.id); break;
-      case 'assign': { const row = rowBy(m.id); if (row) await assignTo(row, m.container); break; }
+      case 'workspace': await (m.id === null ? spaces.all() : spaces.show(m.id)); break;
+      case 'save': side.chosen(); await saving.start(); break;
+      case 'assign': { const row = rowBy(m.id); if (row) await spaces.assign(row, m.container); break; }
       case 'chip': await chipAsked(m.what); break;
     }
   }
-  /** A workspace is changed here: that counts at once, unlike what another device does (R14). */
-  async function edit(id: string, make: (all: Workspace[]) => Workspace[]): Promise<void> { await change(shared => ({ workspaces: make(shared.workspaces) })); const next = ws.find(kept.shared.workspaces, id); if (next && kept.now.workspace === id) await setNow({ ...kept.now, definition: next }); draw(); }
-  /** Dragged into another container: it belongs there from now on, before any rule (R3, B20). What tells it from others stays here; only
-   * a window with a project, document or account of its own is one that other devices can know (Q9). */
-  async function assignTo(row: Row, container: string): Promise<void> {
-    const space = used(), box = space?.containers.find(c => c.id === container);
-    if (!space || !box || !row.window) return;
-    const w = row.window, b = windows.ensure(w), was = b.places[space.id], before = kept.shared.workspaces;
-    // What tells it from others is found out now: its app may quit next.
-    lookSoon(0);
-    windows.place(w, space.id, { container, by: 'hand', at: now() });
-    await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, b.qualifier ? container : null));
-    const list = (await desk.windows()).windows;
-    if (kept.now.workspace === space.id && kept.here.reposition && keep.on()) { await keep.bring(container, [w.id], list, space).catch(warn('bring')); desk.windowsChanged(); }
-    say({ text: tr('assigned.toast', { window: [row.name, row.title].filter(Boolean).join(' '), name: box.name }), actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { windows.place(w, space.id, was); await edit(space.id, all => all.map(o => o.id === space.id ? before.find(p => p.id === o.id) ?? o : o)); } }] });
-    draw();
+  async function fromSheet(m: FromSheet): Promise<void> {
+    if (m.type === 'hello') sendIcons();
+    if (m.type === 'hello' || m.type === 'size' || m.type === 'cancel') return sheet.heard(m);
+    if (!started) return;
+    if (m.type === 'save') await saving.save(m.name, m.names);
   }
   async function chipAsked(what: 'use' | 'go' | 'unpause' | 'reposition'): Promise<void> {
     const { application_id, application } = keys.state();
@@ -405,15 +398,15 @@ export function run(context: PluginContext) {
     const device: Device = before.device ? { ...before.device, seen: now(), ...(info?.device_name ? { name: info.device_name } : {}) } : newDevice(info?.device_name ?? tr('device.name'), system, now(), freshId());
     const all = await disk.migrate({ now: now(), system, screens, catalog, name: n => tr('workspace.default', { n }), displays: n => tr('displays.name', { n }) }, device, async () => able.sync ? oldRecords() : []);
     kept.setDevice(device); kept.fill(all);
-    windows = recognizer({ now, id: () => freshId(), system, book: books, print: (text, salt) => printed(salt, text), workspace: () => used()?.id ?? null, rule: w => { const space = used(); return space ? ws.byRule(w, space, books())?.id ?? null : null; }, exists: id => id === STASH || kept.shared.workspaces.some(s => s.containers.some(c => c.id === id)), later: ms => lookSoon(ms), changed: s => keepSoon(s ? 0 : KEEP_MS) }, all.bindings);
+    windows = recognizer({ now, id: () => freshId(), system, book: books, print: (text, salt) => printed(salt, text), workspace: () => used()?.id ?? null, rule: w => { const space = used(); return space ? ws.byRule(w, space, books())?.id ?? null : null; }, exists: id => kept.shared.workspaces.some(s => s.containers.some(c => c.id === id)), later: ms => lookSoon(ms), changed: s => keepSoon(s ? 0 : KEEP_MS) }, all.bindings);
     keep = keeperOf({
-      now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: showing, assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), nameOf: n => tr('displays.name', { n }), reserve: () => side.pinned(),
+      now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: showing, assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), laid: id => kept.here.laid.includes(id), hidden: () => kept.now.hidden ?? [], setHidden: ids => kept.drift('now', { hidden: ids }), hiding: () => hiding, dragging: () => desk.dragging(), pause: ms => new Promise<void>(done => after(ms, done)), nameOf: n => tr('displays.name', { n }), reserve: () => side.pinned(),
       repositions: () => kept.here.reposition, leave, aside: w => roleOf(w, books()) === 'ignore' || isIgnored(books().ofWindow(w), w.title, kept.shared.apps, kept.shared.ignore), traits: w => books().traits(w.application_id), later: ms => lookSoon(ms), flush,
     });
     await keep.load(able.arrange);
     // Places of windows nobody knows any more are no places.
     const { order } = kept.here, there = (id: string) => !!windows.byId(id), clean = (ids: string[]) => lasting(ids, there, LIMITS.order);
-    kept.drift({ order: { apps: order.apps, app: clean(order.app), use: clean(order.use), none: clean(order.none) } });
+    kept.drift('here', { order: { apps: order.apps, app: clean(order.app), use: clean(order.use), none: clean(order.none) } });
   }
   /** On, but the system does not let Medeo see windows yet: it goes on as soon as it does, also without the window that says so. */
   const grantSoon = soon(async () => {
@@ -456,7 +449,7 @@ export function run(context: PluginContext) {
   const whenOn = (job: () => unknown) => () => started ? job() : home.show();
   command('window-switcher.open', whenOn(() => panel.start('find')));
   command('window-switcher.settings', () => home.show());
-  command('window-switcher.save-workspace', whenOn(() => {}));
+  command('window-switcher.save-workspace', whenOn(() => saving.start()));
   command('window-switcher.sync', whenOn(() => home.show('common')));
   const signal = (name: string, job: () => unknown) => on(events.onSignal(name as 'windows', async () => { if (started) await job(); }));
   signal('windows', async () => { desk.windowsChanged(); lookSoon(LOOK_MS); await refresh(); });
@@ -464,7 +457,7 @@ export function run(context: PluginContext) {
   signal('displays', async () => {
     desk.screensChanged(); await side.displays();
     // The sidebars follow at once, the windows only when nobody plugs and unplugs any more.
-    rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); tellMoved(done.moved); } })().catch(warn('displays')));
+    rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); spaces.tellMoved(done.moved); } })().catch(warn('displays')));
   });
   signal('edges', async () => { for (const e of await native.edgeEvents()) if (e.kind === undefined || e.kind === 'edge' || e.kind === 'trackpad') { const key = keyOfScreen(e.display_id); if (key) { if (!side.isOpen(key)) void desk.apps(true).then(() => draw()).catch(() => {}); await side.slide(key, e.kind === 'trackpad' ? 'trackpad' : 'edge'); } } });
   signal('keys', () => keys.pull());
@@ -472,10 +465,11 @@ export function run(context: PluginContext) {
   on(events.onSignal('permissions', async () => { if (!started) { grantSoon(0); return; } desk.windowsChanged(); await refresh(); }));
   on(texts.onChange(() => void texts.load().then(() => { side.redraw(); panel.redraw(); }).catch(() => {})));
   on(kept.onChange(name => { if (!started) return; if (name === 'shared') syncSoon(SYNC_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
-  on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome>(m => {
+  on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome | FromSheet>(m => {
     const { from } = m ?? {};
     if (from === 'toast') void toast.heard(m as FromToast).catch(warn('toast'));
     else if (from === 'home') void ready.then(() => fromHome(m as FromHome)).catch(warn('home'));
+    else if (from === 'sheet') void fromSheet(m as FromSheet).catch(warn('sheet'));
     else if (from === 'side' && started) void fromSide(m as FromSide).catch(warn('side'));
     else if (from === 'panel' && started) { const p = m as FromPanel; if (p.type === 'hello') sendIcons(); void panel.heard(p.n, p); }
   }));

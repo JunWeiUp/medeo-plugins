@@ -36,6 +36,13 @@ export const HIDE_UNASSIGNED = true;
  * `DISPLAYS_TOLD_MS`. */
 export const DISPLAYS_REST_MS = 5000, DISPLAYS_TOLD_MS = 1500;
 
+/** Saving a workspace leaves out what was opened within this time and used for less than that, unless most windows are like that
+ * (add. 14.2; B18 says "just opened, hardly used"). */
+export const BRIEF_MS = 10 * 60_000, HARDLY_MS = 60_000;
+/** Kinds of apps that are written down as a kind when a workspace is saved, so that another browser on another computer is one as
+ * well (add. 14.3, WF-6). Of the others the app itself is. */
+export const KINDS: readonly string[] = ['browse', 'terminal'];
+
 export const SIDE: SideSettings = { group: 'app', range: 'all', pinned: false };
 /** `Command` is ⌘, and the Windows key on Windows. `free`: once ⌘Tab was given back to the system. */
 export interface Keys { switch: string; app: string; find: string; /** Where `find` is taken, usually to change the input source. */ findElse: string; free: { switch: string; app: string } }
@@ -55,5 +62,5 @@ export const SWITCHER_KEYS = 'Control+Alt+Tab';
 
 /** `on` and `takeover` are asked for (src/home.ts): nothing is watched before. */
 export const here = (): Here => ({
-  reposition: true, fullscreen: false, trackpad: false, keys: {}, holds: {}, switchers: [], sides: {}, order: { apps: [], app: [], use: [], none: [] }, told: [],
+  reposition: true, fullscreen: false, trackpad: false, keys: {}, holds: {}, switchers: [], sides: {}, order: { apps: [], app: [], use: [], none: [] }, told: [], laid: [],
 });

@@ -4,8 +4,9 @@
 // layout; for one nobody has arranged yet a place is suggested from the layout used last, and not stored.
 import type { ManagedScreen, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import { digest } from '../text.ts';
+import { samePlace, suggest, type Regions, type Shape } from './layout.ts';
 import { LIMITS } from './parse.ts';
-import type { ContainerLayout, DisplayConfiguration, Displays, ScreenRegion, Workspace } from './types.ts';
+import type { ContainerLayout, DisplayConfiguration, Displays, Part, ScreenRegion, Workspace } from './types.ts';
 
 /** Left, top, width and height as parts of what a display has free, and which display that is (by `keysOf`). */
 export type Area = readonly [number, number, number, number];
@@ -46,6 +47,19 @@ export function regionOf(f: WindowFrame, screens: readonly ManagedScreen[], rese
   }
   return best;
 }
+/** A part of a place, in per cent of it, and the other way round. Neighbours touch here as well. */
+export function partFrame(f: WindowFrame, [left, top, width, height]: Part): WindowFrame {
+  const x = Math.round(f.x + f.width * left / 100), y = Math.round(f.y + f.height * top / 100);
+  return { x, y, width: Math.round(f.x + f.width * (left + width) / 100) - x, height: Math.round(f.y + f.height * (top + height) / 100) - y };
+}
+export function partOf(f: WindowFrame, of: WindowFrame): Part {
+  const cent = (n: number) => Math.round(Math.max(0, Math.min(100, n * 100)) * 100) / 100, left = cent((f.x - of.x) / of.width), top = cent((f.y - of.y) / of.height);
+  return [left, top, Math.round((cent((f.x + f.width - of.x) / of.width) - left) * 100) / 100, Math.round((cent((f.y + f.height - of.y) / of.height) - top) * 100) / 100];
+}
+/** The smallest place that has all of them in it. */
+export const around = (frames: readonly WindowFrame[]): WindowFrame => { const x = Math.min(...frames.map(f => f.x)), y = Math.min(...frames.map(f => f.y)); return { x, y, width: Math.max(...frames.map(f => f.x + f.width)) - x, height: Math.max(...frames.map(f => f.y + f.height)) - y }; };
+/** The displays as src/data/layout.ts wants them. */
+export const shapesOf = (screens: readonly ManagedScreen[]): Shape[] => keysOf(screens).map(({ key, screen: { visible_frame: v, primary } }) => ({ key, width: v.width, height: v.height, primary }));
 /** The same size, moved into view. One that is too large shows its start. */
 export const inside = (f: WindowFrame, v: WindowFrame): WindowFrame => ({ ...f, x: Math.max(v.x, Math.min(f.x, v.x + v.width - f.width)), y: Math.max(v.y, Math.min(f.y, v.y + v.height - f.height)) });
 /** Both are the same place, as near as apps keep to it. */
@@ -92,18 +106,13 @@ const regionsIn = (all: Displays, c: DisplayConfiguration, workspace: string): R
   Object.fromEntries(Object.entries(c.layouts[workspace] ?? {}).flatMap(([id, r]) => { const region = r && unpacked(r, all.screens[c.id]); return r === null || region ? [[id, region ?? null]] : []; }));
 
 // ---------------------------------------------------------------- what applies now
-/** Containers side by side: the first is the large one, the others share the rest from top to bottom. */
-function tiles(count: number, main: boolean): Area[] {
-  if (count < 2) return [[0, 0, 1, 1]];
-  const wide = main || count > 2 ? 0.6 : 0.5, rows = Math.min(count - 1, 3);
-  return Array.from({ length: count }, (_, i) => i === 0 ? [0, 0, wide, 1] : [wide, Math.min(i - 1, rows - 1) / rows, 1 - wide, 1 / rows] as const);
-}
-/** Where the containers of a workspace are, and which of these places are only suggested. A container that never had one has none:
- * nothing moves that nobody arranged. */
-export function regionsFor(all: Displays, screens: readonly ManagedScreen[], workspace: Pick<Workspace, 'id' | 'containers'>): { regions: Record<string, Region>; suggested: string[] } {
-  const now = current(all, screens), here = now ? regionsIn(all, now, workspace.id) : {}, keys = keysOf(screens), regions: Record<string, Region> = {}, lost = new Map<string, string[]>(), suggested: string[] = [], known: Record<string, Region> = {};
+/** Where the containers of a workspace are, and which of these places are only suggested. `laid`: the user has agreed to have it laid
+ * out here. Without that, and where none of its containers ever had a place, there is none: nothing moves that nobody arranged. */
+export function regionsFor(all: Displays, screens: readonly ManagedScreen[], workspace: Pick<Workspace, 'id' | 'containers'>, laid = false): { regions: Regions; suggested: string[] } {
+  const now = current(all, screens), here = now ? regionsIn(all, now, workspace.id) : {}, keys = keysOf(screens), regions: Regions = {}, lost = new Map<string, string[]>(), suggested: string[] = [], known: Regions = {};
   if (!keys.length) return { regions, suggested };
-  const others = [...all.configurations].sort((a, b) => b.used - a.used).filter(c => c !== now).map(c => regionsIn(all, c, workspace.id)), ids = workspace.containers.map(c => c.id), main = new Set(workspace.containers.filter(c => c.priority === 'main').map(c => c.id));
+  const others = [...all.configurations].sort((a, b) => b.used - a.used).filter(c => c !== now).map(c => regionsIn(all, c, workspace.id)), ids = workspace.containers.map(c => c.id), boxes = workspace.containers;
+  if (ids.every(id => here[id] === undefined && !others.some(l => id in l))) return laid ? { regions: suggest(boxes, shapesOf(screens)), suggested: ids } : { regions, suggested };
   for (const id of ids) {
     const stored = here[id];
     if (stored) { regions[id] = stored; continue; }
@@ -122,11 +131,16 @@ export function regionsFor(all: Displays, screens: readonly ManagedScreen[], wor
   }
   if (crowd.length) {
     // No display is free: they share the main one with what is only suggested there anyway.
-    const sharing = ids.filter(id => crowd.includes(id) || (suggested.includes(id) && regions[id]?.display === first.key)).sort((a, b) => Number(main.has(b)) - Number(main.has(a))), areas = tiles(sharing.length, main.has(sharing[0]));
-    sharing.forEach((id, i) => { regions[id] = { display: first.key, area: areas[i] }; });
+    const sharing = boxes.filter(({ id }) => crowd.includes(id) || (suggested.includes(id) && regions[id]?.display === first.key));
+    Object.assign(regions, suggest(sharing, shapesOf([first.screen])));
   }
+  // One that was added since goes behind the main one. The user may have said that one has no place: then it has none.
+  const lead = boxes.filter(b => regions[b.id]).sort((a, b) => Number(b.priority === 'main') - Number(a.priority === 'main'))[0];
+  if (lead) for (const id of ids) if (!regions[id] && here[id] === undefined && !others.some(l => l[id] === null)) { regions[id] = regions[lead.id]; suggested.push(id); }
   return { regions, suggested };
 }
+/** These are the places the user would see anyway: they need not be written down. */
+export const asSuggested = (regions: Regions, screens: readonly ManagedScreen[], boxes: Workspace['containers']): boolean => { const s = suggest(boxes, shapesOf(screens)); return boxes.every(b => samePlace(regions[b.id], s[b.id])); };
 
 // ---------------------------------------------------------------- changes
 /** Stores places for the displays there are now. `null`: the windows of this container stay where they are. */
@@ -135,6 +149,11 @@ export function put(all: Displays, screens: readonly ManagedScreen[], workspace:
   const { all: next, id } = ensure(all, screens, now, name), keys = next.screens[id], packedOnes: ContainerLayout = {};
   for (const [container, r] of Object.entries(changes)) { const p = r && packed(r, keys); if (p !== undefined) packedOnes[container] = p; }
   return { ...next, configurations: next.configurations.map(c => c.id === id ? { ...c, used: now, layouts: { ...c.layouts, [workspace]: { ...c.layouts[workspace], ...packedOnes } } } : c) };
+}
+/** Back to what is suggested, on the displays there are now. */
+export function unput(all: Displays, screens: readonly ManagedScreen[], workspace: string): Displays {
+  const now = current(all, screens);
+  return now && workspace in now.layouts ? { ...all, configurations: all.configurations.map(c => c === now ? { ...c, layouts: without(c.layouts, workspace) } : c) } : all;
 }
 const without = <T>(record: Record<string, T>, id: string): Record<string, T> => { const { [id]: _, ...rest } = record; return rest; };
 export const forgetWorkspace = (all: Displays, workspace: string): Displays => all.configurations.some(c => workspace in c.layouts)

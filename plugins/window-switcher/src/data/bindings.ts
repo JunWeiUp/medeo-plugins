@@ -108,7 +108,7 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
   const isReal = (w: Window) => w.role !== 'dialog', isStandard = (w: Window) => isReal(w) && !ports.book().traits(w.application_id).exact;
   function edit(b: WindowBinding, more: Partial<WindowBinding>, soon = false): WindowBinding {
     const next = { ...b, ...more };
-    for (const key of ['closed', 'before', 'at', 'print', 'qualifier', 'documentKey', 'className', 'osWindow'] as const) if (key in more && more[key] === undefined) delete next[key];
+    for (const key of ['closed', 'before', 'at', 'print', 'qualifier', 'documentKey', 'className', 'osWindow', 'stash'] as const) if (key in more && more[key] === undefined) delete next[key];
     if (same(next, b)) return b;
     all = all.map(o => o === b ? next : o); ports.changed(soon);
     return next;
@@ -231,6 +231,16 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
     place(w: Window, workspace: string, place: Place | undefined): void {
       const b = ensure(w), { [workspace]: _, ...rest } = b.places;
       edit(b, { places: place ? { ...rest, [workspace]: place } : rest }, true); unsure.delete(w.id);
+    },
+    /** The user says that this window is the one of before: from now on it is known by what it looks like now (B23). What it was taken
+     * for until then is forgotten. */
+    claim(w: Window, binding: string): void {
+      const one = live.get(w.id), b = byId(binding), was = one?.binding;
+      if (!one || !b || was === binding) return;
+      for (const other of live.values()) if (other.binding === binding) other.binding = undefined;
+      one.binding = binding; one.done = true; unsure.delete(w.id);
+      if (was !== undefined) all = all.filter(o => o.id !== was);
+      edit(b, { osWindow: w.id, app: one.app, title: w.title, closed: undefined, print: undefined, seen: ports.now() }, true);
     },
     /** A container or a workspace is gone. */
     forget(workspace: string, container?: string): void {

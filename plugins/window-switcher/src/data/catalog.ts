@@ -84,11 +84,13 @@ export interface Book {
   /** What kind of window this one is, whatever the system says; undefined where the list has nothing to say. */
   treat(window: Windowed & { title: string; class_name?: string }): Special['treat'] | undefined;
   traits(applicationId: string): Traits;
+  /** What the user has chosen to use in the place of this app on this computer; empty: nothing. Undefined where nobody has said so. */
+  instead(id: string): string | undefined;
 }
 /** Its language, then the one it is a variety of, then English. */
 export const inLocale = (names: Record<string, string>, locale: string): string => names[locale] ?? names[locale.split('-')[0]] ?? names.en ?? Object.values(names)[0] ?? '';
 
-export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PACKAGED): Book {
+export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PACKAGED, here: System = 'mac'): Book {
   const byKey = new Map<string, string>(), byName = new Map<string, string>(), apps = new Map(catalog.apps.map(a => [a.id, a]));
   const enter = (map: Map<string, string>, key: string, id: string) => { if (!map.has(key)) map.set(key, id); };
   // The user's come first: they are asked before the catalog.
@@ -135,6 +137,7 @@ export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PA
       return special.get(this.ofWindow(window))?.find(s => (s.class === undefined || (s.class === '*' ? !!kind : s.class === kind)) && (s.title === undefined || fold(s.title) === title))?.treat;
     },
     traits: applicationId => traits.get(identify(applicationId).key) ?? {},
+    instead: id => settings.find(s => s.id === id)?.instead?.[here],
   };
 }
 export const BUILT_IN = book();
@@ -143,7 +146,7 @@ export const BUILT_IN = book();
 export const APP_NAMES = 12, APP_IDS = 16, APP_TEXT = 120;
 export const plainSetting = (id: string): AppSetting => ({ id, show: true, move: true, pauseKeys: false });
 /** Nothing in it is other than for any app. */
-export const isPlain = (s: AppSetting) => s.show && s.move && !s.pauseKeys && !s.names?.length && !s.mac?.length && !s.windows?.length && !s.category;
+export const isPlain = (s: AppSetting) => s.show && s.move && !s.pauseKeys && !s.names?.length && !s.mac?.length && !s.windows?.length && !s.category && !Object.keys(s.instead ?? {}).length;
 export const settingOf = (settings: readonly AppSetting[], id: string) => settings.find(s => s.id === id) ?? plainSetting(id);
 /** One app with something changed. One that says nothing any more goes. */
 export function setApp(settings: AppSetting[], id: string, change: Partial<AppSetting>): AppSetting[] {

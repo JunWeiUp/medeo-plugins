@@ -17,7 +17,7 @@ type Kind = 'w-' | 'c-' | 'a-' | 'g-' | 'k-' | 'd-' | 'y-';
 const kindOf = (key: string) => key.slice(0, 2) as Kind;
 const FIELDS: Record<Exclude<Kind, 'k-'>, readonly string[]> = {
   'w-': ['name', 'icon', 'order', 'mac', 'windows', 'open_missing', 'trashed'], 'c-': ['workspace', 'name', 'icon', 'order', 'priority', 'capacity', 'overflow', 'rules', 'windows', 'urls'],
-  'a-': ['names', 'mac', 'windows', 'category', 'show', 'move', 'pause_keys'], 'g-': ['app', 'title'], 'd-': ['name', 'system', 'seen'], 'y-': ['name', 'used', 'displays'],
+  'a-': ['names', 'mac', 'windows', 'category', 'show', 'move', 'pause_keys', 'instead'], 'g-': ['app', 'title'], 'd-': ['name', 'system', 'seen'], 'y-': ['name', 'used', 'displays'],
 };
 /** A field this version knows. One of a later version stays as it is, here and there. */
 const knows = (kind: Kind, name: string) => kind === 'k-' ? /^t_[0-9a-f]{2,48}$/.test(name) : FIELDS[kind]?.includes(name) || (kind === 'y-' && /^r_[a-z0-9]{1,24}$/.test(name));
@@ -41,7 +41,7 @@ export function toRecords(shared: Shared, own?: Own): Map<string, Fields> {
     set(`w-${w.id}`, { name: w.name, icon: w.icon, order: w.order, mac: w.hotkey.mac, windows: w.hotkey.windows, open_missing: w.openMissing, trashed: w.trashed });
     for (const c of w.containers) set(`c-${c.id}`, { workspace: w.id, name: c.name, icon: c.icon, order: c.order, priority: c.priority, capacity: c.capacity, overflow: c.overflow, rules: c.rules, windows: c.windows, urls: c.urls });
   }
-  for (const a of shared.apps) set(`a-${a.id}`, { names: a.names, mac: a.mac, windows: a.windows, category: a.category, show: a.show, move: a.move, pause_keys: a.pauseKeys });
+  for (const a of shared.apps) set(`a-${a.id}`, { names: a.names, mac: a.mac, windows: a.windows, category: a.category, show: a.show, move: a.move, pause_keys: a.pauseKeys, instead: a.instead });
   for (const g of shared.ignore) set(`g-${g.id}`, { app: g.app, title: g.title });
   for (const { text, app, window, at } of shared.learned) set(shelf(text), { [`t_${hex(text)}`]: { app, ...(window ? { window } : {}), at } });
   if (own) {
@@ -61,7 +61,7 @@ export function fromRecords(records: ReadonlyMap<string, Fields>, have: Shared):
   const workspaces = mineFirst(of('w-').flatMap(({ id, f }) => parse.workspace({ id, name: f.name, icon: f.icon, order: f.order, hotkey: { mac: f.mac, windows: f.windows }, openMissing: f.open_missing, trashed: f.trashed }, boxes.filter(b => b.workspace === id).map(b => b.box)) ?? []), have.workspaces);
   let room = parse.LIMITS.workspaces - workspaces.filter(w => w.trashed === undefined && have.workspaces.some(h => h.id === w.id)).length;
   const kept = workspaces.filter(w => w.trashed !== undefined || have.workspaces.some(h => h.id === w.id) || room-- > 0);
-  const apps = mineFirst(of('a-').flatMap(({ id, f }) => parse.app({ id, names: f.names, mac: f.mac, windows: f.windows, category: f.category, show: f.show, move: f.move, pauseKeys: f.pause_keys }) ?? []), have.apps);
+  const apps = mineFirst(of('a-').flatMap(({ id, f }) => parse.app({ id, names: f.names, mac: f.mac, windows: f.windows, category: f.category, show: f.show, move: f.move, pauseKeys: f.pause_keys, instead: f.instead }) ?? []), have.apps);
   const ignore = mineFirst(of('g-').flatMap(({ id, f }) => parse.ignoreRule({ id, app: f.app, title: f.title }) ?? []), have.ignore);
   const learned = of('k-').flatMap(({ f }) => Object.entries(f).flatMap(([name, v]) => (knows('k-', name) && isObject(v) && parse.abbreviation({ text: unhex(name.slice(2)), ...v })) || [])).sort((a, b) => b.at - a.at || (a.text < b.text ? -1 : 1));
   const next: Shared = { workspaces: kept, apps: apps.slice(0, parse.LIMITS.apps), ignore: ignore.slice(0, parse.LIMITS.ignore), learned: learned.slice(0, parse.LIMITS.learned) };
