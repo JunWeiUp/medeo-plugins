@@ -1,6 +1,7 @@
 // What the worker and its windows say to each other. A message of the worker reaches every window, so each names the one it is for.
 // Pages get what there is to show, not how: the words on buttons they have themselves.
-import type { Grouping, HoldKey, Range, System } from './data/types.ts';
+import type { Regions, Shape } from './data/layout.ts';
+import type { Grouping, HoldKey, Priority, Range, System } from './data/types.ts';
 import type { State } from './rows.ts';
 import type { Group } from './sidebar.ts';
 
@@ -67,7 +68,7 @@ export type FromSide = { from: 'side'; n: number } & (
   | { type: 'assign'; id: string; container: string | null } | { type: 'zones'; zones: Zone[] }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
   /** `null`: none of them, and every window is there. `restore`: to where they were before anything was arranged. `get`: to its download page. */
-  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'get'; id: string });
+  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'layout' } | { type: 'get'; id: string });
 
 /** How a panel was opened: ⌘Tab, ⌘` for the app in use, a switcher the user added; the search, and typing while a key is held. */
 export type PanelKind = 'switch' | 'app' | 'custom' | 'find' | 'hold';
@@ -94,12 +95,16 @@ export type FromPanel = { from: 'panel'; n: number } & (
   /** It lost the keyboard: the user has clicked elsewhere. */
   | { type: 'blur' });
 
+/** Where the groups of a workspace are on these displays (WF-6). `first`: it is launched when that is agreed to. `set`: what this set of displays is
+ * called. `now`: where its windows are, as something to start from. A group without a place in `regions` has none. */
+export interface LayoutView { kind: 'layout'; space: string; name: string; first?: true; boxes: { id: string; name: string; priority: Priority }[]; shapes: Shape[]; regions: Regions; suggested: Regions; set: string; now?: Regions }
 /** The dialog (src/sheet.ts): what is on screen is saved as a workspace (WF-3). `left`: apps that were only open for a moment. */
-export type SheetView = { kind: 'save'; name: string; groups: { name: string; where: string; apps: string }[]; left: string[] };
+export type SheetView = { kind: 'save'; name: string; groups: { name: string; where: string; apps: string }[]; left: string[] } | LayoutView;
 export type ToSheet = { to: 'sheet'; type: 'draw'; view: SheetView };
 export type FromSheet = { from: 'sheet' } & (
   | { type: 'hello' } | { type: 'size'; height: number } | { type: 'cancel' }
-  | { type: 'save'; name: string; names: string[] });
+  | { type: 'save'; name: string; names: string[] }
+  | { type: 'layout'; regions: Regions } | { type: 'set-name'; name: string });
 
 /** Icons, for every page that asks for them; what is meant for all of them. */
 export type ToAll = { to: 'all'; type: 'icons'; icons: Record<string, string> };

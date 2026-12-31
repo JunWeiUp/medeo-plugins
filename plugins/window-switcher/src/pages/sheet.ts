@@ -3,6 +3,7 @@ import { channel } from '@one2x/medeo-plugin-sdk';
 import { texts } from '../i18n.ts';
 import type { FromSheet, SheetView, ToAll, ToSheet } from '../messages.ts';
 import { button, el, icons, send } from './dom.ts';
+import { layout } from './layout.ts';
 
 const card = document.getElementById('sheet')!, t = texts(), tr = t.tr;
 type Said = FromSheet extends infer M ? M extends FromSheet ? Omit<M, 'from'> : never : never;
@@ -30,9 +31,12 @@ function save(v: View<'save'>): void {
 }
 
 // ---------------------------------------------------------------- the card
-const draws: { [K in SheetView['kind']]: (v: View<K>) => void } = { save };
+const plan = layout({ tr, locale: t.locale, tint, title, tell, measure, card });
+const draws: { [K in SheetView['kind']]: (v: View<K>) => void } = { save, layout: v => plan.draw(v) };
 function draw(): void {
   if (!view) return;
+  if (view.kind !== 'layout') plan.forget();
+  card.className = view.kind;
   (draws[view.kind] as (v: SheetView) => void)(view);
   measure();
 }

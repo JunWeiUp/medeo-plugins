@@ -33,8 +33,8 @@ export interface Ports {
   /** Windows, by their bindings, that are kept out of sight: written down, so that they are hidden again after a restart (B32). */
   hidden(): readonly string[];
   setHidden(ids: string[]): void;
-  /** The name for a set of so many displays. */
-  nameOf(displays: number): string;
+  /** The name for this set of displays. */
+  nameOf: displays.Naming;
   /** What pinned sidebars keep of the displays (B5). */
   reserve(): displays.Reserve;
   /** Windows go back to their places by themselves (R16). */
@@ -356,14 +356,14 @@ export function keeper(ports: Ports) {
     }),
     /** Where its windows are now, as places for its containers, and for each window its part of them. A container without a window in
      * view keeps the place it has. */
-    present: (workspace: Workspace, windows: readonly Window[]) => alone(async (): Promise<{ regions: Regions; parts: Map<string, Part | undefined> }> => {
-      const screens = await ports.screens(), placed = ports.assigned(windows, workspace), reserve = ports.reserve(), { regions } = regionsFor(screens, workspace), parts = new Map<string, Part | undefined>();
+    present: (workspace: Workspace, windows: readonly Window[]) => alone(async (): Promise<{ regions: Regions; parts: Map<string, { container: string; area?: Part }> }> => {
+      const screens = await ports.screens(), placed = ports.assigned(windows, workspace), reserve = ports.reserve(), { regions } = regionsFor(screens, workspace), parts = new Map<string, { container: string; area?: Part }>();
       for (const { id } of workspace.containers) {
         const mine = windows.filter(w => placed.get(w.id)?.container === id && !asleep(w) && !w.parked && !w.fullscreen && w.role !== 'dialog' && !ports.aside(w));
         const region = mine.length ? displays.regionOf(displays.around(mine.map(w => w.frame)), screens, reserve) : undefined, f = region && displays.frameOf(region, screens, reserve);
         if (!region || !f) continue;
         regions[id] = region;
-        for (const w of mine) parts.set(w.id, displays.close(w.frame, f) ? undefined : displays.partOf(w.frame, f));
+        for (const w of mine) parts.set(w.id, { container: id, ...(displays.close(w.frame, f) ? {} : { area: displays.partOf(w.frame, f) }) });
       }
       return { regions, parts };
     }),

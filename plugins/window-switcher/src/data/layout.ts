@@ -16,6 +16,9 @@ const HAIR = 0.004;
 const near = (a: number, b: number) => Math.abs(a - b) < HAIR;
 export const samePlace = (a: Region | undefined, b: Region | undefined): boolean => !!a && !!b && a.display === b.display && a.area.every((n, i) => near(n, b.area[i]));
 
+/** The same places for all of them. */
+export const alike = (a: Regions, b: Regions, boxes: readonly { id: string }[]): boolean => boxes.every(({ id }) => a[id] === b[id] || samePlace(a[id], b[id]));
+
 // ---------------------------------------------------------------- suggested
 /** The main ones, those that go to a side, and those that only lie behind. Somebody has to be the main one. */
 function roles(boxes: readonly Box[]): { main: Box[]; side: Box[]; back: Box[] } {
@@ -57,29 +60,33 @@ export function behind(boxes: readonly Box[], regions: Regions): Record<string, 
 }
 
 // ---------------------------------------------------------------- what the user does
-/** A line between containers of one display. `across`: from left to right, so it goes up and down. */
-export interface Divider { display: string; across: boolean; at: number; from: number; to: number }
+/** Edges as close as this are one line: many people leave a little room between their windows. */
+const GAP = 0.022;
+/** A line between containers of one display. `across`: from left to right, so it goes up and down. `room`: how far the edges along it are apart. */
+export interface Divider { display: string; across: boolean; at: number; room: number; from: number; to: number }
 export function dividers(regions: Regions): Divider[] {
   const out: Divider[] = [], all = Object.values(regions).filter((r, i, list) => list.findIndex(o => samePlace(o, r)) === i);
   for (const display of new Set(all.map(r => r.display))) for (const across of [false, true]) {
     const mine = all.filter(r => r.display === display).map(r => r.area), start = across ? 1 : 0, long = across ? 3 : 2, other = across ? 0 : 1, wide = across ? 2 : 3;
-    for (const at of mine.map(a => a[start] + a[long]).filter((n, i, list) => n < 1 - HAIR && list.findIndex(o => near(o, n)) === i)) {
-      const touch = mine.filter(a => near(a[start] + a[long], at) || near(a[start], at)), before = touch.filter(a => near(a[start] + a[long], at)), after = touch.filter(a => near(a[start], at));
-      if (before.some(a => after.some(b => a[other] < b[other] + b[wide] - HAIR && b[other] < a[other] + a[wide] - HAIR))) out.push({ display, across, at, from: Math.min(...touch.map(a => a[other])), to: Math.max(...touch.map(a => a[other] + a[wide])) });
+    const edges = mine.flatMap(a => [{ at: a[start], ends: false, a }, { at: a[start] + a[long], ends: true, a }]).sort((x, y) => x.at - y.at), lines: (typeof edges)[] = [];
+    for (const e of edges) { const last = lines.at(-1); if (last && e.at - last.at(-1)!.at <= GAP) last.push(e); else lines.push([e]); }
+    for (const line of lines) {
+      const before = line.filter(e => e.ends).map(e => e.a), after = line.filter(e => !e.ends).map(e => e.a), touch = [...before, ...after], low = line[0].at, high = line.at(-1)!.at;
+      if (before.some(a => after.some(b => a[other] < b[other] + b[wide] - HAIR && b[other] < a[other] + a[wide] - HAIR))) out.push({ display, across, at: (low + high) / 2, room: high - low, from: Math.min(...touch.map(a => a[other])), to: Math.max(...touch.map(a => a[other] + a[wide])) });
     }
   }
   return out;
 }
-/** Everything that touches the line goes along, those behind others as well, and nothing becomes too small. */
-export function drag(regions: Regions, { display, across, at }: Divider, to: number): Regions {
-  const start = across ? 1 : 0, long = across ? 3 : 2, mine = Object.values(regions).filter(r => r.display === display).map(r => r.area);
-  const low = Math.max(0, ...mine.filter(a => near(a[start] + a[long], at)).map(a => a[start] + SMALLEST)), high = Math.min(1, ...mine.filter(a => near(a[start], at)).map(a => a[start] + a[long] - SMALLEST));
+/** Everything that touches the line goes along, those behind others as well; the room along it stays, and nothing becomes too small. */
+export function drag(regions: Regions, { display, across, at, room }: Divider, to: number): Regions {
+  const start = across ? 1 : 0, long = across ? 3 : 2, on = (n: number) => Math.abs(n - at) <= room / 2 + HAIR, mine = Object.values(regions).filter(r => r.display === display).map(r => r.area), end = (a: Area) => a[start] + a[long];
+  const low = Math.max(-at + room / 2, ...mine.filter(a => on(end(a))).map(a => a[start] + SMALLEST - end(a))), high = Math.min(1 - at - room / 2, ...mine.filter(a => on(a[start])).map(a => end(a) - SMALLEST - a[start]));
   if (low > high) return regions;
-  const goal = Math.max(low, Math.min(high, to));
+  const by = Math.max(low, Math.min(high, to - at));
   return Object.fromEntries(Object.entries(regions).map(([id, r]) => {
-    if (r.display !== display) return [id, r];
+    if (r.display !== display || (!on(r.area[start]) && !on(end(r.area)))) return [id, r];
     const area = [...r.area] as [number, number, number, number];
-    if (near(area[start] + area[long], at)) area[long] = goal - area[start]; else if (near(area[start], at)) { area[long] = area[start] + area[long] - goal; area[start] = goal; } else return [id, r];
+    if (on(end(r.area))) area[long] += by; else { area[start] += by; area[long] -= by; }
     return [id, { display, area }];
   }));
 }

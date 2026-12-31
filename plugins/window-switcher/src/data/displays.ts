@@ -4,7 +4,7 @@
 // layout; for one nobody has arranged yet a place is suggested from the layout used last, and not stored.
 import type { ManagedScreen, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import { digest } from '../text.ts';
-import { samePlace, suggest, type Regions, type Shape } from './layout.ts';
+import { suggest, type Regions, type Shape } from './layout.ts';
 import { LIMITS } from './parse.ts';
 import type { ContainerLayout, DisplayConfiguration, Displays, Part, ScreenRegion, Workspace } from './types.ts';
 
@@ -77,8 +77,13 @@ export function current(all: Displays, screens: readonly ManagedScreen[]): Displ
   const keys = keysOf(screens).map(k => k.key), form = shape(drawn(screens)), mine = all.configurations.filter(c => sameSet(all.screens[c.id], keys));
   return mine.find(c => c.displays.length && all.screens[c.id].join() === keys.join() && shape(c.displays) === form) ?? mine.find(c => !c.displays.length);
 }
-/** The set there is now, made when it is new. One of 0.3.0 learns where its displays are. `name`: by how many there are. */
-export function ensure(all: Displays, screens: readonly ManagedScreen[], now: number, name: (displays: number) => string): { all: Displays; id: string } {
+/** The one that belongs to the computer itself, as far as the system names it so. */
+export const builtIn = ({ name }: Pick<ManagedScreen, 'name'>): boolean => /built-?in|内建|內建|内蔵|color lcd/i.test(name);
+/** What a set of displays is called, until the user says otherwise: by how many there are. A second one that would be called the same gets a number. */
+export type Naming = (screens: readonly ManagedScreen[]) => string;
+function unused(all: Displays, name: string): string { const taken = new Set(all.configurations.map(c => c.name)); for (let n = 2, text = name; ; n++) { if (!taken.has(text)) return text; text = `${name} ${n}`; } }
+/** The set there is now, made when it is new. One of 0.3.0 learns where its displays are. */
+export function ensure(all: Displays, screens: readonly ManagedScreen[], now: number, name: Naming): { all: Displays; id: string } {
   const there = current(all, screens), keys = keysOf(screens).map(k => k.key), displays = drawn(screens);
   if (there?.displays.length) {
     const same = JSON.stringify(there.displays) === JSON.stringify(displays);
@@ -87,10 +92,10 @@ export function ensure(all: Displays, screens: readonly ManagedScreen[], now: nu
   if (there) {
     const old = all.screens[there.id], at = (r: ScreenRegion | null): ScreenRegion | null => r && [keys.indexOf(old[r[0]]), r[1], r[2], r[3], r[4]];
     const layouts = Object.fromEntries(Object.entries(there.layouts).map(([workspace, l]) => [workspace, Object.fromEntries(Object.entries(l).map(([id, r]) => [id, at(r)]))]));
-    return { id: there.id, all: { configurations: all.configurations.map(c => c === there ? { ...c, name: c.name || name(keys.length), displays, layouts } : c), screens: { ...all.screens, [there.id]: keys } } };
+    return { id: there.id, all: { configurations: all.configurations.map(c => c === there ? { ...c, name: c.name || unused(all, name(screens)), displays, layouts } : c), screens: { ...all.screens, [there.id]: keys } } };
   }
   const id = digest(['displays', ...keys, shape(displays)].join('\0'));
-  const configurations = [...all.configurations, { id, name: name(keys.length), used: now, displays, layouts: {} }].sort((a, b) => b.used - a.used).slice(0, LIMITS.configurations);
+  const configurations = [...all.configurations, { id, name: unused(all, name(screens)), used: now, displays, layouts: {} }].sort((a, b) => b.used - a.used).slice(0, LIMITS.configurations);
   return { id, all: { configurations, screens: Object.fromEntries(configurations.map(c => [c.id, c.id === id ? keys : all.screens[c.id]])) } };
 }
 
@@ -139,17 +144,23 @@ export function regionsFor(all: Displays, screens: readonly ManagedScreen[], wor
   if (lead) for (const id of ids) if (!regions[id] && here[id] === undefined && !others.some(l => l[id] === null)) { regions[id] = regions[lead.id]; suggested.push(id); }
   return { regions, suggested };
 }
-/** These are the places the user would see anyway: they need not be written down. */
-export const asSuggested = (regions: Regions, screens: readonly ManagedScreen[], boxes: Workspace['containers']): boolean => { const s = suggest(boxes, shapesOf(screens)); return boxes.every(b => samePlace(regions[b.id], s[b.id])); };
+/** What applies where the user has set nothing on these displays: what "as suggested" goes back to. Everything has a place in it. */
+export function suggestion(all: Displays, screens: readonly ManagedScreen[], workspace: Pick<Workspace, 'id' | 'containers'>): Regions {
+  const { regions } = regionsFor(unput(all, screens, workspace.id), screens, workspace, true);
+  return workspace.containers.every(c => regions[c.id]) ? regions : suggest(workspace.containers, shapesOf(screens));
+}
+
 
 // ---------------------------------------------------------------- changes
 /** Stores places for the displays there are now. `null`: the windows of this container stay where they are. */
-export function put(all: Displays, screens: readonly ManagedScreen[], workspace: string, changes: Record<string, Region | null>, now: number, name: (displays: number) => string): Displays {
+export function put(all: Displays, screens: readonly ManagedScreen[], workspace: string, changes: Record<string, Region | null>, now: number, name: Naming): Displays {
   if (!screens.length) return all;
   const { all: next, id } = ensure(all, screens, now, name), keys = next.screens[id], packedOnes: ContainerLayout = {};
   for (const [container, r] of Object.entries(changes)) { const p = r && packed(r, keys); if (p !== undefined) packedOnes[container] = p; }
   return { ...next, configurations: next.configurations.map(c => c.id === id ? { ...c, used: now, layouts: { ...c.layouts, [workspace]: { ...c.layouts[workspace], ...packedOnes } } } : c) };
 }
+/** This set of displays has another name. */
+export function rename(all: Displays, screens: readonly ManagedScreen[], text: string, now: number, name: Naming): Displays { const { all: next, id } = ensure(all, screens, now, name); return { ...next, configurations: next.configurations.map(c => c.id === id ? { ...c, name: text } : c) }; }
 /** Back to what is suggested, on the displays there are now. */
 export function unput(all: Displays, screens: readonly ManagedScreen[], workspace: string): Displays {
   const now = current(all, screens);

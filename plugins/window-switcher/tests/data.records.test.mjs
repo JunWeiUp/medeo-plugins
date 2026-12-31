@@ -84,7 +84,7 @@ test('letters somebody learned are put together, and one that is removed goes on
 
 test('the other devices are there to look at; nobody changes what is another one\'s', async () => {
   const cloud = account(), a = await device(cloud), b = await device(cloud, {}, { id: 'pc1', name: '家里的笔记本' });
-  a.displays = displays.put(displays.NONE, [LAP], 'w1', { c1: { display: LAP.uuid, area: [0, 0, 0.6, 1] } }, 5, n => `${n} 块屏`);
+  a.displays = displays.put(displays.NONE, [LAP], 'w1', { c1: { display: LAP.uuid, area: [0, 0, 0.6, 1] } }, 5, s => `${s.length} 块屏`);
   await a.sync.round(); await b.sync.round(); await b.sync.round();
   const [other] = b.sync.devices();
   assert.deepEqual([other.device.name, other.configurations.map(c => [c.name, c.layouts.w1.c1])], ['Mac', [['1 块屏', [0, 0, 0, 60, 100]]]]);

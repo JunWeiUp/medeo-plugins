@@ -23,6 +23,8 @@ export const SCENES = {
   grey: { medeo: ({ win, W, H }) => ({ storage: saved(pinned({ group: 'use' }), undefined, 'w1'), windows: ARRANGED({ win, W, H }).filter(w => w.application !== 'ChatGPT' && w.application !== 'Obsidian'), installed: ['Google Chrome', 'VS Code', 'ChatGPT', 'Claude', '访达'], bare: [], badges: {} }) },
   /** WF-3: "Save as Workspace" is at the bottom of the sidebar. */
   save: { medeo: s => ({ storage: saved(pinned(), []), windows: ARRANGED(s) }), then: async ({ fake, win, W, H }) => { await wait(600); fake.changed([...fake.windows, ZSH({ win, W, H })]); } },
+  /** WF-6 and figure 13: where the groups are, on one display and on two. */
+  layout: { medeo: s => ({ storage: saved({ ...pinned({ group: 'use' }), laid: ['w1'] }, undefined, 'w1'), windows: ARRANGED(s) }), then: async ({ fake }) => { await wait(400); fake.layout?.(); } },
   flat: { medeo: { storage: saved(pinned({ group: 'none' }), []) } },
   states: { medeo: { storage: saved(pinned(), []) }, then: async ({ fake }) => { await wait(300); fake.edit('cl', { minimized: true }); fake.edit('ob', { hidden: true }); fake.edit('fd', { reason: 'not_answering' }); fake.edit('zs', { reason: 'elevated', limits: ['move', 'hide', 'close', 'minimize'] }); } },
   denied: { medeo: { trusted: false, storage: saved({ ...pinned(), told: ['intro', 'first'] }, []) } },

@@ -26,7 +26,7 @@ function world(options = {}) {
   const row = (id, make) => { const one = w.windows.find(o => o.id === id); if (!one) return { id, error: 'resource_missing' }; if (w.refuse[one.application]) return { id, error: w.refuse[one.application] }; return { id, ...make(one) }; };
   const where = (windows, workspace) => ws.assign(windows, workspace, { book: known, binding: id => w.recog.of(id), unsure: w.recog.unsure });
   const ports = {
-    now: () => w.clock, pause: async ms => { w.clock += ms; w.dragging = false; }, laid: id => w.laid.has(id), hidden: () => w.disk.hidden, setHidden: ids => save('hidden', ids), hiding: () => w.hiding, dragging: () => w.dragging, screens: async () => w.screens, workspace: () => w.disk.now, setWorkspace: async s => { save('now', s); }, assigned: where, nameOf: n => `${n}`, reserve: () => w.reserve, repositions: () => w.reposition, leave: o => w.left.has(o.application),
+    now: () => w.clock, pause: async ms => { w.clock += ms; w.dragging = false; }, laid: id => w.laid.has(id), hidden: () => w.disk.hidden, setHidden: ids => save('hidden', ids), hiding: () => w.hiding, dragging: () => w.dragging, screens: async () => w.screens, workspace: () => w.disk.now, setWorkspace: async s => { save('now', s); }, assigned: where, nameOf: s => `${s.length}`, reserve: () => w.reserve, repositions: () => w.reposition, leave: o => w.left.has(o.application),
     displays: () => w.disk.displays, setDisplays: async next => save('displays', next), aside: o => roleOf(o, known) === 'ignore', traits: o => known.traits(o.application_id), later: ms => w.timers.push(ms), flush: async () => save('bindings', w.recog.stored()),
     place: async items => { w.calls.push(['place', items.map(i => i.id)]); return items.map(({ id, ...frame }) => row(id, one => { if (w.lazy && one.parked) { one.frame = frame; return { frame, resized: true }; } const [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.frame = { ...frame, width: Math.max(mw, frame.width), height: Math.max(mh, frame.height) }; return { frame: one.frame, resized: true }; })); },
     show: async ids => { ids ??= w.windows.filter(o => o.parked).map(o => o.id); w.calls.push(['show', ids]); return ids.map(id => row(id, one => { const by = one.parked ? 'application' : null, [mw, mh] = w.smallest[one.application] ?? [0, 0]; one.parked = one.hidden = false; if (w.lazy && by) one.frame = { ...one.frame, width: Math.max(mw, one.frame.width), height: Math.max(mh, one.frame.height) }; return { by, frame: one.frame }; })); },
@@ -306,9 +306,9 @@ test('a workspace that is saved is the one that is shown, and nothing moves; a w
   const w = world({ spaces: [space('w1', WEB, DEV), space('w2', box('mail', rule('Maily')))] }), top = { ...L, height: 480 }, low = { ...L, y: 520, height: 480 };
   const a = w.open('Webby', 'a', { frame: top }), b = w.open('Webby', 'b', { frame: low }); w.open('Devy', 'x', { frame: R }); w.open('Maily', 'm', { frame: F(300) });
   await w.start(); await w.wait(1500);
-  const { regions, parts } = await w.keeper.present(w.spaces[0], w.windows); assert.deepEqual([regions, ['a', 'b', 'x'].map(t => parts.get(w.of(t).id))], [{ web: at('lap', ...LEFT), dev: at('lap', ...RIGHT) }, [[0, 0, 100, 50], [0, 50, 100, 50], undefined]]);
+  const { regions, parts } = await w.keeper.present(w.spaces[0], w.windows); assert.deepEqual([regions, ['a', 'b', 'x'].map(t => parts.get(w.of(t).id).area)], [{ web: at('lap', ...LEFT), dev: at('lap', ...RIGHT) }, [[0, 0, 100, 50], [0, 50, 100, 50], undefined]]);
   await w.keeper.adopt(w.spaces[0], regions); assert.deepEqual([w.current(), w.moved(), w.hid()], ['w1', 0, []]);
-  for (const o of [a, b]) w.recog.place(o, 'w1', { container: 'web', by: 'rule', at: w.clock, area: parts.get(o.id) });
+  for (const o of [a, b]) w.recog.place(o, 'w1', { container: 'web', by: 'rule', at: w.clock, area: parts.get(o.id).area });
   await w.go('w2'); a.frame = F(10); b.frame = F(20); await w.go('w1'); assert.deepEqual([a.frame, b.frame], [top, low]);
 });
 test('nobody has laid it out here yet: nothing moves; once the user has agreed to it, its windows go to the places that are suggested', async () => {

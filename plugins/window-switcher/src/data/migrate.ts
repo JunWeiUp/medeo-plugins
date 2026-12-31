@@ -13,8 +13,8 @@ import { type AppSetting, type Displays, type Files, type Here, type LearnedAbbr
 
 export interface Context {
   now: number; system: System; screens: readonly ManagedScreen[]; catalog?: Catalog;
-  /** `工作区 3`, and what a set of so many displays is called. */
-  name(n: number): string; displays(count: number): string;
+  /** `工作区 3`, and what a set of so many displays is called; `screens`: they are the ones that are there now. */
+  name(n: number): string; displays(count: number, screens?: readonly ManagedScreen[]): string;
 }
 export interface Made { shared: Shared; displays: Displays; here: Pick<Here, 'reposition' | 'laid'>; now: Now; bindings: WindowBinding[]; files: Files; state: State }
 const idOf = (...parts: string[]) => digest(parts.join('\0'));
@@ -79,10 +79,11 @@ export function convert(old: Old, { now, system, screens, catalog = PACKAGED, na
     }
     // A container without a place had none: its windows stayed where they were, and still do.
     for (const w of workspaces) if (layouts[w.id]) layouts[w.id] = { ...Object.fromEntries(w.containers.map(c => [c.id, null])), ...layouts[w.id] };
-    places = { configurations: [...places.configurations, { id, name: named(l.displays.length), used: l.used, displays: [], layouts }], screens: { ...places.screens, [id]: l.displays } };
+    const there = displays.keysOf(screens).map(k => k.key), same = l.displays.length === there.length && l.displays.every(d => there.includes(d));
+    places = { configurations: [...places.configurations, { id, name: named(l.displays.length, same ? screens : undefined), used: l.used, displays: [], layouts }], screens: { ...places.screens, [id]: l.displays } };
   }
   // Those that are there now learn where they are; the others do when they come back.
-  if (screens.length && displays.current(places, screens)) places = displays.ensure(places, screens, now, named).all;
+  if (screens.length && displays.current(places, screens)) places = displays.ensure(places, screens, now, s => named(s.length, s)).all;
 
   // -------------------------------------------------------------- windows: their titles come when they are seen again
   const bindings: WindowBinding[] = old.marks.map(m => {

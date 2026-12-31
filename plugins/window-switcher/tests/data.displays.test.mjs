@@ -9,7 +9,7 @@ const screen = (uuid, x, y, width, height, more = {}) => ({ id: `n-${uuid}`, uui
 const LAPTOP = screen('lap', 0, 0, 1500, 1000), WIDE = screen('wide', 1500, 0, 3000, 1640), SIDE = screen('side', -1000, 0, 1000, 1640);
 const at = (display, ...area) => ({ display, area }), FULL = [0, 0, 1, 1], LEFT = [0, 0, 0.5, 1], RIGHT = [0.5, 0, 0.5, 1];
 const space = (ids, main) => ({ id: 'w1', containers: ids.map(id => ({ id, priority: id === main ? 'main' : 'side' })) });
-const put = (screens, changes, all = displays.NONE, now = 1, workspace = 'w1') => displays.put(all, screens, workspace, changes, now, n => `${n} 块屏`);
+const put = (screens, changes, all = displays.NONE, now = 1, workspace = 'w1') => displays.put(all, screens, workspace, changes, now, s => `${s.length} 块屏`);
 const of = (all, screens, ids, main) => displays.regionsFor(all, screens, space(ids, main));
 
 test('an area is a part of the display: with another resolution it is the same part, and neighbours touch', () => {

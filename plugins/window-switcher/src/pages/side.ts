@@ -113,7 +113,7 @@ function workspaces(from: HTMLElement): void {
   const v = view, n = v.missing_here;
   // The one that is checked, once more: what is not open is opened, and what was moved goes back (add. 8.1).
   show(menuOf(tr('side.workspaces'), ...v.workspaces.map((w, i): Item => ({ id: `workspace-${i + 1}`, text: w.name, icon: face(w, i), checked: w.id === v.workspace, note: w.keys, run: () => tell({ type: 'workspace', id: w.id }) })),
-    '-', { id: 'again', text: tr(n ? 'side.again.open' : 'side.again', { n: n ?? 0 }), run: () => tell({ type: 'workspace', id: v.workspace! }) },
+    '-', { id: 'again', text: tr(n ? 'side.again.open' : 'side.again', { n: n ?? 0 }), run: () => tell({ type: 'workspace', id: v.workspace! }) }, { id: 'layout', text: tr('side.layout'), run: () => tell({ type: 'layout' }) },
     '-', { id: 'workspace-none', text: tr('side.show_all'), run: () => tell({ type: 'workspace', id: null }) }, ...(v.restore ? [{ id: 'restore', text: tr('side.restore'), run: () => tell({ type: 'restore' }) }] : [])), ...under(from));
 }
 function rowMenu(id: string, x: number, y: number): void {

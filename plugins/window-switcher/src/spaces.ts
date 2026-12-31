@@ -32,9 +32,9 @@ export const nameOf = (row: Pick<Row, 'name' | 'title'>) => [row.name, row.title
 
 export function spaces(ports: Ports) {
   const { kept, switching, tr } = ports, ids = () => kept.shared.workspaces;
-  const undoing = () => ({ id: 'undo', label: tr('moved.undo'), run: () => undo() });
-  /** Windows were moved: how many, and how to have it back (R12). */
-  function tellMoved(moved: number): void { if (moved) ports.say({ text: tr('moved.toast', { n: moved }), actions: [undoing(), { id: 'pause', label: tr('moved.pause'), run: () => kept.set({ reposition: false }) }] }); }
+  const undoing = (also?: () => Promise<unknown>) => ({ id: 'undo', label: tr('moved.undo'), run: async () => { await also?.(); await undo(); } });
+  /** Windows were moved: how many, and how to have it back (R12). By themselves, unless `undo`: what else the user takes back with it. */
+  function tellMoved(moved: number, by?: { undo(): Promise<unknown> }): void { if (moved) ports.say({ text: tr('moved.toast', { n: moved }), actions: by ? [undoing(by.undo)] : [undoing(), { id: 'pause', label: tr('moved.pause'), run: () => kept.set({ reposition: false }) }] }); }
   async function undo(): Promise<void> {
     const { windows: list } = await ports.read(), { focus } = await ports.keep().undo(list);
     ports.changed();
@@ -46,6 +46,8 @@ export function spaces(ports: Ports) {
   async function show(id: string, focus?: string): Promise<void> {
     const turn = switching.moved(), keep = ports.keep(), again = kept.now.workspace === id && focus === undefined;
     ports.leave();
+    // Where its windows are counts, and the user may have moved one just now.
+    ports.changed();
     const { state, windows: list } = await ports.read(), space = ws.find(ids(), id);
     if (state !== 'ready' || !space) return;
     try {
