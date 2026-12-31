@@ -98,6 +98,8 @@ export function fakeMedeo(options = {}) {
     'platform.keep_running': ({ on }) => { wrong('platform.keep_running'); m.keepsRunning = on; return { on }; }, 'applications.catalog': () => m.table ? { sequence: m.table.sequence, data: JSON.stringify(m.table), next: null } : null,
     'applications.list': () => { const entries = (m.installed ?? Object.keys(IDS)).map(app => ({ id: `a-${app}`, title: app, path: `/Applications/${app}.app`, bundle_id: idOf(app), application_id: idOf(app) })); return { status: 'ready', error: null, incomplete: false, total: entries.length, entries }; },
     'applications.state': () => ({ status: 'ready', error: null, launch: m.launched ? { ...m.launched } : null }), 'applications.icons': ({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, `data:image/png;base64,${m.icon ? m.icon(idOf(id.slice(2))) : 'aWNvbg=='}`])), pending: 0 }),
+    /** What the user picks in the dialog of the system, one after the other; nothing: it is closed. */
+    'applications.pick': ({ kind }) => { wrong('applications.pick'); const name = (m.picks ??= []).shift(); if (!name) throw new Error('cancelled'); return { id: `t-${m.nextPick = (m.nextPick ?? 0) + 1}`, kind, name }; },
     'applications.launch': ({ id, activate = true }) => start(id.slice(2), [], activate), 'applications.open': ({ id, targets, activate = true }) => start(id.slice(2), targets, activate),
   };
   if (m.account) {

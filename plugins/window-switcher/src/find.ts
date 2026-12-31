@@ -98,5 +98,12 @@ export function find<T extends Findable>(rows: readonly T[], query: string, taug
     .filter((f): f is typeof f & { rank: number } => f.rank !== undefined)
     .sort((a, b) => a.rank - b.rank || compare(a.row.name, b.row.name) || compare(a.row.title, b.row.title) || a.i - b.i).map(f => f.row);
 }
+/** Apps to choose from: first by the name the user sees, then by their other names. One that only has the letters somewhere is left out,
+ * unless there is nothing better. */
+export function findApps<T extends Findable>(apps: readonly T[], query: string): T[] {
+  const OTHER = 100, fits = apps.flatMap(app => { const own = rank({ name: app.name, title: '' }, query), any = own ?? rank(app, query); return any === undefined ? [] : [{ app, at: own ?? any + OTHER, loose: any >= RANK.scattered }]; });
+  const good = fits.filter(f => !f.loose);
+  return (good.length ? good : fits).sort((a, b) => a.at - b.at || compare(a.app.name, b.app.name)).map(f => f.app);
+}
 /** Letters as they are remembered: small, without spaces. */
 export const typed = (query: string) => fold(query).replace(/\s+/g, '');

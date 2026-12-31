@@ -114,6 +114,13 @@ export function spaces(ports: Ports) {
     if (next && kept.now.workspace === id) await kept.put('now', { ...kept.now, definition: next });
     ports.draw();
   }
+  /** Windows that belong to the workspace that is shown now that it was changed, and were out of sight until then, are there again. */
+  async function recall(id: string): Promise<void> {
+    const space = kept.now.workspace === id ? ws.find(ids(), id) : undefined, keep = ports.keep();
+    if (!space || !keep.on()) return;
+    const { windows: list } = await ports.read(), own = new Set(space.containers.map(c => c.id)), placed = ports.assigned(list, space), come = list.filter(w => w.parked && own.has(placed.get(w.id)?.container ?? '')).map(w => w.id);
+    if (come.length && (await keep.back(come, list)).length) { ports.changed(); await ports.refresh(); }
+  }
   /** Dragged into another container, or out of all of them (`null`): it belongs there from now on, before any rule (R3, B20). What tells it
    * from others stays here; only a window with a project, document or account of its own is one that other devices can know (Q9). */
   async function assign(row: Row, container: string | null): Promise<void> {
@@ -134,6 +141,6 @@ export function spaces(ports: Ports) {
     });
     ports.draw();
   }
-  return { show, launch, all, restore, undo, edit, assign, tellMoved };
+  return { show, launch, all, restore, undo, edit, recall, assign, tellMoved };
 }
 export type Spaces = ReturnType<typeof spaces>;

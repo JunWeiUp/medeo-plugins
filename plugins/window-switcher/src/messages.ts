@@ -1,7 +1,7 @@
 // What the worker and its windows say to each other. A message of the worker reaches every window, so each names the one it is for.
 // Pages get what there is to show, not how: the words on buttons they have themselves.
 import type { Regions, Shape } from './data/layout.ts';
-import type { Grouping, HoldKey, Priority, Range, System } from './data/types.ts';
+import type { Grouping, HoldKey, Overflow, Priority, Range, System, Target } from './data/types.ts';
 import type { State } from './rows.ts';
 import type { Group } from './sidebar.ts';
 
@@ -26,7 +26,7 @@ export interface RowView {
   /** What cannot be done with it. */
   no?: Deed[];
 }
-export interface GroupView { id: string; kind: Group['kind']; name: string; /** Its numbers, `10–19`. */ span?: string; rows: RowView[] }
+export interface GroupView { id: string; kind: Group['kind']; name: string; /** The name of a drawing. */ icon?: string; /** Its numbers, `10–19`. */ span?: string; rows: RowView[] }
 /** What the top of the sidebar says when something is not as usual. `off`: the user left the shortcuts to Contexts, or to the system.
  * `still`: windows are not put back by themselves. */
 export type Chip = { kind: 'off'; contexts: boolean } | { kind: 'paused'; reason: 'secure_input' | 'application' | 'elevated' | 'broken' | 'other'; name?: string; /** Its window can be gone to. */ window?: true } | { kind: 'still' };
@@ -68,7 +68,7 @@ export type FromSide = { from: 'side'; n: number } & (
   | { type: 'assign'; id: string; container: string | null } | { type: 'zones'; zones: Zone[] }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
   /** `null`: none of them, and every window is there. `restore`: to where they were before anything was arranged. `get`: to its download page. */
-  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'layout' } | { type: 'get'; id: string });
+  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'layout' } | { type: 'edit'; id: string } | { type: 'get'; id: string });
 
 /** How a panel was opened: ⌘Tab, ⌘` for the app in use, a switcher the user added; the search, and typing while a key is held. */
 export type PanelKind = 'switch' | 'app' | 'custom' | 'find' | 'hold';
@@ -124,14 +124,34 @@ export type FromLaunch = { from: 'launch' } & ({ type: 'hello' } | { type: 'size
 export type ToAll = { to: 'all'; type: 'icons'; icons: Record<string, string> };
 
 // ---------------------------------------------------------------- the window of Window Management: what it is, and its settings
-export type Tab = 'common' | 'keys' | 'apps' | 'ignore' | 'learn';
+export type Tab = 'spaces' | 'common' | 'keys' | 'apps' | 'ignore' | 'learn';
 /** `intro`: before it is on. `contexts`: the user says whose shortcuts count. `grant`: the system has to let Medeo see windows first. */
 export type HomeStep = 'intro' | 'contexts' | 'grant' | 'settings';
 export type KeyId = 'switch' | 'app' | 'find';
+/** A group of a workspace, as it is edited (figure 9 of the additions). */
+export interface BoxView {
+  id: string; name: string; icon: string; span?: string; priority: Priority; capacity: number | null; overflow: Overflow;
+  /** What it takes: an app, a kind of app, only windows with these words in the title, or a certain window. */
+  takes: { key: string; icon: string; name: string; kind?: true; title?: string; window?: true }[];
+  /** What is opened when the workspace is launched, and with which app; and for which of these it has one. */
+  opens: { key: string; kind: 'file' | 'folder' | 'address'; name: string; with?: string }[]; can: ('file' | 'folder' | 'address')[];
+}
+/** All workspaces, and the one that is looked at. `own`: the key is not the one of its place. `full`: it can have no more groups. */
+export interface SpacesView {
+  list: SpaceView[]; kinds: { id: string; name: string }[]; full?: true;
+  at?: { id: string; name: string; icon: string; keys: string; own?: true; by?: string; open: boolean; boxes: BoxView[] };
+}
+/** What is changed about a workspace, or about one of its groups. */
+export type SpaceChange =
+  | { what: 'name'; text: string } | { what: 'icon'; icon: string } | { what: 'move'; before: string | null } | { what: 'remove' }
+  /** Of a workspace: whether launching it opens what is not open; one more group. */
+  | { what: 'open'; on: boolean } | { what: 'add' }
+  | { what: 'take'; app?: string; kind?: string; title?: string } | { what: 'drop'; key: string } | { what: 'priority'; priority: Priority } | { what: 'limit'; capacity: number | null; overflow: Overflow }
+  | { what: 'attach'; target: Target } | { what: 'address'; url: string } | { what: 'detach'; key: string };
 /** What is held for the numbers, in one word for both of a pair. */
 export type NumberKey = 'Alt' | 'Control' | 'Command';
 export interface SettingsView {
-  system: System;
+  system: System; spaces: SpacesView;
   /** Not as usual: the same as at the top of the sidebar. */
   denied?: true; chip?: Chip;
   /** Missing where this Medeo has no keys for us. Keys are written as they are read: `⌃⌥1`. */
@@ -161,7 +181,9 @@ export type ToHome = { to: 'home' } & (
   | { type: 'settings'; view: SettingsView; tab?: Tab }
   /** What became of keys that were pressed: they can be used, or why not. */
   | { type: 'pressed'; id: string; keys: string; name: string; error?: string }
-  | { type: 'preview'; text: string; app: string | null; windows: string[] });
+  | { type: 'preview'; text: string; app: string | null; windows: string[] }
+  /** This group was added; these apps were found. */
+  | { type: 'added'; id: string } | { type: 'sought'; text: string; apps: { id: string; name: string; icon: string }[] });
 export type FromHome = { from: 'home' } & (
   | { type: 'hello' } | { type: 'later' }
   /** The user has clicked: the page itself has told Medeo to keep us running, which only a click can. */
@@ -170,11 +192,14 @@ export type FromHome = { from: 'home' } & (
   | { type: 'hold'; what: 'find' | 'numbers' | 'workspaces'; key: string | null }
   /** The user is about to press new keys: until they have, none are ours. */
   | { type: 'record'; on: boolean }
-  /** For one of the three; for a switcher (`switcher`, or a new one) they are only looked at. `null`: the usual ones again. */
+  /** The workspace that is looked at; what is changed about it, or about its group `box`; apps of this computer by a few letters. */
+  | { type: 'space'; id: string } | { type: 'edit'; id: string; box?: string; change: SpaceChange } | { type: 'seek'; text: string }
+  /** For one of the three, or `space-` and a workspace; for a switcher (`switcher`, or a new one) they are only looked at. `null`: the usual ones again. */
   | { type: 'press'; id: string; keys: string | null }
   | { type: 'switcher'; id?: string; name: string; workspace: string; container: string | null; keys: string } | { type: 'switcher-gone'; id: string }
   | { type: 'app'; id: string; what: 'show' | 'move' | 'pause'; on: boolean }
-  | { type: 'preview'; app: string | null; text: string } | { type: 'ignore'; app: string | null; text: string } | { type: 'listed'; id: string }
+  /** Which windows have these words in the title: to be ignored, or to go `into` a group. */
+  | { type: 'preview'; app: string | null; text: string; into?: string } | { type: 'ignore'; app: string | null; text: string } | { type: 'listed'; id: string }
   | { type: 'forget'; text: string }
   /** Syncing was turned on or off; the page has asked Medeo itself, as only a window may. */
   | { type: 'sync' } | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' });

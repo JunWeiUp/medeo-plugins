@@ -145,9 +145,9 @@ export function keyboard(ports: Ports) {
     retry(): Promise<void> { sent = ''; lost = undefined; tries = []; return apply(); },
     /** None of them are ours while the user presses new ones: those have to reach the page. */
     suspend(now: boolean): Promise<void> { aside?.(); aside = now ? ports.after(RECORD_MS, () => { aside = undefined; void apply(); }) : undefined; return apply(); },
-    /** Would Medeo give us these, with the settings as they would be then? Who has them if not. */
-    async trial(here: Here, id: string): Promise<Refused | undefined> {
-      const job = work.then(async () => { const wish = watchFor({ ...ports.wish(), here, findElse: false }); sent = ''; return wish.chords.length ? (await ports.native.keys(wish)).refused.find(r => r.id === id) : undefined; });
+    /** Would Medeo give us these, with the settings, or the workspaces, as they would be then? Who has them if not. */
+    async trial(id: string, then: Partial<Pick<Wish, 'here' | 'workspaces'>>): Promise<Refused | undefined> {
+      const job = work.then(async () => { const wish = watchFor({ ...ports.wish(), ...then, findElse: false }); sent = ''; return wish.chords.length ? (await ports.native.keys(wish)).refused.find(r => r.id === id) : undefined; });
       work = job.catch(() => {});
       try { return await job; } finally { void apply(); }
     },

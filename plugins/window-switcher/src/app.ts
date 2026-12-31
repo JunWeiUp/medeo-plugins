@@ -17,6 +17,7 @@ import * as ws from './data/workspaces.ts';
 import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, TOAST_ACTION_MS, WITHOUT_FN } from './defaults.ts';
 import { INSTALLED, desk as deskOf } from './desk.ts';
 import { chordName, holdName } from './data/chords.ts';
+import { editor as editorOf } from './editor.ts';
 import { find, initialsOf, typed } from './find.ts';
 import { home as homeOf } from './home.ts';
 import { strong, texts as textsOf } from './i18n.ts';
@@ -122,7 +123,7 @@ export function run(context: PluginContext) {
   const wantsOf = (space: Workspace): Want[] => wants(space, { windows: desk.now().windows, placed: assigned(desk.now().windows, space), bindings: windows.all(), of: id => windows.of(id), book: books(), forKind: kind => installed.forKind(kind), ignored: (app, title) => isIgnored(app, title, kept.shared.apps, kept.shared.ignore) });
   function wantRow(want: Want): Row {
     const { app, kind, title } = want, found = app ? installed.find(app) : undefined, names = books().names(app), entry = found?.entry, state = !app || found?.state === 'absent' ? 'absent' as const : found?.state === 'strange' ? 'strange' as const : 'missing' as const;
-    return { id: want.id, app, icon: entry ? INSTALLED + entry.id : '', name: app ? books().label(app, texts.locale()) : books().categoryName(kind!, texts.locale()), title: shownTitle(title, names).slice(0, 200), also: [], current: false, state: state === 'missing' && tried.has(want.id) ? 'tried' as const : state, ...(state === 'absent' && app && books().get(app) ? { get: true as const } : {}) };
+    return { id: want.id, app, icon: entry ? INSTALLED + entry.id : '', name: app ? books().label(app, texts.locale()) : books().kindName(kind!, texts.locale()), title: shownTitle(title, names).slice(0, 200), also: [], current: false, state: state === 'missing' && tried.has(want.id) ? 'tried' as const : state, ...(state === 'absent' && app && books().get(app) ? { get: true as const } : {}) };
   }
   /** The workspace the sidebar is about: the one that is shown, once a window of it is open or the user has gone there. Before that, as after
    * the computer was started, there is nothing to group yet, and the workspaces come first of all (WF-4). */
@@ -453,6 +454,7 @@ export function run(context: PluginContext) {
       case 'restore': await spaces.restore(); break;
       case 'save': side.chosen(); await saving.start(); break;
       case 'layout': if (kept.now.workspace) { side.chosen(); await layouting.open(kept.now.workspace); } break;
+      case 'edit': side.chosen(); editing.look(m.id); await home.show('spaces'); break;
       case 'assign': { const row = rowBy(m.id); if (row) await spaces.assign(row, m.container); break; }
       case 'zones': side.zones(m.n, m.zones); break;
       case 'chip': await chipAsked(m.what); break;
@@ -509,9 +511,15 @@ export function run(context: PluginContext) {
       if (display) await side.slide(display, 'first');
     },
   });
+  const allRows = () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; };
+  const editing = editorOf({
+    kept, system: () => system, book: books, locale: () => texts.locale(), tr, say, post: m => void channel.post(m).catch(() => {}), windows: () => windows, list: () => desk.now().windows, all: allRows, assigned, installed, spaces, views: () => spaceViews(false), change,
+    put: (name, next) => kept.put(name, next).catch(failedToSave), refused: id => settings.refused(id), changed: () => draw(), failed: warn('editor'),
+    icons: ids => { if (ids.some(id => !desk.icons.has(id))) void icons(ids).catch(warn('icons')); },
+  });
   const settings = settingsOf({
-    kept, keys, system: () => system, able: () => able, book: books, locale: () => texts.locale(), tr, icons: () => desk.icons, known: id => !!windows.byId(id), chip: chipNow, denied: () => desk.now().state === 'denied', trackpad: () => pad, synced: () => syncing.on() ? syncing.state() : undefined, say, post: m => void channel.post(m).catch(() => {}), change, set,
-    all: () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; },
+    spaces: () => editing.view(), edit: spaces.edit, kept, keys, system: () => system, able: () => able, book: books, locale: () => texts.locale(), tr, icons: () => desk.icons, known: id => !!windows.byId(id), chip: chipNow, denied: () => desk.now().state === 'denied', trackpad: () => pad, synced: () => syncing.on() ? syncing.state() : undefined, say, post: m => void channel.post(m).catch(() => {}), change, set,
+    all: allRows,
   });
   async function fromHome(m: FromHome): Promise<void> {
     if (m.type === 'hello') sendIcons();
@@ -519,7 +527,7 @@ export function run(context: PluginContext) {
     if (m.type === 'sync') { syncSoon(0); return; }
     if (m.type === 'chip') { await chipAsked(m.what); return; }
     if (m.type === 'hello' || m.type === 'later' || m.type === 'on' || m.type === 'contexts' || m.type === 'tab') return home.heard(m);
-    if (started) await settings.heard(m);
+    if (started) await (m.type === 'space' || m.type === 'edit' || m.type === 'seek' || (m.type === 'preview' && m.into) ? editing : settings).heard(m);
   }
   /** Hidden windows come back, the keys are the system's again, and nothing is watched any more (B32, R17). */
   async function turnOff(): Promise<void> { panel.close(); if (keep.on()) await keep.release().catch(warn('off')); await set({ on: false }); await turn(false); await home.off(); }

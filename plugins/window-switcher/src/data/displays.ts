@@ -167,6 +167,11 @@ export function unput(all: Displays, screens: readonly ManagedScreen[], workspac
   return now && workspace in now.layouts ? { ...all, configurations: all.configurations.map(c => c === now ? { ...c, layouts: without(c.layouts, workspace) } : c) } : all;
 }
 const without = <T>(record: Record<string, T>, id: string): Record<string, T> => { const { [id]: _, ...rest } = record; return rest; };
+/** What was known of the places of a workspace, or of one container of it, is known again: it was only just forgotten. */
+export const recall = (all: Displays, was: Displays, workspace: string, container?: string): Displays => ({ ...all, configurations: all.configurations.map(c => {
+  const layout = was.configurations.find(o => o.id === c.id)?.layouts[workspace];
+  return !layout || (container !== undefined && !(container in layout)) ? c : { ...c, layouts: { ...c.layouts, [workspace]: container === undefined ? layout : { ...c.layouts[workspace], [container]: layout[container] } } };
+}) });
 export const forgetWorkspace = (all: Displays, workspace: string): Displays => all.configurations.some(c => workspace in c.layouts)
   ? { ...all, configurations: all.configurations.map(c => ({ ...c, layouts: without(c.layouts, workspace) })) } : all;
 export const forgetContainer = (all: Displays, workspace: string, container: string): Displays => all.configurations.some(c => container in (c.layouts[workspace] ?? {}))

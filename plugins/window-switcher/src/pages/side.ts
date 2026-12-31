@@ -5,7 +5,7 @@ import { SWIPE_AWAY } from '../defaults.ts';
 import { texts } from '../i18n.ts';
 import type { Deed, FromSide, GroupView, Place, RowView, SideView, SpaceView, ToAll, ToSide, Zone } from '../messages.ts';
 import { button, chevron, el, iconOf, icons, send, steady } from './dom.ts';
-import { face } from './shapes.ts';
+import { face, shape } from './shapes.ts';
 
 const n = Number(document.documentElement.dataset.n), me = `side-${n}`, t = texts(), tr = t.tr;
 const card = document.getElementById('side')!, top = el('header', { class: 'top' }), list = el('div', { class: 'list', testid: 'list' }), foot = el('footer', { class: 'foot' });
@@ -64,7 +64,7 @@ function draw(): void {
   list.replaceChildren(...spaces, ...v.groups.flatMap(g => {
     const rows = g.rows.map(r => rowOf(r, g));
     if (!g.name) return rows;
-    const head = el('div', { class: `head ${g.kind}`, testid: 'group' }, el('span', { class: 't' }, g.name), el('span', { class: 'note' }, count(g)));
+    const drawing = g.icon ? shape(g.icon) : undefined, head = el('div', { class: `head ${g.kind}`, testid: 'group' }, drawing, el('span', { class: 't' }, g.name), el('span', { class: 'note' }, count(g)));
     head.dataset.group = g.id; head.classList.toggle('move', g.kind === 'app' || g.kind === 'use');
     return [head, ...rows];
   }));
@@ -72,12 +72,12 @@ function draw(): void {
   list.scrollTop = at;
   const drag = v.group === 'use' && v.groups.some(g => g.kind === 'rest') && !v.missing && !v.first;
   foot.replaceChildren(...(v.missing ? [el('span', { class: 'note' }, tr('side.missing', { n: v.missing })), button(tr('side.all'), 'all', () => tell({ type: 'range', range: 'all' }), 'plain')] : v.first ? [el('span', { class: 'note' }, tr('side.first'))] : drag ? [el('span', { class: 'note' }, tr('side.drag'))] : []), ...(v.save ? [button(tr('side.save'), 'save', () => tell({ type: 'save' }), v.workspaces.length ? 'save' : 'primary save')] : []));
-  if (menu?.row && !v.groups.some(g => g.rows.some(r => r.id === menu!.row))) shut();
+  if (menu?.row && !v.groups.some(g => g.rows.some(r => r.id === menu!.row)) && !v.workspaces.some(w => w.id === menu!.row)) shut();
   mark(); light(under_); zonesSoon();
 }
 const redraw = steady(draw);
 /** The row a menu is about stands out. */
-const mark = () => { for (const r of list.querySelectorAll<HTMLElement>('.row')) r.classList.toggle('about', !!menu?.row && r.dataset.id === menu.row); };
+const mark = () => { for (const r of list.querySelectorAll<HTMLElement>('.row')) r.classList.toggle('about', !!menu?.row && (r.dataset.id ?? r.dataset.space) === menu.row); };
 
 // ---------------------------------------------------------------- menus: they stay inside the card, which is all there is of the window
 const box = () => card.getBoundingClientRect();
@@ -114,9 +114,11 @@ function workspaces(from: HTMLElement): void {
   const v = view, n = v.missing_here;
   // The one that is checked, once more: what is not open is opened, and what was moved goes back (add. 8.1).
   show(menuOf(tr('side.workspaces'), ...v.workspaces.map((w, i): Item => ({ id: `workspace-${i + 1}`, text: w.name, icon: face(w, i), checked: w.id === v.workspace, note: w.keys, run: () => tell({ type: 'workspace', id: w.id }) })),
-    '-', { id: 'again', text: tr(n ? 'side.again.open' : 'side.again', { n: n ?? 0 }), run: () => tell({ type: 'workspace', id: v.workspace! }) }, { id: 'layout', text: tr('side.layout'), run: () => tell({ type: 'layout' }) },
+    '-', { id: 'again', text: tr(n ? 'side.again.open' : 'side.again', { n: n ?? 0 }), run: () => tell({ type: 'workspace', id: v.workspace! }) }, { id: 'layout', text: tr('side.layout'), run: () => tell({ type: 'layout' }) }, { id: 'edit', text: tr('side.edit'), run: () => tell({ type: 'edit', id: v.workspace! }) },
     '-', { id: 'workspace-none', text: tr('side.show_all'), run: () => tell({ type: 'workspace', id: null }) }, ...(v.restore ? [{ id: 'restore', text: tr('side.restore'), run: () => tell({ type: 'restore' }) }] : [])), ...under(from));
 }
+/** Of a workspace, where they come first of all (add. 8). */
+function spaceMenu(id: string, x: number, y: number): void { const w = view?.workspaces.find(w => w.id === id); if (w) show(menuOf(w.name, { id: 'launch', text: tr('side.launch'), run: () => tell({ type: 'workspace', id }) }, { id: 'edit', text: tr('side.edit'), run: () => tell({ type: 'edit', id }) }), x, y, id); }
 function rowMenu(id: string, x: number, y: number): void {
   const row = view?.groups.flatMap(g => g.rows).find(r => r.id === id);
   if (!view || !row) return;
@@ -230,7 +232,7 @@ list.addEventListener('click', e => {
   tell(row.dataset.space ? { type: 'workspace', id: row.dataset.space } : { type: 'pick', id: row.dataset.id! });
 });
 card.addEventListener('pointerdown', e => { if (menu && !menu.box.contains(e.target as Node) && !(e.target as HTMLElement).closest('[aria-expanded]')) { const was = menu.row; shut(); if (was || (e.target as HTMLElement).closest('.row')) dropped = performance.now() + 200; } }, true);
-list.addEventListener('contextmenu', e => { e.preventDefault(); const row = (e.target as HTMLElement).closest<HTMLElement>('.row'); if (row?.dataset.id) rowMenu(row.dataset.id, e.clientX, e.clientY); });
+list.addEventListener('contextmenu', e => { e.preventDefault(); const row = (e.target as HTMLElement).closest<HTMLElement>('.row'); if (row?.dataset.id) rowMenu(row.dataset.id, e.clientX, e.clientY); else if (row?.dataset.space) spaceMenu(row.dataset.space, e.clientX, e.clientY); });
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (drag?.on) stop(); else shut(); } });
 let swiped = 0, still = 0;

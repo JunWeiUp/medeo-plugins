@@ -1,20 +1,23 @@
-// The page of the window of Window Management: what it is, whose shortcuts count, the permission, and the five pages of settings. It
-// draws what the worker sends; what is under way in it is a form that is filled in, and keys that are about to be pressed.
+// The page of the window of Window Management: what it is, whose shortcuts count, the permission, and the settings. It draws what the worker
+// sends; what is under way in it is a form that is filled in, and keys that are about to be pressed. The page about workspaces is in
+// src/pages/spaces.ts.
 import { capabilities, channel } from '@one2x/medeo-plugin-sdk';
 import { chordOf, heldName, holdName } from '../data/chords.ts';
 import { COLLECTION } from '../data/records.ts';
 import { texts } from '../i18n.ts';
 import type { FromHome, HomeStep, SettingsView, Tab, ToAll, ToHome } from '../messages.ts';
-import { button, el, iconOf, icons, send, steady } from './dom.ts';
+import { actions, app, field, input, name, pick, row, rows, small, toggle } from './controls.ts';
+import { button, el, icons, send, steady } from './dom.ts';
+import { spacesPage } from './spaces.ts';
 
-const root = document.getElementById('home')!, t = texts(), tr = t.tr, TABS: Tab[] = ['common', 'keys', 'apps', 'ignore', 'learn'];
+const root = document.getElementById('home')!, t = texts(), tr = t.tr, TABS: Tab[] = ['spaces', 'common', 'keys', 'apps', 'ignore', 'learn'];
 /** Keys that are not pressed in this time are not wanted. As in src/keyboard.ts. */
 const RECORD_MS = 15_000;
 type Said = FromHome extends infer M ? M extends FromHome ? Omit<M, 'from'> : never : never;
 const tell = (m: Said) => send({ from: 'home', ...m });
 type Form = { kind: 'switcher'; id?: string; name: string; at: number; keys: string; shown: string } | { kind: 'ignore'; app: string | null; text: string; windows?: string[] };
 let now: Extract<ToHome, { type: 'step' }> | undefined, view: SettingsView | undefined, tab: Tab = 'common', busy = false, asked: HomeStep | undefined, problem = '';
-let form: Form | undefined, recording: { id: string; stop(): void } | undefined, wrong: { id: string; text: string } | undefined, composing = false, late = false;
+let form: Form | undefined, recording: { id: string; stop(): void } | undefined, wrong: { id: string; text: string } | undefined, composing = false, late = false, dragging = false, drawing = false;
 
 // ---------------------------------------------------------------- what only this window may ask of Medeo
 const allow = () => void capabilities.invoke('window_management.request').catch(() => {});
@@ -29,24 +32,6 @@ const turnOn = () => once(async () => { if (await keep(true)) tell({ type: 'on' 
 const turnOff = () => once(async () => { if (await keep(false)) tell({ type: 'off' }); else problem = tr('intro.failed'); });
 const sync = (on: boolean) => once(async () => { await capabilities.invoke('storage.sync_enable', { enabled: on, collection: COLLECTION }).catch(error => console.warn('sync', error)); tell({ type: 'sync' }); });
 
-// ---------------------------------------------------------------- parts
-const actions = (...all: (HTMLElement | undefined | false)[]) => el('div', { class: 'actions' }, ...all.filter((e): e is HTMLElement => !!e));
-const name = <E extends HTMLElement>(e: E, id: string): E => { e.dataset.f = id; return e; };
-function toggle(on: boolean, id: string, label: string, run: (on: boolean) => void, off = false): HTMLElement {
-  const e = name(button('', id, () => { const next = e.getAttribute('aria-checked') !== 'true'; e.setAttribute('aria-checked', String(next)); run(next); }, 'switch'), id);
-  e.setAttribute('role', 'switch'); e.setAttribute('aria-checked', String(on)); e.setAttribute('aria-label', label); e.disabled = off;
-  return e;
-}
-const small = (text: string, id: string, run: () => void, cls = '') => name(button(text, id, run, `small ${cls}`), id);
-const row = (title: Node | string, detail: string | (Node | string)[], ...controls: (HTMLElement | undefined | false)[]) => el('div', { class: 'set' }, el('div', { class: 'what' }, el('span', {}, title), ...(typeof detail === 'string' ? detail ? [el('small', {}, detail)] : [] : detail.map(d => el('small', {}, d)))), ...controls.filter((e): e is HTMLElement => !!e));
-function pick(id: string, label: string, value: string, options: [string, string][], run: (value: string) => void): HTMLElement {
-  const e = name(el('select', { testid: id, label }, ...options.map(([v, text]) => { const o = el('option', {}, text); o.value = v; o.selected = v === value; return o; })), id);
-  e.addEventListener('change', () => run(e.value));
-  return e;
-}
-/** An app by its icon and its name. */
-const app = (icon: string, text: Node | string) => el('span', { class: 'app' }, iconOf(icon), el('span', { class: 't' }, text));
-const rows = (...all: (Node | false | undefined)[]) => all.filter((e): e is Node => !!e);
 
 // ---------------------------------------------------------------- before it is on
 const heading = (text: string) => el('h1', {}, text);
@@ -80,7 +65,9 @@ function keyCell(id: string, shown: string, changed = false): HTMLElement[] {
 }
 const unable = (by?: string) => by ? [el('span', { class: 'wrong' }, by)] : [];
 const fault = (id: string) => wrong?.id === id ? [el('span', { class: 'wrong', role: 'alert' }, wrong.text)] : [];
+const spaces = spacesPage({ tr, locale: t.locale, tell, paint: () => paint(), hold: on => { dragging = on; if (!on && late) { late = false; paint(); } }, drawing: () => drawing, keys: keyCell, fault, choose: id => choose(id) });
 const pages: Record<Tab, (v: SettingsView) => Node[]> = {
+  spaces: v => spaces.draw(v),
   common(v) {
     const k = v.keys, s = v.sync, line = !s ? '' : !s.on ? tr('sync.off') : s.status === 'signed_out' ? tr('sync.signed_out') : s.status === 'needs_confirmation' ? tr('sync.asks') : s.status === 'up_to_date' && s.at ? tr('sync.done', { time: new Intl.DateTimeFormat(t.locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(s.at) }) : tr('sync.waiting');
     return rows(
@@ -118,14 +105,6 @@ const pages: Record<Tab, (v: SettingsView) => Node[]> = {
   },
   learn: v => [el('p', { class: 'note' }, tr('learned.what')), ...(v.learned.length ? v.learned.map(l => row(el('span', { class: 'learned' }, el('b', {}, l.text), el('span', { class: 'to' }, '→'), app(l.icon, [l.name, l.title].filter(Boolean).join(' '))), l.title === undefined ? tr('learned.closed') : '', small(tr('form.delete'), `forget-${l.text}`, () => tell({ type: 'forget', text: l.text })))) : [el('p', { class: 'empty' }, tr('learned.empty'))])],
 };
-const field = (label: string, ...inside: (Node | string)[]) => el('div', { class: 'field' }, el('span', {}, label), el('span', { class: 'inside' }, ...inside));
-function input(id: string, label: string, value: string, hint: string, changed: (text: string) => void, done: () => void): HTMLInputElement {
-  const e = name(el('input', { testid: id, label }), id);
-  e.type = 'text'; e.value = value; e.placeholder = hint; e.autocomplete = 'off'; e.spellcheck = false; e.maxLength = 120;
-  e.addEventListener('input', () => changed(e.value));
-  e.addEventListener('keydown', event => { if (event.isComposing || event.keyCode === 229) return; if (event.key === 'Enter') { event.preventDefault(); done(); } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); shut(); } });
-  return e;
-}
 const shut = () => { stop(); form = undefined; paint(); };
 function switcherForm(k: NonNullable<SettingsView['keys']>, f: Extract<Form, { kind: 'switcher' }>): HTMLElement {
   const place = k.places[f.at] ?? k.places[0], good = !!(f.keys || f.shown), save = () => {
@@ -136,7 +115,7 @@ function switcherForm(k: NonNullable<SettingsView['keys']>, f: Extract<Form, { k
   const saves = button(tr('form.save'), 'save-switcher', save, 'primary small');
   saves.disabled = !good;
   return el('div', { class: 'form', role: 'group', label: tr('switchers.title') },
-    field(tr('form.name'), input('switcher-name', tr('form.name'), f.name, k.name, text => { f.name = text; }, save)),
+    field(tr('form.name'), input('switcher-name', tr('form.name'), f.name, k.name, text => { f.name = text; }, save, shut)),
     field(tr('form.only'), pick('switcher-only', tr('form.only'), String(k.places.indexOf(place)), k.places.map((p, i): [string, string] => [String(i), p.container === null ? tr('form.all', { name: p.name }) : `  ${p.name}`]), at => { f.at = Number(at); })),
     field(tr('form.keys'), ...keyCell(f.id ?? 'new', f.shown), ...(!good && k.suggest && recording === undefined ? [small(tr('form.use', { keys: k.suggest.name }), 'suggest', () => { record(f.id ?? 'new'); tell({ type: 'press', id: f.id ?? 'new', keys: k.suggest!.keys }); }, 'plain')] : [])),
     ...fault(f.id ?? 'new'), actions(saves, small(tr('form.cancel'), 'cancel', shut)));
@@ -148,7 +127,7 @@ function ignoreForm(v: SettingsView, f: Extract<Form, { kind: 'ignore' }>): HTML
   saves.disabled = !text;
   return el('div', { class: 'form', role: 'group', label: tr('ignored.add') },
     field(tr('apps.app'), pick('ignore-app', tr('apps.app'), f.app ?? '', [['', tr('ignored.any')], ...v.apps.map((a): [string, string] => [a.id, a.name])], id => { f.app = id || null; look(); })),
-    field(tr('ignored.text'), input('ignore-text', tr('ignored.text'), f.text, tr('ignored.hint'), value => { f.text = value; saves.disabled = !value.trim(); look(); }, save)),
+    field(tr('ignored.text'), input('ignore-text', tr('ignored.text'), f.text, tr('ignored.hint'), value => { f.text = value; saves.disabled = !value.trim(); look(); }, save, shut)),
     el('p', { class: 'preview', role: 'status', testid: 'preview' }, ...(!text ? [tr('ignored.preview.empty')] : [f.windows === undefined ? '…' : f.windows.length ? tr('ignored.preview', { n: f.windows.length, windows: f.windows.slice(0, 6).join(', ') + (f.windows.length > 6 ? ' …' : '') }) : tr('ignored.preview.none'), el('br'), tr('ignored.syncs', { text })])),
     actions(saves, small(tr('form.cancel'), 'cancel', shut)));
 }
@@ -161,11 +140,12 @@ function state(v: SettingsView): Node[] {
   const act = c.kind === 'off' ? ['use', tr('about.use')] as const : c.reason === 'application' ? ['unpause', tr('about.unpause')] as const : c.reason === 'broken' ? ['use', tr('about.again')] as const : undefined;
   return [el('div', { class: 'state', role: 'status', testid: 'state' }, el('div', {}, el('b', {}, tr(`about.${key}`, { app: who })), el('p', {}, tr(`about.${key}.detail${system}`, { app: who }))), act && button(act[1], `state-${act[0]}`, () => tell({ type: 'chip', what: act[0] }), 'small'))];
 }
-function open(next: Tab): void { stop(); form = undefined; tab = next; paint(); root.querySelector('.content')?.scrollTo(0, 0); }
+function open(next: Tab): void { stop(); form = undefined; if (next !== tab) spaces.leave(); tab = next; paint(); root.querySelector('.content')?.scrollTo(0, 0); }
 
 // ---------------------------------------------------------------- drawing
 function paint(): void {
-  if (composing) { late = true; return; }
+  if (composing || dragging) { late = true; return; }
+  drawing = true;
   const from = document.activeElement as HTMLElement | null, id = from?.dataset?.f, at = from instanceof HTMLInputElement ? [from.selectionStart, from.selectionEnd] as const : undefined, scroll = root.querySelector('.content')?.scrollTop ?? 0;
   if (now) { root.className = `step ${now.step}${now.quiet ? ' quiet' : ''}`; root.replaceChildren(...steps[now.step](now)); }
   else if (view) {
@@ -177,6 +157,7 @@ function paint(): void {
   }
   const same = id && root.querySelector<HTMLElement>(`[data-f="${CSS.escape(id)}"]`);
   if (same) { same.focus({ preventScroll: true }); if (at && same instanceof HTMLInputElement) same.setSelectionRange(at[0], at[1]); }
+  drawing = false;
 }
 const repaint = steady(paint);
 /** A form that has just come: its name is there already, and typing replaces it (R21). */
@@ -219,7 +200,7 @@ channel.onMessage<ToHome | ToAll>(m => {
     if (m.error) { wrong = { id: m.id, text: m.error }; paint(); return; }
     if (form?.kind === 'switcher' && (form.id ?? 'new') === m.id) { form.keys = m.keys; form.shown = m.name; }
     stop();
-  } else if (form?.kind === 'ignore' && form.text === m.text && form.app === m.app) { form.windows = m.windows; paint(); }
+  } else if (m.type === 'preview' && form?.kind === 'ignore' && form.text === m.text && form.app === m.app) { form.windows = m.windows; paint(); } else if (tab === 'spaces') spaces.heard(m);
 });
 t.onChange(() => void t.load().then(paint).catch(() => {}));
 void t.load().catch(() => {}).finally(() => tell({ type: 'hello' }));

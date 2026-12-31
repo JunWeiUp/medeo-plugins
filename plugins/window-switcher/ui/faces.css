@@ -1,0 +1,5 @@
+/* The faces of workspaces and groups, for the sidebar and for the settings (src/pages/shapes.ts). */
+.shape { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* a workspace: white on six colours, each with at least 4.5 to 1 */
+.face { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--shape-radius-4); color: #fff; font: 700 11px/1 var(--font-family-plain); }
+.f1 { background: #3a55b0; } .f2 { background: #a9522f; } .f3 { background: #2a7a55; } .f4 { background: #6b4fb8; } .f5 { background: #a33b54; } .f6 { background: #24717a; }

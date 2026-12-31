@@ -2,17 +2,17 @@
   "schema": 1,
   "sequence": 1,
   "categories": [
-    {"id": "ai", "name": {"en": "Ask AI", "zh-CN": "问 AI", "zh-TW": "問 AI"}, "priority": "side"},
-    {"id": "write", "name": {"en": "Writing", "zh-CN": "写", "zh-TW": "寫"}, "priority": "main"},
-    {"id": "browse", "name": {"en": "Research", "zh-CN": "查", "zh-TW": "查"}, "priority": "side"},
-    {"id": "chat", "name": {"en": "Chat", "zh-CN": "聊", "zh-TW": "聊"}, "priority": "stack"},
-    {"id": "design", "name": {"en": "Design", "zh-CN": "画", "zh-TW": "畫"}, "priority": "main"},
-    {"id": "video", "name": {"en": "Video", "zh-CN": "剪", "zh-TW": "剪"}, "priority": "main"},
-    {"id": "terminal", "name": {"en": "Terminal", "zh-CN": "终端", "zh-TW": "終端機"}, "priority": "side"},
-    {"id": "mail", "name": {"en": "Mail", "zh-CN": "邮件", "zh-TW": "郵件"}, "priority": "stack"},
-    {"id": "meet", "name": {"en": "Meetings", "zh-CN": "开会", "zh-TW": "開會"}, "priority": "side"},
-    {"id": "file", "name": {"en": "Files", "zh-CN": "文件", "zh-TW": "檔案"}, "priority": "stack"},
-    {"id": "play", "name": {"en": "Media", "zh-CN": "听和看", "zh-TW": "聽和看"}, "priority": "stack"}
+    {"id": "ai", "name": {"en": "Ask AI", "zh-CN": "问 AI", "zh-TW": "問 AI"}, "apps": {"en": "AI apps", "zh-CN": "AI 应用", "zh-TW": "AI 應用程式"}, "priority": "side"},
+    {"id": "write", "name": {"en": "Writing", "zh-CN": "写", "zh-TW": "寫"}, "apps": {"en": "Editors and notes", "zh-CN": "编辑器和笔记", "zh-TW": "編輯器和筆記"}, "priority": "main"},
+    {"id": "browse", "name": {"en": "Research", "zh-CN": "查", "zh-TW": "查"}, "apps": {"en": "Browsers", "zh-CN": "浏览器", "zh-TW": "瀏覽器"}, "priority": "side"},
+    {"id": "chat", "name": {"en": "Chat", "zh-CN": "聊", "zh-TW": "聊"}, "apps": {"en": "Chat apps", "zh-CN": "聊天应用", "zh-TW": "聊天應用程式"}, "priority": "stack"},
+    {"id": "design", "name": {"en": "Design", "zh-CN": "画", "zh-TW": "畫"}, "apps": {"en": "Design apps", "zh-CN": "设计应用", "zh-TW": "設計應用程式"}, "priority": "main"},
+    {"id": "video", "name": {"en": "Video", "zh-CN": "剪", "zh-TW": "剪"}, "apps": {"en": "Video editors", "zh-CN": "剪辑应用", "zh-TW": "剪輯應用程式"}, "priority": "main"},
+    {"id": "terminal", "name": {"en": "Terminal", "zh-CN": "终端", "zh-TW": "終端機"}, "apps": {"en": "Terminals", "zh-CN": "终端", "zh-TW": "終端機"}, "priority": "side"},
+    {"id": "mail", "name": {"en": "Mail", "zh-CN": "邮件", "zh-TW": "郵件"}, "apps": {"en": "Mail apps", "zh-CN": "邮件应用", "zh-TW": "郵件應用程式"}, "priority": "stack"},
+    {"id": "meet", "name": {"en": "Meetings", "zh-CN": "开会", "zh-TW": "開會"}, "apps": {"en": "Meeting apps", "zh-CN": "会议应用", "zh-TW": "會議應用程式"}, "priority": "side"},
+    {"id": "file", "name": {"en": "Files", "zh-CN": "文件", "zh-TW": "檔案"}, "apps": {"en": "File managers", "zh-CN": "文件管理", "zh-TW": "檔案管理"}, "priority": "stack"},
+    {"id": "play", "name": {"en": "Media", "zh-CN": "听和看", "zh-TW": "聽和看"}, "apps": {"en": "Media players", "zh-CN": "影音应用", "zh-TW": "影音應用程式"}, "priority": "stack"}
   ],
   "apps": [
     {"id": "chrome", "names": {"en": "Chrome", "zh-CN": "Chrome"}, "also": ["Google Chrome", "谷歌浏览器"], "category": "browse", "mac": ["com.google.Chrome"], "windows": ["chrome.exe"], "get": {"mac": "https://www.google.com/chrome/", "windows": "https://www.google.com/chrome/"}, "opens": ["url", "file"]},

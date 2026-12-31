@@ -1,7 +1,8 @@
 // Finding a window by a few letters: PRD, table 3-3, and that the same letters always lead to the same window.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RANK, find, rank, typed } from '../src/find.ts';
+import { book } from '../src/data/catalog.ts';
+import { RANK, find, findApps, rank, typed } from '../src/find.ts';
 import { letters } from '../src/pinyin.ts';
 
 /** The windows of WF-2. */
@@ -76,4 +77,8 @@ test('fast enough: three hundred windows within the eight milliseconds of a key 
   find(many, 'warm');
   const start = performance.now(); for (const q of ['p', 'pr', 'pro', 'proj', 'projevt']) find(many, q);
   assert.ok((performance.now() - start) / 5 < 40, 'far from it even on a busy computer');
+});
+test('apps to choose from: by the name one sees before any other name, and nothing far-fetched while there is something better', () => {
+  const known = book(), apps = ['calendar', 'slack', 'vscode', 'chrome', 'terminal', 'edge'].map(id => { const name = known.label(id, 'zh-CN'); return { id, name, title: '', also: known.names(id).filter(n => n !== name) }; }), found = q => findApps(apps, q).map(a => a.id);
+  assert.deepEqual([found('sl'), found('gg'), found('code'), found('zd'), found('谷歌'), found('qq')], [['slack', 'calendar'], ['chrome'], ['vscode'], ['terminal'], ['chrome'], []]);
 });

@@ -6,7 +6,7 @@ import type { Row } from './rows.ts';
 
 export type Order = Here['order'];
 /** `rest`: in no container. `away`: of another workspace, out of sight now. `flat`: all in one, with nothing over it. */
-export interface Group { id: string; kind: 'app' | 'use' | 'rest' | 'stash' | 'away' | 'flat'; name: string; rows: Row[] }
+export interface Group { id: string; kind: 'app' | 'use' | 'rest' | 'stash' | 'away' | 'flat'; name: string; /** The name of a drawing. */ icon?: string; rows: Row[] }
 
 /** By what a row keeps its place: what stays the same after a restart, or for the first moments the window itself. */
 export const keyOf = (row: Pick<Row, 'id' | 'binding'>): string => row.binding ?? `win:${row.id}`;
@@ -47,7 +47,7 @@ export function groupsOf(rows: readonly Row[], group: Grouping, order: Order, us
     const all = sorted(order.use), of = (r: Row) => use.placed.get(r.id)?.container ?? null, elsewhere = (r: Row) => !!r.place && of(r) === null;
     const others = new Map(all.filter(elsewhere).map(r => [r.place!.id, r.place!.name]));
     return [
-      ...use.containers.map(c => ({ id: c.id, kind: 'use' as const, name: c.name, rows: [...all.filter(r => of(r) === c.id), ...use.wants?.(c.id) ?? []] })),
+      ...use.containers.map(c => ({ id: c.id, kind: 'use' as const, name: c.name, ...(c.icon ? { icon: c.icon } : {}), rows: [...all.filter(r => of(r) === c.id), ...use.wants?.(c.id) ?? []] })),
       ...[{ id: 'rest', kind: 'rest' as const, name: use.rest, rows: all.filter(r => of(r) === null && !elsewhere(r)) }, { id: STASH, kind: 'stash' as const, name: use.stash, rows: all.filter(r => of(r) === STASH) },
         ...[...others].map(([id, name]) => ({ id: `away:${id}`, kind: 'away' as const, name, rows: all.filter(r => elsewhere(r) && r.place!.id === id) }))].filter(g => g.rows.length),
     ];

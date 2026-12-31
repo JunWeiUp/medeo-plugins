@@ -20,7 +20,8 @@ export interface CatalogApp {
   opens?: ('file' | 'folder' | 'url')[];
   title?: Partial<Record<System, TitleRule>>;
 }
-export interface Category { id: string; name: Record<string, string>; priority: Priority }
+/** `name`: what its apps are for, as a group is called; `apps`: what they are called together. */
+export interface Category { id: string; name: Record<string, string>; apps?: Record<string, string>; priority: Priority }
 /** Windows of an app that are not what they look like. The first that fits counts; `class` `*`: any that is known. */
 interface Special { app: string; class?: string; title?: string; treat: 'ignore' | 'dialog' | 'window' }
 export interface Traits {
@@ -83,6 +84,8 @@ export interface Book {
   /** Its download page for this system, from the catalog only. */
   get(id: string): string | undefined;
   categoryName(id: string, locale: string): string;
+  /** `Browsers`: what the apps of this kind are called together. */
+  kindName(id: string, locale: string): string;
   categories: readonly Category[];
   title(id: string, system: System): TitleRule | undefined;
   /** What kind of window this one is, whatever the system says; undefined where the list has nothing to say. */
@@ -136,6 +139,7 @@ export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PA
     rank: id => ranks.get(id) ?? catalog.apps.length,
     get: id => apps.get(id)?.get?.[here],
     categoryName: (id, locale) => { const found = catalog.categories.find(c => c.id === id); return found ? inLocale(found.name, locale) : ''; },
+    kindName: (id, locale) => { const found = [...catalog.categories, ...PACKAGED.categories].filter(c => c.id === id), names = found.find(c => c.apps)?.apps ?? found[0]?.name; return names ? inLocale(names, locale) : ''; },
     categories: catalog.categories,
     title: (id, system) => apps.get(id)?.title?.[system],
     treat(window) {

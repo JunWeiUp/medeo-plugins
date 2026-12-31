@@ -19,7 +19,7 @@ export function rowView(row: Row, more: Partial<RowView> = {}): RowView {
 export function groupViews(groups: readonly Group[], byUse: boolean, numbers?: ReadonlyMap<string, string>, typed?: string, fresh?: string): GroupView[] {
   const unread = unreadOf(groups);
   return groups.map((g, i) => ({
-    id: g.id, kind: g.kind, name: g.name, ...(byUse && g.kind === 'use' && spanOf(i) ? { span: spanOf(i) } : {}),
+    id: g.id, kind: g.kind, name: g.name, ...(g.icon ? { icon: g.icon } : {}), ...(byUse && g.kind === 'use' && spanOf(i) ? { span: spanOf(i) } : {}),
     rows: g.rows.map(r => { const number = numbers?.get(r.id), count = unread.get(r.id); return rowView(r, { ...(number ? { number } : {}), ...(typed && number === typed ? { hit: true as const } : {}), ...(count ? { unread: count } : {}), ...(r.id === fresh ? { fresh: true as const } : {}) }); }),
   }));
 }

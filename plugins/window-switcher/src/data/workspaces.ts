@@ -105,8 +105,11 @@ const box = (all: Workspace[], id: string, container: string, make: (c: WindowCo
 export const newContainer = (name: string, more: Partial<WindowContainer> = {}): WindowContainer => ({ id: freshId(), name: tidy(name, LIMITS.name), icon: '', order: 1, priority: 'side', capacity: null, overflow: 'stack', rules: [], windows: [], urls: [], ...more });
 export const addContainer = (all: Workspace[], id: string, container: WindowContainer): Workspace[] =>
   boxes(all, id, list => !container.name || list.length >= LIMITS.containers ? list : [...list, { ...container, order: last(list) }]);
+/** One that was removed a moment ago, where it was. */
+export const putBack = (all: Workspace[], id: string, container: WindowContainer): Workspace[] => boxes(all, id, list => list.some(c => c.id === container.id) || list.length >= LIMITS.containers ? list : [...list, container]);
 export const removeContainer = (all: Workspace[], id: string, container: string): Workspace[] => boxes(all, id, list => list.filter(c => c.id !== container));
 export const renameContainer = (all: Workspace[], id: string, container: string, name: string): Workspace[] => { const text = tidy(name, LIMITS.name); return text ? box(all, id, container, c => ({ ...c, name: text })) : all; };
+export const setContainerIcon = (all: Workspace[], id: string, container: string, icon: string): Workspace[] => box(all, id, container, c => ({ ...c, icon }));
 export const moveContainer = (all: Workspace[], id: string, container: string, before: string | null): Workspace[] => boxes(all, id, list => move(list, container, before));
 export const setPriority = (all: Workspace[], id: string, container: string, priority: Priority): Workspace[] => box(all, id, container, c => ({ ...c, priority }));
 export const setLimit = (all: Workspace[], id: string, container: string, capacity: number | null, overflow: Overflow): Workspace[] =>

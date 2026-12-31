@@ -1,17 +1,19 @@
-// The settings: five pages (figure 5 of the additions, WF-5). What each shows, and what becomes of what the user does there. Shortcuts,
-// holds and the sidebar are of this computer; apps, ignored windows and learned letters go along to the others (add. 5.5).
+// The settings (figure 5 of the additions, WF-5): what each page shows, and what becomes of what the user does there. The first of them, about
+// workspaces, is in src/editor.ts. Shortcuts, holds and the sidebar are of this computer; apps, ignored windows and learned letters go along to
+// the others (add. 5.5).
 import type { Book } from './data/catalog.ts';
 import { register, setApp, settingOf } from './data/catalog.ts';
 import { chordName, isChord, tidyChord } from './data/chords.ts';
 import { LIMITS } from './data/parse.ts';
 import type { Now as Synced } from './data/syncer.ts';
-import type { AppSetting, CustomSwitcher, Here, HoldKey, System } from './data/types.ts';
+import type { AppSetting, CustomSwitcher, Here, HoldKey, System, Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
 import { HOLDS, KEYS, SWITCHER_KEYS } from './defaults.ts';
 import type { Keeping } from './keeping.ts';
 import { chosen, spaceKeys, type Keyboard } from './keyboard.ts';
 import { meant } from './learned.ts';
-import type { Chip, FromHome, KeyId, NumberKey, SettingsView, ToHome } from './messages.ts';
+import type { Chip, FromHome, KeyId, NumberKey, SettingsView, SpacesView, ToHome } from './messages.ts';
+import type { Spaces } from './spaces.ts';
 import type { Able, Refused } from './native.ts';
 import type { Row } from './rows.ts';
 import { fold, freshId, tidy } from './text.ts';
@@ -28,7 +30,7 @@ const holding = <K extends keyof Here['holds']>(here: Here, system: System, what
 /** An app the catalog does not have is written down by the name it has here: later, and on another device, nobody else knows it. */
 export const named = (apps: AppSetting[], book: Book, row: Row | undefined): AppSetting[] => row ? register(apps, book, { name: row.window?.application || row.name, id: row.icon }).settings : apps;
 export interface Ports {
-  kept: Keeping; keys: Keyboard; system(): System; able(): Able; book(): Book; locale(): string;
+  kept: Keeping; keys: Keyboard; spaces(): SpacesView; edit: Spaces['edit']; system(): System; able(): Able; book(): Book; locale(): string;
   tr(key: string, values?: Record<string, string | number>): string;
   /** Every window, also of apps that are not shown, and the apps without one. */
   all(): { rows: Row[]; bare: Row[] };
@@ -54,18 +56,19 @@ export function settings(ports: Ports) {
     if (self !== 'switch' && self !== 'app' && Object.values(KEYS[system].free).includes(keys)) return tr('key.kept', { keys: name });
     const switcher = here.switchers.find(s => s.keys === keys && s.id !== self);
     if (switcher) return used(switcher.name);
-    const digit = /^(.*)\+(\d)$/.exec(keys), numbers = holding(here, system, 'numbers');
+    const digit = /^(.*)\+(\d)$/.exec(keys), numbers = holding(here, system, 'numbers'), own = /^space-(.*)$/.exec(self)?.[1];
     if (digit && numbers && digit[1] === numbers) return used(tr('key.numbers'));
     const usual = holding(here, system, 'workspaces');
-    if (digit && digit[2] !== '0' && usual && tidyChord(`${usual}+1`) === tidyChord(`${digit[1]}+1`)) return used(tr('key.workspaces'));
-    const space = [...spaceKeys(here, system, kept.shared.workspaces)].find(([, k]) => k === keys);
+    // One of these for a workspace itself is good, as long as no other one has it.
+    if (!own && digit && digit[2] !== '0' && usual && tidyChord(`${usual}+1`) === tidyChord(`${digit[1]}+1`)) return used(tr('key.workspaces'));
+    const space = [...spaceKeys(here, system, kept.shared.workspaces)].find(([id, k]) => k === keys && id !== own);
     return space ? used(ws.find(kept.shared.workspaces, space[0])!.name) : undefined;
   }
   /** Tries them out: what the system or another program uses only Medeo can tell. */
-  async function refusal(keys: string, self: string, next: Here): Promise<string | undefined> {
+  async function refusal(keys: string, self: string, then: Parameters<Keyboard['trial']>[1]): Promise<string | undefined> {
     const mine = ours(keys, self);
     if (mine) return mine;
-    const no = await ports.keys.trial(next, IDS.includes(self as KeyId) ? self : `custom-${self}`);
+    const no = await ports.keys.trial(IDS.includes(self as KeyId) || self.startsWith('space-') ? self : `custom-${self}`, then);
     return no && tr('key.taken', { keys: read(keys), who: whoHas(no) });
   }
   const nameFree = () => ws.freeName(kept.here.switchers.map(s => s.name), n => tr('switchers.default', { n }));
@@ -80,7 +83,7 @@ export function settings(ports: Ports) {
     const count = (app: string | undefined, title?: string) => rows.filter(r => (!app || r.app === app) && (!title || fold(r.window?.title ?? '').includes(fold(title)))).length;
     const free = Object.fromEntries((['switch', 'app'] as const).map(id => [id, read(all.free[id])])) as Record<'switch' | 'app', string>, usual = { switch: read(all.switch), app: read(all.app) }, spots = places();
     return {
-      system, ...(ports.denied() ? { denied: true as const } : {}), ...(chip ? { chip } : {}), keeps: able.keepRunning,
+      system, spaces: ports.spaces(), ...(ports.denied() ? { denied: true as const } : {}), ...(chip ? { chip } : {}), keeps: able.keepRunning,
       ...(able.keys ? { keys: {
         takeover: !!here.takeover, usual, free,
         rows: IDS.map(id => {
@@ -102,19 +105,26 @@ export function settings(ports: Ports) {
 
   // ---------------------------------------------------------------- what the user does
   async function pressed(id: string, keys: string | null): Promise<void> {
-    const { here } = kept, one = id as KeyId;
+    const { here } = kept, one = id as KeyId, space = id.startsWith('space-') ? ws.find(kept.shared.workspaces, id.slice(6)) : undefined;
+    if (keys === null && space) return ports.edit(space.id, all => ws.setHotkey(all, space.id, ports.system(), null));
     if (keys === null) { const { [one]: _, ...rest } = here.keys; await ports.set({ keys: rest }); return; }
     if (!isChord(keys)) return;
     const chord = tidyChord(keys), answer = (error?: string) => ports.post({ to: 'home', type: 'pressed', id, keys: chord, name: read(chord), ...(error ? { error } : {}) });
+    if (space) {
+      const set = (all: Workspace[]) => ws.setHotkey(all, space.id, ports.system(), chord), error = await refusal(chord, id, { workspaces: set(kept.shared.workspaces) });
+      answer(error);
+      if (!error) await ports.edit(space.id, set);
+      return;
+    }
     if (IDS.includes(one)) {
       // With ⌘Tab given back there is nothing to change but that: keys of one's own are for the switcher that has it (figure 5).
-      const { keysOff: _, ...rest } = here, next: Here = { ...rest, keys: { ...here.keys, [one]: chord }, takeover: one === 'find' ? here.takeover ?? false : true }, error = await refusal(chord, one, next);
+      const { keysOff: _, ...rest } = here, next: Here = { ...rest, keys: { ...here.keys, [one]: chord }, takeover: one === 'find' ? here.takeover ?? false : true }, error = await refusal(chord, one, { here: next });
       answer(error);
       if (!error) await ports.set({ keys: next.keys, ...(one === 'find' ? {} : { takeover: true }) });
       return;
     }
     const [place] = places(), known = here.switchers.find(s => s.id === id);
-    if (place) answer(await refusal(chord, id, { ...here, switchers: [...here.switchers.filter(s => s.id !== id), { ...(known ?? { name: '-', workspace: place.workspace, container: null }), id, keys: chord }] }));
+    if (place) answer(await refusal(chord, id, { here: { ...here, switchers: [...here.switchers.filter(s => s.id !== id), { ...(known ?? { name: '-', workspace: place.workspace, container: null }), id, keys: chord }] } }));
   }
   const ignoring = (app: string | null, text: string) => { const title = tidy(text, 120); return title ? ports.all().rows.filter(r => (!app || r.app === app) && fold(r.window?.title ?? '').includes(fold(title))) : []; };
   const rowOf = (app: string) => { const { rows, bare } = ports.all(); return [...rows, ...bare].find(r => r.app === app); };
@@ -158,6 +168,6 @@ export function settings(ports: Ports) {
       default: break;
     }
   }
-  return { view, heard, whoHas };
+  return { view, heard, whoHas, refused };
 }
 export type Settings = ReturnType<typeof settings>;
