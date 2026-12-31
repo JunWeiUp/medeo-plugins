@@ -397,7 +397,7 @@ export function run(context: PluginContext) {
   const offers = offersOf({ book: books, locale: () => texts.locale(), installed, all: allRows, used: seenLast });
   const choosing = choosingOf({ book: books, system: () => system, locale: () => texts.locale(), sheets: sheet, offers, shared: () => kept.shared, change, icons: more, failed: warn('choose') });
   const layouting = layoutsOf({
-    keep: () => keep, windows: () => windows, read: () => desk.windows(), screens: () => desk.screens(), spaces: () => kept.shared.workspaces, displays: () => kept.displays, put: next => kept.put('displays', next).catch(failedToSave), sheets: sheet, nameOf: setName, now,
+    keep: () => keep, windows: () => windows, read: () => desk.windows(), screens: () => desk.screens(), spaces: () => kept.shared.workspaces, displays: () => kept.displays, put: next => kept.put('displays', next).catch(failedToSave), sheets: sheet, nameOf: setName, now, others: () => syncing.devices(),
     agreed: id => kept.here.laid.includes(id) ? Promise.resolve() : set({ laid: [...kept.here.laid, id] }),
     async arrange(id, back) {
       // Of one that is not shown nothing moves: it counts the next time.
@@ -665,7 +665,7 @@ export function run(context: PluginContext) {
   signal('sync', () => syncSoon(0));
   on(events.onSignal('permissions', async () => { if (!started) { grantSoon(0); return; } desk.windowsChanged(); await refresh(); }));
   on(texts.onChange(() => void texts.load().then(() => { side.redraw(); panel.redraw(); }).catch(() => {})));
-  on(kept.onChange(name => { if (!started) return; if (name === 'shared') syncSoon(SYNC_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
+  on(kept.onChange(name => { if (!started) return; if (name === 'shared' || name === 'displays') syncSoon(SYNC_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
   on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome | FromSheet | FromLaunch>(m => {
     const { from } = m ?? {};
     if (from === 'toast') void toast.heard(m as FromToast).catch(warn('toast'));

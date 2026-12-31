@@ -26,13 +26,14 @@ input { box-sizing: border-box; height: 36px; padding: 0 var(--space-s3); border
 
 /* ---- where the groups of a workspace are */
 h3 { margin: 0; padding: 0 var(--space-s5); font: 600 var(--small); color: var(--sub); }
-.body.layout { grid-template-columns: 200px 1fr; gap: 0; padding: 0; }
-.from { display: grid; gap: var(--space-s1); align-content: start; padding: var(--space-s4) 0; border-right: 1px solid var(--line); } .from h3:not(:first-child) { margin-top: var(--space-s3); }
+.body.layout { grid-template-columns: 200px 1fr; gap: 0; padding: 0; } .from { max-height: 380px; overflow: hidden auto; scrollbar-width: thin; }
+.from { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-s1); align-content: start; padding: var(--space-s4) 0; border-right: 1px solid var(--line); } .from h3:not(:first-child) { margin-top: var(--space-s3); }
 .source { position: relative; display: block; width: 100%; box-sizing: border-box; min-height: 0; padding: var(--space-s1) var(--space-s5) var(--space-s1) calc(var(--space-s5) - 3px); border: 0; border-left: 3px solid transparent; border-radius: 0; background: none; text-align: start; }
-.source .t, .source small { display: block; } .source small { font: var(--small); color: var(--sub); } button.source:hover { background: var(--medeo-hover); } button.source:focus-visible { outline-offset: -2px; }
+.source .t, .source small { display: block; } .source .t { white-space: normal; overflow-wrap: anywhere; } .source small { font: var(--small); color: var(--sub); } button.source:hover { background: var(--medeo-hover); } button.source:focus-visible { outline-offset: -2px; }
 .source.on { border-left-color: var(--accent); background: var(--selected); } .source.on .t { padding-right: 36px; color: var(--accent-text); font-weight: var(--type-label-large-prominent-weight); } .source input { width: 100%; height: 28px; padding: 0 var(--space-s2); }
 .source .rename { position: absolute; right: var(--space-s2); top: 4px; min-height: 0; height: 22px; padding: 0 var(--space-s1); border: 0; background: none; font: var(--small); color: var(--accent-text); } .source .rename:hover { text-decoration: underline; background: none; }
 .what { min-width: 0; display: grid; gap: var(--space-s3); padding: var(--space-s4) var(--space-s5) var(--space-s5); } .what p { color: var(--sub); } .what .actions { margin-top: var(--space-s1); }
+.view-only { flex: none; margin-left: auto; padding: 1px var(--space-s2); border: 1px solid var(--color-surface-outline); border-radius: var(--shape-radius-6); font: var(--small); color: var(--sub); } .stage.only .block { cursor: default; }
 .stage { display: flex; align-items: center; justify-content: center; gap: 8px; height: 204px; touch-action: none; }
 .display { flex: none; position: relative; box-sizing: border-box; border: 1px solid var(--color-surface-outline); border-radius: var(--shape-radius-6); background: var(--color-surface-background); overflow: hidden; }
 .block { position: absolute; box-sizing: border-box; padding: var(--space-s1) var(--space-s2); border: 1px solid var(--edge); background: var(--tint); overflow: hidden; cursor: grab; font-size: var(--type-label-medium-size); line-height: var(--type-label-medium-leading); }

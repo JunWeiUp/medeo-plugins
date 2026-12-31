@@ -5,7 +5,7 @@ import type { Recognizer } from './data/bindings.ts';
 import * as displays from './data/displays.ts';
 import { alike, samePlace, type Regions } from './data/layout.ts';
 import { LIMITS } from './data/parse.ts';
-import type { Displays, Part, Workspace } from './data/types.ts';
+import type { Device, DisplayConfiguration, Displays, Part, Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
 import type { Keeper } from './keeper.ts';
 import type { LayoutView } from './messages.ts';
@@ -17,6 +17,8 @@ export interface Ports {
   keep(): Keeper; windows(): Recognizer; read(): Promise<Windows>; screens(): Promise<ManagedScreen[]>;
   spaces(): Workspace[]; displays(): Displays; put(next: Displays): Promise<unknown>;
   sheets: Sheets; nameOf: displays.Naming; now(): number;
+  /** The other computers of the account, and their sets of displays. */
+  others(): { device: Device; configurations: DisplayConfiguration[] }[];
   /** The user has agreed to have it laid out here. */
   agreed(workspace: string): Promise<unknown>;
   /** Its windows go to where they belong now. `back`: how the layout was before. */
@@ -26,12 +28,19 @@ interface State { space: Workspace; screens: ManagedScreen[]; regions: Regions; 
 
 export function layouts(ports: Ports) {
   let state: State | undefined;
+  /** How this workspace is on other computers: the one used last first, and of each only the sets of displays that have a layout for it. */
+  function others(space: Workspace): NonNullable<LayoutView['others']> {
+    return [...ports.others()].sort((a, b) => b.device.seen - a.device.seen).flatMap(({ device, configurations }) => {
+      const sets = [...configurations].sort((a, b) => b.used - a.used).flatMap(c => { const it = displays.elsewhere(c, space.id); return it && space.containers.some(b => it.regions[b.id]) ? [{ id: `${device.id}-${c.id}`, name: c.name, used: c.used, ...it }] : []; });
+      return sets.length ? [{ device: device.name, sets }] : [];
+    });
+  }
   const view = (): LayoutView | undefined => {
     if (!state) return undefined;
-    const { space, screens, regions, suggested, now, next } = state, all = ports.displays(), set = displays.current(all, screens);
+    const { space, screens, regions, suggested, now, next } = state, all = ports.displays(), set = displays.current(all, screens), away = others(space);
     return {
       kind: 'layout', space: space.id, name: space.name, ...(next ? { first: true as const } : {}), boxes: space.containers.map(({ id, name, priority }) => ({ id, name, priority })), shapes: displays.shapesOf(screens), regions, suggested,
-      set: set?.name || ports.nameOf(screens), ...(now && !alike(now.regions, regions, space.containers) ? { now: now.regions } : {}),
+      set: set?.name || ports.nameOf(screens), ...(now && !alike(now.regions, regions, space.containers) ? { now: now.regions } : {}), ...(away.length ? { others: away } : {}),
     };
   };
   const sheet: Sheet = { width: 700, view };

@@ -110,6 +110,12 @@ export const unpacked = ([at, x, y, w, h]: ScreenRegion, keys: readonly string[]
 const regionsIn = (all: Displays, c: DisplayConfiguration, workspace: string): Record<string, Region | null> =>
   Object.fromEntries(Object.entries(c.layouts[workspace] ?? {}).flatMap(([id, r]) => { const region = r && unpacked(r, all.screens[c.id]); return r === null || region ? [[id, region ?? null]] : []; }));
 
+/** How a workspace is laid out on a set of displays of another computer. What those are called there does not get here: they go by their numbers. */
+export function elsewhere(c: DisplayConfiguration, workspace: string): { shapes: Shape[]; regions: Regions } | undefined {
+  const keys = c.displays.map((_, i) => String(i)), regions = Object.fromEntries(Object.entries(c.layouts[workspace] ?? {}).flatMap(([id, r]) => { const region = r && unpacked(r, keys); return region ? [[id, region] as const] : []; }));
+  return Object.keys(regions).length ? { shapes: c.displays.map(({ width, height, primary }, i) => ({ key: keys[i], width, height, primary })), regions } : undefined;
+}
+
 // ---------------------------------------------------------------- what applies now
 /** Where the containers of a workspace are, and which of these places are only suggested. `laid`: the user has agreed to have it laid
  * out here. Without that, and where none of its containers ever had a place, there is none: nothing moves that nobody arranged. */

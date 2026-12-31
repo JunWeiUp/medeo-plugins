@@ -100,8 +100,11 @@ export type FromPanel = { from: 'panel'; n: number } & (
   | { type: 'blur' });
 
 /** Where the groups of a workspace are on these displays (WF-6). `first`: it is launched when that is agreed to. `set`: what this set of displays is
- * called. `now`: where its windows are, as something to start from. A group without a place in `regions` has none. */
-export interface LayoutView { kind: 'layout'; space: string; name: string; first?: true; boxes: { id: string; name: string; priority: Priority }[]; shapes: Shape[]; regions: Regions; suggested: Regions; set: string; now?: Regions }
+ * called. `now`: where its windows are, as something to start from; `others`: how it is on other computers, to look at and to copy (table 5-3).
+ * A group without a place in `regions` has none. */
+export interface LayoutView { kind: 'layout'; space: string; name: string; first?: true; boxes: { id: string; name: string; priority: Priority }[]; shapes: Shape[]; regions: Regions; suggested: Regions; set: string; now?: Regions; others?: { device: string; sets: OtherSet[] }[] }
+/** One set of displays of another computer. Its displays have only numbers here. `used`: when. */
+export interface OtherSet { id: string; name: string; used: number; shapes: Shape[]; regions: Regions }
 /** Which app is used here in place of `app` (figure 12 of the additions): first those of the same kind, which is called `of`. `now`: the one so far. */
 export interface ChooseView { kind: 'choose'; app: string; system: System; query: string; of?: string; same: Offer[]; others: Offer[]; now?: string }
 /** The dialog (src/sheet.ts): what is on screen is saved as a workspace (WF-3). `left`: apps that were only open for a moment. */
