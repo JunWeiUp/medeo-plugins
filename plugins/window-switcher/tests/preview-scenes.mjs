@@ -12,7 +12,7 @@ export const SCENES = {
   use: { medeo: { storage: saved(pinned({ group: 'use' })) } },
   flat: { medeo: { storage: saved(pinned({ group: 'none' }), []) } },
   states: { medeo: { storage: saved(pinned(), []) }, then: async ({ fake }) => { await wait(300); fake.edit('cl', { minimized: true }); fake.edit('ob', { hidden: true }); fake.edit('fd', { reason: 'not_answering' }); fake.edit('zs', { reason: 'elevated', limits: ['move', 'hide', 'close', 'minimize'] }); } },
-  denied: { medeo: { trusted: false, storage: saved(pinned(), []) } },
+  denied: { medeo: { trusted: false, storage: saved({ ...pinned(), told: ['intro', 'first'] }, []) } },
   find: { medeo: { storage: saved(pinned(), []) }, then: async ({ fake }) => { await wait(400); fake.keys.press('find'); } },
   switch: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.start('switch', 'Tab'); } },
   app: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.start('app', '`'); } },

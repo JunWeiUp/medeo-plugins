@@ -269,13 +269,15 @@ export function run(context: PluginContext) {
     if (done) { desk.windowsChanged(); tellMoved(done.moved); }
     keepSoon(KEEP_MS); await remember(); draw();
   }
+  /** It has seen windows: from now on not being able to is something to explain, not a step that is still to be done (table 7-4). */
+  function seeing(): void { seen = true; if (!kept.here.told.includes('first')) void set({ told: [...kept.here.told, 'first'] }); }
   async function refresh(): Promise<void> {
     await Promise.all([desk.windows(), desk.apps(badges()).catch(() => [])]);
     if (stopped) return;
     const { state } = desk.now();
     // The permission was withdrawn: the sidebar comes once by itself and says so, instead of ⌘Tab just being another one (B31, SM19).
     if (state === 'denied' && seen) { seen = false; panel.close(); const display = displayInUse(); if (display) void side.slide(display, 'asked').catch(warn('side')); }
-    if (state === 'ready') seen = true;
+    if (state === 'ready') seeing();
     draw(); void icons().catch(warn('icons'));
     if (able.keys && desk.now().state === 'ready' && keys.state().reason === 'permission') void keys.retry(); else if (able.keys && kept.shared.apps.some(a => a.pauseKeys)) keysSoon(0);
     await panel.refresh();
@@ -372,7 +374,6 @@ export function run(context: PluginContext) {
       contextsSoon(CONTEXTS_MS);
       if (quit) say({ text: tr('contexts.on') });
       if (!first) return;
-      void set({ told: [...new Set([...kept.here.told, 'first'])] });
       const screen = await pointed(), display = keyOfScreen(screen?.id);
       if (display) await side.slide(display, 'first');
     },
@@ -418,7 +419,7 @@ export function run(context: PluginContext) {
   const grantSoon = soon(async () => {
     if (started || !kept.here.on) return;
     if (!await granted().catch(() => false)) { grantSoon(GRANT_MS); return; }
-    if (home.showing() === 'grant') await home.check(); else { await turn(true); void set({ told: [...new Set([...kept.here.told, 'first'])] }); const display = keyOfScreen((await pointed())?.id); if (display) await side.slide(display, 'first'); }
+    if (home.showing() === 'grant') await home.check(); else { await turn(true); const display = keyOfScreen((await pointed())?.id); if (display) await side.slide(display, 'first'); }
   }, 'grant');
   /** Turned on before. Whoever has never given the permission is still at that step, and has no sidebar (table 7-4). */
   async function wake(): Promise<void> { if (kept.here.takeover === undefined || kept.here.told.includes('first') || await granted().catch(() => false)) { await turn(true); contextsSoon(0); } else grantSoon(GRANT_MS); }
@@ -433,7 +434,7 @@ export function run(context: PluginContext) {
   }
   async function turn(on: boolean): Promise<void> {
     started = on;
-    if (on) { await Promise.all([desk.windows(), desk.apps().catch(() => [])]); seen = desk.now().state === 'ready'; lookSoon(0); }
+    if (on) { await Promise.all([desk.windows(), desk.apps().catch(() => [])]); if (desk.now().state === 'ready') seeing(); lookSoon(0); }
     await side.turn(on);
     if (on) void icons().catch(warn('icons'));
     if (able.keys) await keys.turn(on);

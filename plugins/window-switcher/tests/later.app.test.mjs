@@ -30,3 +30,7 @@ test('turned off: hidden windows are back, the keys are the system\'s, nothing i
   const listed = t.medeo.count('window_management.list'); t.medeo.front('ob'); t.medeo.edge(); await sleep(400); assert.equal(t.medeo.count('window_management.list'), listed, 'nothing is read any more');
   t.fromHome({ type: 'on' }); await until(() => t.shows('side-1') && chords(t)[0] === 'Command+Tab', 'it to be on again'); assert.deepEqual([t.kept('wm.now').workspace, t.side().workspaces.map(w => w.name)], ['w2', ['写方案', '剪视频']]);
 }));
+test('withdrawn while Medeo was not running: it says so then, also to whoever has never seen the introduction to its end', async () => {
+  const medeo = await plugin({ storage: { 'wm.here': { on: true, takeover: true, told: [] } } }, async t => { await until(() => t.kept('wm.here').told.includes('first'), 'it to be remembered that it could see windows'); });
+  await plugin({ storage: medeo.storage, trusted: false }, async t => { await t.slide(); assert.equal(t.side().mode, 'denied'); });
+});
