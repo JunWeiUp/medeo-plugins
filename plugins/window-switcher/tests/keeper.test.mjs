@@ -241,6 +241,8 @@ test('removing the workspace that is shown brings back what it hid; so does show
   assert.equal(w.hid().length, 3);
   await w.keeper.ended('w1', w.windows);
   assert.deepEqual([w.hid(), w.current()], [[], null]);
+  await w.keeper.undo(w.windows); assert.deepEqual([w.hid(), w.current()], [[], null], 'nothing leads back into one that is gone');
+  assert.deepEqual([await w.keeper.restore(w.windows), await w.keeper.restore(w.windows)], [true, false], 'there is something to put back only once');
   await w.go('w1'); await w.keeper.showAll(w.windows);
   assert.deepEqual([w.hid(), w.current()], [[], null]);
   await w.keeper.undo(w.windows); assert.deepEqual([w.hid().length, w.current()], [3, 'w1'], 'that can be undone as well');

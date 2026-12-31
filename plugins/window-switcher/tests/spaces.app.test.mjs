@@ -41,6 +41,8 @@ test('the menu: no workspace brings every window back and lists the workspaces a
   t.fromSide({ type: 'workspace', id: null }); await until(() => t.side().launch && !t.medeo.windows.some(w => w.parked), 'every window'); assert.equal(t.side().workspace, undefined); assert.deepEqual(frames(), there, 'where they are');
   await go(); assert.ok(t.side().restore); t.fromSide({ type: 'restore' }); await until(() => t.toastText() === '窗口都回到了整理前的位置', 'the line'); assert.deepEqual([frames(), t.side().launch, t.medeo.windows.filter(w => w.parked)], [before, true, []]);
   t.press('undo'); await until(() => t.side().workspace === 'w1', 'it to be undone'); assert.deepEqual(frames(), there);
+  // With nothing to put back there is nothing to undo either, least of all what was done before that.
+  t.fromSide({ type: 'restore' }); await until(() => t.toast().buttons.length, 'the line'); const said = t.toast(); t.fromSide({ type: 'restore' }); await until(() => t.toast() !== said, 'it again'); assert.deepEqual(t.toast().buttons, []);
 }));
 test('by use cannot be chosen while there is nothing to group by, and what was chosen before stays', () => plugin(with_({ windows: finder() }), async t => {
   await shown(t); t.fromSide({ type: 'group', group: 'app' }); await sleep(60); assert.equal(t.kept('wm.here').sides.u1.group, 'use'); t.medeo.born('Obsidian', 'n'); await until(() => t.side().group === 'use', 'by use');

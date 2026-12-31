@@ -330,8 +330,8 @@ export function keeper(ports: Ports) {
       await ports.flush();
       return step.focus && here.has(step.focus) ? { focus: step.focus } : {};
     }),
-    /** Everything back to where it was before anything was arranged. */
-    restore: (windows: readonly Window[]) => alone(async () => {
+    /** Everything back to where it was before anything was arranged. False: there was nothing to do. */
+    restore: (windows: readonly Window[]) => alone(async (): Promise<boolean> => {
       await known.look(windows);
       const screens = await ports.screens(), step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() };
       const list = windows.flatMap(w => { const before = known.of(w.id)?.before, area = before && visible(before, screens); return before && area ? [{ id: w.id, from: w.frame, to: displays.regionOf(before, screens) ? before : displays.inside(before, area) }] : []; });
@@ -343,6 +343,7 @@ export function keeper(ports: Ports) {
       took(step);
       await ports.setWorkspace(undefined);
       await ports.flush();
+      return step.moved.length + step.shown.length > 0;
     }),
     /** Every hidden window back, where it is, and no workspace shown. */
     showAll: (windows: readonly Window[]) => alone(async () => {
@@ -395,10 +396,11 @@ export function keeper(ports: Ports) {
       }
       return { regions, parts };
     }),
-    /** The workspace that is shown is no more. */
+    /** The workspace that is shown is no more, and with it goes what could be taken back: that would lead into it again. */
     ended: (workspace: string, windows: readonly Window[]) => alone(async () => {
       if (ports.workspace()?.id !== workspace) return;
-      took({ moved: [], hid: [], shown: await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id)), was: undefined });
+      history.length = 0; joint = undefined;
+      await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id));
       await ports.setWorkspace(undefined);
     }),
     /** What the last step can be taken back, and whether some window still knows where it was before all of it. */

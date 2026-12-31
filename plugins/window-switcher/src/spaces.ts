@@ -109,8 +109,8 @@ export function spaces(ports: Ports) {
     switching.moved(); ports.leave();
     const { state, windows: list } = await ports.read();
     if (state !== 'ready') return;
-    await ports.keep().restore(list); ports.changed();
-    ports.say({ text: tr('restored.toast'), actions: [{ id: 'undo', label: tr('toast.undo'), run: () => undo() }] });
+    const done = await ports.keep().restore(list); ports.changed();
+    ports.say({ text: tr('restored.toast'), actions: !done ? [] : [{ id: 'undo', label: tr('toast.undo'), run: () => undo() }] });
     await ports.refresh();
   }
   /** A workspace is changed here: that counts at once, unlike what another device does (R14). `only`: that and nothing else, where the user does not
