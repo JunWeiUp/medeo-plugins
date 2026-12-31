@@ -179,7 +179,7 @@ export interface SettingsView {
     switchers: { id: string; name: string; workspace: string; container: string | null; only: string; keys: string; by?: string }[];
     /** What a switcher can be limited to; none without a workspace. `suggest`: keys nobody uses yet. */
     places: { workspace: string; container: string | null; name: string }[]; name: string; suggest?: { keys: string; name: string };
-    /** Other programs that see keys before the system does. */
+    /** Other programs that see keys before the system does, the one that is asked first in front. */
     others: string[];
   };
   reposition?: boolean; edge?: { fullscreen: boolean; trackpad?: boolean | 'missing' };

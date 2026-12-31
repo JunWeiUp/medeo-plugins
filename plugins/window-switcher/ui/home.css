@@ -12,6 +12,7 @@ button.small, button.primary.small { min-height: 28px; height: 28px; padding: 0 
 button.plain { border-color: transparent; padding: 0 var(--space-s2); color: var(--accent-text); }
 .wrong, small .wrong { color: var(--color-schemes-error); }
 .note { color: var(--sub); }
+.mind { display: inline-block; margin: 2px 0; padding: 1px 6px; border-radius: var(--shape-radius-6); background: var(--warn-wash); color: var(--on-warn-wash); }
 
 /* ---- before it is on */
 .step { overflow: auto; padding: var(--space-s5) var(--space-s6) var(--space-s6); display: flex; flex-direction: column; gap: var(--space-s3); }

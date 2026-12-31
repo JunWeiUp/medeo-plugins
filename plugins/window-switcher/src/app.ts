@@ -292,21 +292,21 @@ export function run(context: PluginContext) {
   const keysSoon = soon(() => keys.apply(), 'keys');
   /** The hint about Fn is on screen: whether that key was felt. */
   let feeling: 'waiting' | 'felt' | undefined;
-  /** Once, after the first window was chosen in the sidebar: letters lead there as well (WF-1). Many keyboards keep Fn to themselves,
-   * and then another key is offered (plan 3). */
+  /** Once, after the first window was chosen in the sidebar: letters lead there as well (WF-1). Many keyboards keep Fn to themselves, and so do
+   * some programs that hear of keys before Medeo does, such as an input method one speaks to while it is held: then another key is offered (plan 3). */
   async function hint(row: Row): Promise<void> {
     const key = kept.here.holds.find === undefined ? HOLDS[system].find : kept.here.holds.find;
     if (kept.here.told.includes('letters') || !key || !able.keys || keys.state().state !== 'on' || keys.refused().some(r => r.id === 'hold')) return;
     const all = await list('find'), text = all && letters(row, q => find(all.pool, q, meant(all.pool, q, kept.shared.learned, id => !!windows.byId(id)))[0]?.id, initialsOf);
     if (!text) return;
     void set({ told: [...kept.here.told, 'letters'] });
-    const said = (k: typeof key) => ({ text: tr('hint.hold', { key: holdName(k, system === 'windows', (which, key) => tr(`key.${which}`, { key })), letters: strong(text) }) });
+    const said = (k: typeof key, who?: string) => ({ text: tr(who ? 'hint.hold.first' : 'hint.hold', { key: holdName(k, system === 'windows', (which, key) => tr(`key.${which}`, { key })), letters: strong(text), who: who ?? '' }) });
     if (key !== 'Fn') { say(said(key)); return; }
     feeling = 'waiting'; void keys.apply(); say({ ...said(key), ms: NO_FN_MS + 1500 });
     after(NO_FN_MS, () => {
       const felt = feeling === 'felt';
       feeling = undefined; void keys.apply();
-      if (!felt) say({ ...said(key), actions: [{ id: 'no-fn', label: tr('hint.no_fn'), run: async () => { await set({ holds: { ...kept.here.holds, find: WITHOUT_FN } }); say(said(WITHOUT_FN)); } }] });
+      if (!felt) say({ ...said(key, keys.others()[0]), actions: [{ id: 'no-fn', label: tr('hint.no_fn'), run: async () => { await set({ holds: { ...kept.here.holds, find: WITHOUT_FN } }); say(said(WITHOUT_FN)); } }] });
     });
   }
 

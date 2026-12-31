@@ -152,7 +152,7 @@ export function keyboard(ports: Ports) {
       try { return await job; } finally { void apply(); }
     },
     async pull(): Promise<void> { for (const e of (await ports.native.keyEvents()).events) heard(e); },
-    state: () => state, refused: () => refused, others: () => others, /** Who has the usual keys of the search, when it goes by others for that reason. */ lost: () => lost, busy: () => session,
+    state: () => state, refused: () => refused, /** Other programs that see keys before the system does, the one that is asked first in front. */ others: () => others, /** Who has the usual keys of the search, when it goes by others for that reason. */ lost: () => lost, busy: () => session,
   };
 }
 export type Keyboard = ReturnType<typeof keyboard>;

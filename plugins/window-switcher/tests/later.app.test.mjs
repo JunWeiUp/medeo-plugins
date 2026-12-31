@@ -9,9 +9,13 @@ const step = t => t.home()?.step, chords = t => t.medeo.watch?.chords.map(c => c
 
 test('the first window chosen in the sidebar: which letters lead there as well, once (WF-1, B12)', () => plugin({ storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
   await t.slide(); t.fromSide({ type: 'pick', id: 'ch1' }); await until(() => t.toastText(), 'the hint'); assert.deepEqual([t.toastText(), t.toast().buttons], ['也可以按住 Fn，敲 dx 切到这里', []]);
-  assert.equal(t.medeo.watch.holds.find(h => h.id === 'hold').alone_ms, 0, 'whether there is an Fn is found out'); await until(() => t.toast().buttons.length, 'another key to be offered'); assert.equal(t.toast().buttons[0].label, '没有 Fn 键？改用右边的 ⌥');
+  assert.equal(t.medeo.watch.holds.find(h => h.id === 'hold').alone_ms, 0, 'whether there is an Fn is found out'); await until(() => t.toast().buttons.length, 'another key to be offered'); assert.equal(t.toast().buttons[0].label, 'Fn 没反应？改用右边的 ⌥');
   t.press('no-fn'); await until(() => t.medeo.watch.holds.find(h => h.id === 'hold')?.key === 'RightAlt', 'the other key'); await until(() => t.toastText() === '也可以按住 右 ⌥，敲 dx 切到这里', 'the hint with it');
   const said = t.seen.filter(m => m.to === 'toast' && m.type === 'say').length; await t.slide(); t.fromSide({ type: 'pick', id: 'ob' }); await sleep(100); assert.equal(t.seen.filter(m => m.to === 'toast' && m.type === 'say').length, said, 'only once');
+}));
+test('another program hears of keys first, and Fn was not felt: the hint says which one (the user, 2026-12-31)', () => plugin({ others: ['微信输入法', 'Rectangle'], storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+  await t.slide(); t.fromSide({ type: 'pick', id: 'ch1' }); await until(() => t.toast()?.buttons.length, 'another key to be offered'); assert.deepEqual([t.toastText(), t.toast().buttons[0].label], ['也可以按住 Fn，敲 dx 切到这里。「微信输入法」可能先拿到 Fn', 'Fn 没反应？改用右边的 ⌥']);
+  t.press('no-fn'); await until(() => t.toastText() === '也可以按住 右 ⌥，敲 dx 切到这里', 'the hint with the other key');
 }));
 test('whoever has pressed Fn by then is offered nothing else', () => plugin({ storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
   await t.slide(); t.fromSide({ type: 'pick', id: 'fs' }); await until(() => t.toastText() === '也可以按住 Fn，敲 hy 切到这里', 'the hint'); t.medeo.keys.alone('hold', true); t.medeo.keys.alone('hold', false); await sleep(3200);

@@ -90,13 +90,15 @@ const pages: Record<Tab, (v: SettingsView) => Node[]> = {
   keys(v) {
     const k = v.keys, windows = v.system === 'windows';
     if (!k) return [el('p', { class: 'empty' }, tr('key.missing'))];
+    // It is asked before Medeo, and may keep Fn for itself (the user, 2026-12-31).
+    const first = k.find === 'Fn' ? k.others[0] : undefined;
     const same = k.find && k.numbers && k.find.replace(/^(Left|Right)/, '') === k.numbers, unused: [string, string] = ['', tr('key.unused')];
     return rows(
       ...k.rows.map(r => row(tr(`key.${r.id}`), [...(r.instead ? [r.instead_by ? tr('key.else.other', { taken: r.instead, who: r.instead_by }) : tr('key.else', { taken: r.instead })] : r.id !== 'find' && !k.takeover ? [tr('key.free', { keys: k.usual.switch })] : []), ...(r.by ? [el('span', { class: 'wrong' }, tr('key.taken', { keys: r.keys, who: r.by }))] : []), ...fault(r.id)], ...keyCell(r.id, r.keys, r.changed))),
-      row(tr('key.hold'), [tr(same ? 'key.hold.same' : 'key.hold.detail'), ...(k.find === 'Fn' ? [tr('key.hold.fn')] : []), ...unable(k.no.find)], pick('hold-find', tr('key.hold'), k.find ?? '', [...k.holds.find.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'find', key: key || null }))),
+      row(tr('key.hold'), [tr(same ? 'key.hold.same' : 'key.hold.detail'), ...(first ? [el('span', { class: 'mind' }, tr('key.hold.first', { who: first }))] : []), ...(k.find === 'Fn' ? [tr('key.hold.fn')] : []), ...unable(k.no.find)], pick('hold-find', tr('key.hold'), k.find ?? '', [...k.holds.find.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'find', key: key || null }))),
       row(tr('key.numbers'), [tr('key.numbers.detail'), ...unable(k.no.numbers)], pick('hold-numbers', tr('key.numbers'), k.numbers ?? '', [...k.holds.numbers.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'numbers', key: key || null }))),
       row(tr('key.workspaces'), tr('key.workspaces.detail'), pick('hold-workspaces', tr('key.workspaces'), k.workspaces ?? '', [...k.holds.workspaces.map((h): [string, string] => [h, heldName(h, windows)]), unused], key => tell({ type: 'hold', what: 'workspaces', key: key || null }))),
-      k.others.length > 0 && el('p', { class: 'note' }, tr('key.others', { who: k.others.join(', ') })),
+      k.others.length > (first ? 1 : 0) && el('p', { class: 'note' }, tr('key.others', { who: k.others.join(', ') })),
       el('h2', {}, tr('switchers.title')),
       ...k.switchers.map(s => form?.kind === 'switcher' && form.id === s.id ? switcherForm(k, form) : row(s.name, [s.only ? tr('switchers.only', { name: s.only }) : tr('switchers.lost'), ...(s.by ? [el('span', { class: 'wrong' }, tr('key.taken', { keys: s.keys, who: s.by }))] : [])], el('span', { class: 'key' }, s.keys),
         small(tr('key.change'), `edit-${s.id}`, () => { stop(); form = { kind: 'switcher', id: s.id, name: s.name, at: Math.max(0, k.places.findIndex(p => p.workspace === s.workspace && p.container === s.container)), keys: '', shown: s.keys }; paint(); choose('switcher-name'); }), small(tr('form.delete'), `gone-${s.id}`, () => tell({ type: 'switcher-gone', id: s.id })))),

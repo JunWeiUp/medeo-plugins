@@ -172,7 +172,7 @@ It is on once you are signed in to Medeo, and can be turned off under General in
 - macOS cannot hide a single window of an app. It is moved to a corner of the screen, where one pixel of it stays visible. On Windows hidden means minimized.
 - On macOS a window on another desktop is sometimes only listed after you have been there.
 - An app without Accessibility support has one row: you can go to it, but it cannot be moved. Windows that run as administrator are listed on Windows, but cannot be changed.
-- Letters typed while Fn is held go to the search, so Fn+A, C, D and N of the system do not arrive. Choose another key if you need those. Many external keyboards keep Fn to themselves; the right ⌥ works there.
+- Letters typed while Fn is held go to the search, so Fn+A, C, D and N of the system do not arrive. Choose another key if you need those. Many external keyboards keep Fn to themselves, and some input methods take it first, such as those you speak to while it is held. The settings say who does; the right ⌥ works there.
 - macOS cannot tell the left ⌃ apart, so only the right one can show the numbers, and does not say when Caps Lock is let go, so it cannot be held to type.
 - Some apps refuse to get as small as their place. Such a window stays on the screen.
 
