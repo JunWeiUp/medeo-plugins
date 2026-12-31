@@ -56,7 +56,7 @@ One row per window. What is unusual about one is said in words at its end: minim
 - An app is known by its other names too: 微信 and WeChat are the same.
 - The same windows and the same letters always give the same order. How recently a window was used does not count.
 - **Teach it once**: choose a result that is not the first, and the next time the same letters lead there, whatever its title is by then and also after a restart. Only up to three letters are remembered, and each can be deleted in the settings.
-- The panel is on every display. Your Latin keyboard is chosen while it is open, and your own again afterwards.
+- The panel is on the display your pointer is on. Your Latin keyboard is chosen while it is open, and your own again afterwards.
 - Where ⌃Space changes the input source, the search uses ⌃⇧Space instead, and says so once.
 
 ### Numbers

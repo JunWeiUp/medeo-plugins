@@ -82,8 +82,8 @@ export interface PanelView {
   /** The app, or the switcher and what it is limited to. */
   name?: string; only?: string;
   query: string; rows: RowView[]; at: number;
-  /** It has a field to type into, which has the keyboard. The same panel is on every display, but only on one of them it is `here`. */
-  field: boolean; here: boolean;
+  /** It has a field to type into, which has the keyboard. */
+  field: boolean;
   /** This key is held down: when it has been for long enough it does something (add. 3.1). */
   holding?: Deed;
   /** To be done to all windows of a container: asked for once more (B9). */

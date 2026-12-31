@@ -76,9 +76,9 @@ list.addEventListener('click', e => { const row = (e.target as HTMLElement).clos
 // The window is larger than its card: what is beside it is not the panel.
 document.addEventListener('mousedown', e => { if (!card.contains(e.target as Node)) tell({ type: 'cancel' }); });
 // What is not to be seen cannot have the keyboard: the card is shown before its field asks for it.
-const take = () => { if (view?.field && view.here && document.activeElement !== field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } };
+const take = () => { if (view?.field && document.activeElement !== field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } };
 window.addEventListener('focus', take);
-window.addEventListener('blur', () => { if (view?.field && view.here) tell({ type: 'blur' }); });
+window.addEventListener('blur', () => { if (view?.field) tell({ type: 'blur' }); });
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 channel.onMessage<ToPanel | ToAll>(m => {

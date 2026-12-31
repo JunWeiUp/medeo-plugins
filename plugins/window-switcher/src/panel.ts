@@ -2,8 +2,8 @@
 // thing with five ways in (R10): the same windows, the same search, the same keys. This decides what is listed, what is chosen, and
 // when it comes and goes; the page only draws (src/pages/panel.ts).
 //
-// It is on every display (B11), and one of them has the keyboard when there is a field to type into. While a key is held down
-// Medeo reports what is typed, and no window of ours needs the keyboard at all.
+// It is on the display the pointer is on, and nowhere else (the user, 2026-12-31; B11 had it on every one). It has the keyboard when
+// there is a field to type into. While a key is held down Medeo reports what is typed, and no window of ours needs the keyboard at all.
 import type { ManagedScreen, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import { LEARN_LETTERS, QUICK_MS, STAYS_AFTER_TYPING } from './defaults.ts';
 import type { Deed, PanelId, PanelKind, PanelView, ToPanel } from './messages.ts';
@@ -52,45 +52,49 @@ const wrap = (i: number, count: number) => count ? ((i % count) + count) % count
 
 export function panels(ports: Ports) {
   let now: Session | undefined, count = 0, latin = false;
-  /** Pages that have loaded, and windows that are on screen, by display. */
-  const numbers = new Map<string, number>(), there = new Set<number>(), open = new Set<number>();
+  /** The page of each display it was on, and the pages that are on screen, or (`false`) on their way there. */
+  const numbers = new Map<string, number>(), up = new Map<number, boolean>();
   let here = '', work: Promise<unknown> = Promise.resolve();
   const id = (n: number): PanelId => `panel-${n}`, failed = (error: unknown) => ports.failed(error);
   /** What happens one after the other: letters typed while the list is still being read must find it. */
   const inTurn = (job: () => unknown): Promise<unknown> => work = work.then(job).catch(failed);
 
-  const messageOf = (s: Session): Omit<PanelView, 'here'> => {
+  const messageOf = (s: Session): PanelView => {
     const sure = s.sure && s.items.find(i => i.id === s.sure!.id);
     return ports.view({ n: s.n, kind: s.kind, list: s.list, items: s.items, query: s.query, at: s.at, field: s.field, ...(s.taught ? { taught: s.taught } : {}), ...(s.down && !s.down.done ? { holding: s.down.deed } : {}), ...(sure ? { sure: { deed: s.sure!.deed, name: sure.name, count: sure.box?.length ?? 1 } } : {}) });
   };
-  const draw = (s: Session, only?: number) => { const view = messageOf(s); for (const [key, n] of numbers) if (only === undefined || n === only) ports.post({ to: id(n), type: 'draw', view: { ...view, here: key === here } }); };
-  const mark = (s: Session) => { if (s.shown) for (const n of open) ports.post({ to: id(n), type: 'at', n: s.n, at: s.at, ...(s.down && !s.down.done ? { holding: s.down.deed } : {}) }); };
+  /** `page`: this one has asked. */
+  const draw = (s: Session, page = numbers.get(here)) => { if (page !== undefined && page === numbers.get(here)) ports.post({ to: id(page), type: 'draw', view: messageOf(s) }); };
+  const mark = (s: Session) => { if (s.shown) for (const n of up.keys()) ports.post({ to: id(n), type: 'at', n: s.n, at: s.at, ...(s.down && !s.down.done ? { holding: s.down.deed } : {}) }); };
   const keyboard = (on: boolean) => { if (latin === on) return; latin = on; void ports.latin(on).catch(failed); };
 
+  /** Off the screen with every page but this one. */
+  function down(but?: number): void { for (const [n, there] of up) if (n !== but) { up.delete(n); if (there) { ports.post({ to: id(n), type: 'out' }); void ports.hide(id(n)).catch(failed); } } }
+  async function bring(n: number, screen: ManagedScreen, s: Session): Promise<void> {
+    up.set(n, up.get(n) ?? false);
+    try { await ports.open(id(n), `ui/${id(n)}.html`, boundsOf(screen, s.list.pool.length), s.field); } catch (error) { up.delete(n); throw error; }
+    // Nobody wants it by now. Whoever has asked for it again meanwhile keeps it.
+    if (up.has(n)) up.set(n, true); else void ports.hide(id(n)).catch(failed);
+  }
   async function show(s: Session): Promise<void> {
     if (now !== s || s.shown) return;
     s.shown = true;
-    const { all, here: at } = await ports.displays();
-    if (now !== s) return;
+    const { all, here: at } = await ports.displays(), screen = all.find(d => d.key === at)?.screen;
+    if (now !== s || !screen) return;
     here = at;
-    for (const [key, n] of numbers) if (!all.some(d => d.key === key)) { numbers.delete(key); there.delete(n); }
-    for (const { key } of all) if (!numbers.has(key)) { const n = Array.from({ length: MOST }, (_, i) => i + 1).find(n => ![...numbers.values()].includes(n)); if (n) numbers.set(key, n); }
-    // Pages that are there draw it while they are still hidden; a new one asks with `hello`.
-    draw(s);
-    const rows = s.list.pool.length;
-    await Promise.all(all.filter(d => numbers.has(d.key)).map(async ({ key, screen }) => {
-      const n = numbers.get(key)!;
-      await ports.open(id(n), `ui/${id(n)}.html`, boundsOf(screen, rows), s.field && key === here);
-      if (now === s) open.add(n); else void ports.hide(id(n)).catch(failed);
-    }));
+    for (const key of [...numbers.keys()]) if (!all.some(d => d.key === key)) numbers.delete(key);
+    const n = numbers.get(here) ?? Array.from({ length: MOST }, (_, i) => i + 1).find(n => ![...numbers.values()].includes(n)) ?? 1;
+    numbers.set(here, n);
+    // A page that is there draws it while it is still hidden; a new one asks with `hello`.
+    draw(s); down(n);
+    await bring(n, screen, s);
     if (now === s && s.field) keyboard(true);
   }
   function close(): void {
     const s = now;
     if (!s) return;
     now = undefined; s.stop(); s.over = true;
-    for (const n of open) { ports.post({ to: id(n), type: 'out' }); void ports.hide(id(n)).catch(failed); }
-    open.clear(); keyboard(false);
+    down(); keyboard(false);
   }
   /** What is found for what was typed; the first of it is chosen. Without anything typed it is the list as it opened. */
   function look(s: Session): void {
@@ -120,7 +124,7 @@ export function panels(ports: Ports) {
    * 2026-12-30). Return switches then. */
   async function stay(s: Session): Promise<void> {
     s.field = true; s.stop();
-    if (s.shown) { const { all } = await ports.displays(), at = all.find(d => d.key === here), n = numbers.get(here); draw(s); if (now === s && at && n) await ports.open(id(n), `ui/${id(n)}.html`, boundsOf(at.screen, s.list.pool.length), true); if (now === s) keyboard(true); }
+    if (s.shown) { const { all } = await ports.displays(), at = all.find(d => d.key === here), n = numbers.get(here); draw(s); if (now === s && at && n) await bring(n, at.screen, s); if (now === s) keyboard(true); }
     else await show(s);
   }
 
@@ -193,7 +197,7 @@ export function panels(ports: Ports) {
     /** From a page. */
     heard: (page: number, m: { type: 'hello' } | { type: 'query'; text: string } | { type: 'step'; by: number } | { type: 'commit' } | { type: 'cancel' } | { type: 'pick'; id: string } | { type: 'do'; deed: Deed } | { type: 'blur' }) => inTurn(async () => {
       const s = now;
-      if (m.type === 'hello') { there.add(page); if (s?.shown) draw(s, page); return; }
+      if (m.type === 'hello') { if (s?.shown) draw(s, page); return; }
       if (!s) return;
       switch (m.type) {
         case 'query': type(s, m.text); break;

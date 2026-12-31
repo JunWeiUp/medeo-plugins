@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { SCREEN, plugin, sleep, until } from './host.mjs';
 import { saved } from './preview-scenes.mjs';
 
-test('the search is on every display, and one of them has the keyboard, with Latin letters; Esc brings everything back (B11, SM32)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)], pointer: { x: 1800, y: 300, modifiers: [] }, bare: ['日历'] }, async t => {
+test('the search is on the display the pointer is on and on no other, with the keyboard and Latin letters; Esc brings everything back (B11, SM32; the user, 2026-12-31)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)], pointer: { x: 1800, y: 300, modifiers: [] }, bare: ['日历'] }, async t => {
   assert.deepEqual(t.medeo.watch.chords.find(c => c.id === 'find'), { id: 'find', keys: 'Control+Space' });
-  await t.find(); await until(() => t.shows('panel-2') && t.medeo.input === 'latin', 'both panels');
-  assert.deepEqual([1, 2].map(n => [t.medeo.opened.get(`panel-${n}`).focusable, t.panel(n).here, t.panel(n).field]), [[false, false, true], [true, true, true]]);
+  await t.find(); await until(() => t.medeo.input === 'latin', 'the keyboard'); const panels = [...t.medeo.opened.values()].filter(w => w.id.startsWith('panel-'));
+  assert.deepEqual([panels.map(w => [w.focusable, w.bounds.x > 1500]), t.panel().field], [[[true, true]], true]);
   assert.deepEqual(t.results(), ['vs1', 'vs2', 'ob', 'ch1', 'ch2', 'gpt', 'cl', 'wx', 'fs', 'fd', 'zs', 'md', 'app:com.apple.iCal'], 'everything there is, the last used first, apps without a window last');
-  await t.type('hyjy'); assert.deepEqual([t.results(1), t.results(2)], [['fs'], ['fs']]);
-  t.fromPanel({ type: 'cancel' }, 2); await until(() => !t.shows('panel-1') && !t.shows('panel-2') && t.medeo.input === 'user', 'the panels to go');
+  await t.type('hyjy'); assert.deepEqual(t.results(), ['fs']);
+  t.fromPanel({ type: 'cancel' }); await until(() => !t.shows('panel-1') && t.medeo.input === 'user', 'the panel to go');
   assert.deepEqual(t.activated(), []);
 }));
 test('letters, arrows, Return: exactly the chosen window comes; nothing found says so', () => plugin({}, async t => {

@@ -20,7 +20,7 @@
   const side = more => ({ mode: 'list', system, group: 'app', range: 'all', pinned: false, workspaces: [], deeds, missing: 0, groups: [], ...more });
   const numbered = (list, first, hit) => list.map((r, i) => ({ ...r, number: String(first + i), ...(first + i === hit ? { hit: true } : {}) }));
   const group = (id, name, span, list) => ({ id, kind: span ? 'use' : 'rest', name, ...(span ? { span } : {}), rows: list });
-  const panel = more => ({ n: 1, system, query: '', at: 0, field: false, here: true, deeds, rows: [], ...more });
+  const panel = more => ({ n: 1, system, query: '', at: 0, field: false, deeds, rows: [], ...more });
   const views = {
     sidebar: side({ groups: ['code', 'web', 'chat', 'notes', 'term'].map(app) }),
     numbers: side({

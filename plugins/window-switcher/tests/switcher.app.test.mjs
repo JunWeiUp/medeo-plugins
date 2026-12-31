@@ -24,11 +24,20 @@ test('two taps faster than an app can follow go there and back', () => plugin({ 
   await until(() => t.activated().length === 2, 'both'); await sleep(200); assert.deepEqual([t.activated(), front(t)], [['vs2', 'vs1'], 'vs1']);
 }));
 test('held, Tab goes down, with ⇧ up, around the ends; letting go switches to what is chosen (B8, CTX1)', () => plugin({ bare: ['日历'], screens: [SCREEN('1'), SCREEN('2', 1500)] }, async t => {
-  await hold(t, 'switch'); await until(() => t.shows('panel-2'), 'the panel on the other display');
+  await hold(t, 'switch'); assert.ok(!t.medeo.opened.has('panel-2'), 'nothing on the display the pointer is not on');
   assert.deepEqual([t.results(), chosen(t), t.panel().field, t.medeo.opened.get('panel-1').focusable, t.medeo.input], [['vs1', 'vs2', 'ob', 'ch1', 'ch2', 'gpt', 'cl', 'wx', 'fs', 'fd', 'zs', 'md', 'app:com.apple.iCal'], 'vs2', false, false, 'user']);
   for (const [key, shift, id] of [['Tab', false, 'ob'], ['Tab', true, 'vs2'], ['Down', false, 'ob'], ['Up', false, 'vs2'], ['Tab', true, 'vs1'], ['Tab', true, 'app:com.apple.iCal'], ['Tab', false, 'vs1'], ['End', false, 'app:com.apple.iCal'], ['Home', false, 'vs1'], ['Tab', false, 'vs2'], ['Tab', false, 'ob']]) { t.medeo.keys.key(key, { shift }); await until(() => chosen(t) === id, `${key} to ${id}`); }
-  t.medeo.keys.end(); await until(() => front(t) === 'ob' && !t.shows('panel-1') && !t.shows('panel-2'), 'the window');
+  t.medeo.keys.end(); await until(() => front(t) === 'ob' && !t.shows('panel-1'), 'the window');
   assert.deepEqual(t.activated(), ['ob']);
+}));
+test('it comes on the display the pointer is on now, each time (the user, 2026-12-31)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)] }, async t => {
+  await hold(t, 'switch'); t.medeo.keys.end('escape'); await until(() => !t.shows('panel-1'), 'the panel to go');
+  t.medeo.pointer = { ...t.medeo.pointer, x: 1800 }; t.medeo.keys.start('switch', 'Tab'); await until(() => t.shows('panel-2'), 'the panel on the other display');
+  assert.ok(!t.shows('panel-1')); t.medeo.keys.end('escape'); await until(() => !t.shows('panel-2'), 'the panel to go');
+}));
+test('let go before the panel was there, and held again: the first one does not take the second away', () => plugin({ opening: { 'panel-1': [500, 50] } }, async t => {
+  t.medeo.keys.start('switch', 'Tab'); await sleep(200); t.medeo.keys.end('escape'); await sleep(20); t.medeo.keys.start('switch', 'Tab'); await sleep(700);
+  assert.ok(t.shows('panel-1')); t.medeo.keys.end('escape'); await until(() => !t.shows('panel-1'), 'the panel to go'); await sleep(100); assert.ok(!t.shows('panel-1'));
 }));
 test('⇧ from the beginning starts at the end; Esc and somebody who takes the keyboard change nothing', () => plugin({}, async t => {
   await hold(t, 'switch', 'Tab', true); assert.equal(chosen(t), 'md'); t.medeo.keys.end('escape'); await until(() => !t.shows('panel-1'), 'the panel to go');
