@@ -1,0 +1,24 @@
+/* The panel at the bottom right while a workspace is launched: a card with room for its shadow (`ROOM` in src/launchpad.ts). One2X's colours,
+   type and distances from the theme Medeo serves (/_medeo/theme.css); the warning colours are Schemes-Warning of @one2x/ui. */
+:root {
+  --line: var(--color-surface-outline-variant); --sub: var(--color-surface-on-surface-variant); --accent-text: light-dark(#7928ea, #c1b0ff); --card: var(--color-surface-surface-container-lowest);
+  --warn: light-dark(#915b00, #ffa82a); --good: light-dark(#1d6b36, #7fd49a); --small: var(--type-label-medium-size)/var(--type-label-medium-leading) var(--font-family-plain);
+}
+html, body { height: 100%; background: transparent; overflow: hidden; user-select: none; cursor: default; }
+b { font-weight: var(--type-label-large-prominent-weight); }
+#launch { position: absolute; left: 24px; right: 24px; top: 24px; max-height: calc(100% - 48px); display: flex; flex-direction: column; box-sizing: border-box; border-radius: var(--shape-radius-12); background: var(--card); box-shadow: 0 0 0 .5px var(--color-surface-outline), 0 8px 20px light-dark(rgba(0,0,0,.24), rgba(0,0,0,.55)); }
+#launch:empty { display: none; }
+#launch > header { flex: none; display: flex; align-items: center; gap: var(--space-s2); min-height: 40px; box-sizing: border-box; padding: 0 var(--space-s4); border-bottom: 1px solid var(--line); font-weight: var(--type-label-large-prominent-weight); }
+.count { margin-left: auto; color: var(--sub); font-variant-numeric: tabular-nums; font-weight: var(--type-label-large-weight); }
+.rows { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--space-s1) 0; }
+.row { display: flex; align-items: center; gap: var(--space-s2); min-height: 34px; box-sizing: border-box; padding: 2px var(--space-s4); }
+.t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t, .stage { color: var(--sub); } .t b { color: var(--color-surface-on-surface); }
+.stage { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--small); }
+.row.done .stage { color: var(--good); } .row.trouble .stage { color: var(--warn); } .row.failed .stage { color: var(--color-schemes-error); }
+.row.waiting .ic { opacity: .5; }
+/* A row with something to do about it is two lines high where it has to be: nothing in it is cut off. */
+.row.trouble { flex-wrap: wrap; padding-block: var(--space-s1); } .row.trouble .t { flex-basis: 100px; } .row.trouble .stage { white-space: normal; max-width: none; flex: 0 1 auto; }
+.does { display: flex; gap: var(--space-s1); margin-left: auto; }
+.ic { flex: none; width: 20px; height: 20px; border-radius: var(--shape-radius-4); } .ic img { display: block; width: 100%; height: 100%; } .ic.none { display: grid; place-items: center; background: var(--medeo-hover); color: var(--sub); font: 600 11px/1 var(--font-family-plain); }
+button { min-height: 0; height: 26px; padding: 0 var(--space-s2); border-radius: var(--shape-radius-6); font: var(--small); white-space: nowrap; }
+#launch > footer { flex: none; display: flex; gap: var(--space-s2); padding: var(--space-s2) var(--space-s4) var(--space-s3); border-top: 1px solid var(--line); } #launch > footer button { height: 28px; padding: 0 var(--space-s3); }

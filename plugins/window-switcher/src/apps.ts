@@ -36,11 +36,13 @@ export function apps(ports: Ports) {
     if (of?.book !== book || of.entries !== entries) { const map = new Map<string, Installed>(); for (const e of entries) { const id = book.of({ name: e.title, ids: [e.application_id, e.bundle_id].filter((i): i is string => !!i) }); if (!map.has(id)) map.set(id, e); } of = { book, entries, map }; }
     return of.map;
   }
-  /** `again`: a new look, as something may have been installed since. */
+  /** `again`: a new look, as something may have been installed since. Without that nobody waits for a list that is only a little old. */
   function load(again = false): Promise<void> {
-    if (job) return job;
-    if (!again && ports.now() - at < FRESH_MS) return Promise.resolve();
-    return job = (async () => {
+    if (!again && entries) { if (!job && ports.now() - at > FRESH_MS) void ask(false); return Promise.resolve(); }
+    return ask(again);
+  }
+  function ask(again: boolean): Promise<void> {
+    return job ??= (async () => {
       let answer = await ports.list(again);
       for (let waited = 0; answer.status === 'loading' && waited < SLOW_MS; waited += PAUSE_MS) { await ports.pause(PAUSE_MS); answer = await ports.list(false); }
       if (answer.status !== 'ready') throw new Error(answer.error ?? answer.status);

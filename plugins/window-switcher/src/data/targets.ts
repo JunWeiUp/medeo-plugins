@@ -3,6 +3,7 @@
 // Medeo keeps the path of a file and gives an id for it, which is good on this computer only: files stay here. Addresses go along
 // with the container.
 import { isObject, tidy } from '../text.ts';
+import type { Book } from './catalog.ts';
 import type { Files, Target, WindowContainer } from './types.ts';
 
 /** As many as Medeo opens at once. */
@@ -36,6 +37,15 @@ export const itemsOf = (container: WindowContainer, files: Files): Item[] => [
   ...(files[container.id] ?? []).map(({ id, kind, name }): Item => ({ kind, name, target: id })),
   ...container.urls.map((url): Item => ({ kind: 'address', name: nameOf(url), target: url })),
 ].slice(0, MOST);
+
+/** Which app of a container opens something of this kind: the first that can, a certain app before any of its kind (add. 9.6). Addresses of an app's
+ * own, such as `slack:`, are for that app. Undefined: none can. */
+export function openerOf(container: Pick<WindowContainer, 'rules' | 'windows'>, item: Pick<Item, 'kind' | 'target'>, book: Book, forKind: (category: string) => string | undefined): string | undefined {
+  const own = item.kind === 'address' ? /^(obsidian|vscode|slack):/.exec(item.target)?.[1] : undefined, what = item.kind === 'address' ? 'url' as const : item.kind;
+  if (own) return own;
+  const all = [...container.rules.flatMap(r => r.app ?? []), ...container.windows.map(w => w.app), ...container.rules.flatMap(r => r.category ? forKind(r.category) ?? [] : [])].map(id => book.instead(id) ?? id);
+  return all.find(id => book.app(id)?.opens?.includes(what));
+}
 
 export function add(all: Files, container: string, entry: Target): Files {
   const clean = target(entry), list = all[container] ?? [];

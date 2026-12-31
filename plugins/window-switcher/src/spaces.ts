@@ -6,6 +6,7 @@ import type { Assigned } from './data/workspaces.ts';
 import * as ws from './data/workspaces.ts';
 import type { Shared, Workspace } from './data/types.ts';
 import type { Hiding, Keeper } from './keeper.ts';
+import type { Item, Launching } from './launch.ts';
 import type { Keeping } from './keeping.ts';
 import { known, type Native, type Window, type Windows } from './native.ts';
 import type { Row } from './rows.ts';
@@ -23,6 +24,11 @@ export interface Ports {
   /** The sidebar and the panel make way. */
   leave(): void;
   draw(): void; refresh(): Promise<void>; look(ms: number): void;
+  launching(): Launching;
+  /** What of it has to be opened, or asked about. `again`: also what the user has closed today. */
+  items(space: Workspace, again: boolean): Promise<Item[]>;
+  /** It was never laid out on this computer: that is shown first, and `then` it goes on (WF-6). False: it was. */
+  preview(space: Workspace, then: () => void): boolean;
   /** This row was put into its group just now, or that was taken back. */
   fresh(id: string | undefined): void;
   now(): number;
@@ -43,7 +49,7 @@ export function spaces(ports: Ports) {
   }
   /** To the front with a workspace, everything else out of sight. `focus`: the window it was asked for. The one that is shown, once more:
    * its windows go back to their places (add. 8.1). */
-  async function show(id: string, focus?: string): Promise<void> {
+  async function show(id: string, focus?: string, quiet = false): Promise<void> {
     const turn = switching.moved(), keep = ports.keep(), again = kept.now.workspace === id && focus === undefined;
     ports.leave();
     // Where its windows are counts, and the user may have moved one just now.
@@ -55,14 +61,33 @@ export function spaces(ports: Ports) {
       const go = done ? [done.focus!] : ws.forward([...list], space.containers, ports.assigned(list, space));
       if (!keep.on()) await kept.put('now', { workspace: space.id, last: space.id, definition: space });
       ports.changed();
-      if (!go) { ports.say({ text: tr('workspace.empty', { name: space.name }) }); return; }
+      if (!go) { if (keep.on()) await keep.enter(space, list); ports.draw(); ports.say({ text: tr('workspace.empty', { name: space.name }) }); return; }
       if (switching.course() === turn) for (const id of go) await ports.native.activate(id);
-      if (done?.hid && !ports.told('hidden')) { ports.say({ text: tr('workspace.hidden') }); ports.tell('hidden'); }
+      if (quiet) { /* Whoever has asked says what became of it. */ }
+      else if (done?.hid && !ports.told('hidden')) { ports.say({ text: tr('workspace.hidden') }); ports.tell('hidden'); }
       else if (done?.stubborn.length) ports.say({ text: tr('workspace.stubborn', { app: done.stubborn.join(', ') }) });
       else if (done && again) ports.say({ text: tr('arranged.toast'), ...(done.moved || done.hid || done.shown ? { actions: [undoing()] } : {}) });
       else if (done?.moved) ports.say({ text: tr('moved.toast', { n: done.moved }), actions: [undoing()] });
     } catch (error) { ports.failed('workspace')(error); if (!known(error, 'superseded')) ports.say({ text: tr(known(error, 'os_permission_denied') ? 'error.os_permission_denied' : 'workspace.failed') }); }
     await ports.refresh();
+  }
+  /** A workspace is asked for by its name or its key: what of it is not open is opened, and each window goes to its place when it comes (B22).
+   * The one that is shown, once more, is the same. Going to and fro, what the user has closed today stays closed (add. 8.2). */
+  async function launch(id: string, again = kept.now.workspace === id): Promise<void> {
+    const space = ws.find(ids(), id), keep = ports.keep();
+    if (!space) return;
+    if (!keep.on()) return show(id);
+    ports.leave();
+    if (ports.preview(space, () => void launch(id, again).catch(ports.failed('launch')))) return;
+    ports.changed();
+    const { state, windows: list } = await ports.read();
+    if (state !== 'ready') return;
+    const items = await ports.items(space, again), boxes = new Set(space.containers.map(c => c.id)), placed = ports.assigned(list, space), open = list.some(w => boxes.has(placed.get(w.id)?.container ?? ''));
+    if (!items.length) return show(id);
+    const job = keep.join();
+    // What is there comes to the front at once; the rest follows.
+    if (open) await show(id, undefined, true); else switching.moved();
+    await ports.launching().start(space, items, (await ports.read()).windows, open, job);
   }
   /** No workspace: every window that was hidden is back where it was. */
   async function all(): Promise<void> {
@@ -108,6 +133,6 @@ export function spaces(ports: Ports) {
     });
     ports.draw();
   }
-  return { show, all, restore, undo, edit, assign, tellMoved };
+  return { show, launch, all, restore, undo, edit, assign, tellMoved };
 }
 export type Spaces = ReturnType<typeof spaces>;

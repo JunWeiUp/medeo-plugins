@@ -70,7 +70,7 @@ export function fakeMedeo(options = {}) {
     'window_management.status': settle(() => ({ authorization: m.trusted ? 'granted' : 'denied' })), 'window_management.request': settle(() => { m.requested = (m.requested ?? 0) + 1; return { authorization: m.trusted ? 'granted' : 'denied' }; }),
     'window_management.list': async () => { if (m.slow) await pause(m.slow); return { state: m.trusted ? m.state : 'denied', revision: m.revision, windows: m.trusted && m.state === 'ready' ? structuredClone(m.windows) : [], next: null }; },
     'window_management.apps': () => ({ state: m.state, revision: m.revision, apps: apps(), next: null }),
-    'window_management.screens': settle(() => structuredClone(m.screens)), 'window_management.pointer': settle(() => ({ ...m.pointer })),
+    'window_management.screens': settle(() => structuredClone(m.screens)), 'window_management.pointer': settle(() => ({ ...m.pointer, ...(m.touched ? { idle_ms: Date.now() - m.touched } : {}) })),
     'window_management.icons': settle(({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, m.icon ? m.icon(id) : 'aWNvbg=='])) })),
     'window_management.activate': settle(async ({ id, application_id }) => {
       if (m.switchMs) await pause(m.switchMs);

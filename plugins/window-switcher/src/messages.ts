@@ -106,6 +106,20 @@ export type FromSheet = { from: 'sheet' } & (
   | { type: 'save'; name: string; names: string[] }
   | { type: 'layout'; regions: Regions } | { type: 'set-name'; name: string });
 
+/** How far one window of a workspace is that is launched (table 7-3). `gone`: its app did not open it again, and another one does as well. */
+export type Stage = 'waiting' | 'opening' | 'expecting' | 'done' | 'gone' | 'unsure' | 'late' | 'failed' | 'absent' | 'strange' | 'elevated' | 'skipped' | 'stopped';
+export interface LaunchRow {
+  id: string; icon: string; name: string; title: string; stage: Stage;
+  /** Where it is not sure that this window is the one: it, and what is looked for. */
+  window?: string; wanted?: string;
+  /** What can be done about it: "this is the one", wait longer, once more, leave it, get it, choose another app. */
+  actions: ('this' | 'wait' | 'again' | 'skip' | 'get' | 'choose')[];
+}
+/** The panel at the bottom right while a workspace is launched (WF-4). `over`: everything has a result, and only what did not work out is listed. */
+export interface LaunchView { name: string; system?: System; done: number; total: number; over: boolean; left: number; rows: LaunchRow[] }
+export type ToLaunch = { to: 'launch'; type: 'draw'; view: LaunchView };
+export type FromLaunch = { from: 'launch' } & ({ type: 'hello' } | { type: 'size'; height: number } | { type: 'press'; id: string; what: LaunchRow['actions'][number]; window?: string } | { type: 'stop' } | { type: 'later' });
+
 /** Icons, for every page that asks for them; what is meant for all of them. */
 export type ToAll = { to: 'all'; type: 'icons'; icons: Record<string, string> };
 

@@ -36,7 +36,7 @@ function rowOf(row: RowView, group: GroupView): HTMLElement {
   if (row.current) e.setAttribute('aria-current', 'true');
   return e;
 }
-const wanted = (row: RowView) => row.state === 'missing' || row.state === 'absent' || row.state === 'strange';
+const wanted = (row: RowView) => row.state === 'missing' || row.state === 'tried' || row.state === 'absent' || row.state === 'strange';
 /** A workspace, where they come first of all: a click launches it (WF-4). */
 function spaceRow(w: SpaceView, i: number): HTMLElement {
   const count = w.count === undefined ? '' : tr('side.windows', { n: w.count }), e = el('div', { class: 'row space', role: 'button', testid: 'space' }, face(w, i), el('span', { class: 't' }, el('b', {}, w.name), count && ` ${count}`), w.keys && el('span', { class: 'tail' }, w.keys));

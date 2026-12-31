@@ -12,7 +12,7 @@ export function cannot(row: Row): Deed[] {
   return w?.reason === 'elevated' ? ['close', 'minimize', 'hide', 'quit'] : w?.reason === 'no_accessibility' ? ['close', 'minimize'] : no;
 }
 export function rowView(row: Row, more: Partial<RowView> = {}): RowView {
-  const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'away' || row.state === 'missing' || row.state === 'absent' || row.state === 'strange' ? row.state : undefined;
+  const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'tried' ? 'missing' : row.state === 'away' || row.state === 'missing' || row.state === 'absent' || row.state === 'strange' ? row.state : undefined;
   return { id: row.id, name: row.name, title: row.title, icon: row.icon, ...(row.state ? { state: row.state } : {}), ...(why ? { why } : {}), ...(row.place ? { place: row.place.name } : {}), ...(row.get ? { get: true as const } : {}), ...(row.current ? { current: true as const } : {}), ...(no.length ? { no } : {}), ...more };
 }
 /** `numbers`: while ⌥ is held; `typed`: the digits so far. `fresh`: this one was put into its group just now. */

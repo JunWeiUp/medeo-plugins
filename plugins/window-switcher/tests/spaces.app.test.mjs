@@ -35,10 +35,12 @@ test('one that is not installed says so and leads to its download page, in the b
 }));
 test('one that does not open says so', () => plugin(with_({ fail: { 'launch:Obsidian': 'application_launch_failed' }, windows: DESK().filter(w => w.application !== 'Obsidian') }), async t => { await shown(t); await until(() => group(t, '写').length === 2, 'the row'); t.fromSide({ type: 'pick', id: t.rows().find(r => r.name === 'Obsidian').id }); await until(() => t.toastText() === '「Obsidian」没有打开，请再试一次', 'the line'); }));
 test('the menu: no workspace brings every window back and lists the workspaces again; and back to before anything was arranged, which can be undone (add. 8.3, 8.4)', () => plugin(with_({}, null), async t => {
-  await shown(t); assert.deepEqual([t.side().launch, t.side().group], [true, 'app']); const before = Object.fromEntries(t.medeo.windows.map(w => [w.id, w.frame])); t.medeo.storage.set('wm.here', { ...t.kept('wm.here'), laid: ['w1'] });
-  t.fromSide({ type: 'workspace', id: 'w1' }); await until(() => t.side().workspace === 'w1' && t.medeo.windows.some(w => w.parked), 'the workspace'); assert.ok(t.row('md').state === 'away');
-  t.fromSide({ type: 'workspace', id: null }); await until(() => t.side().launch && !t.medeo.windows.some(w => w.parked), 'every window'); assert.equal(t.side().workspace, undefined);
-  assert.deepEqual(Object.fromEntries(t.medeo.windows.map(w => [w.id, w.frame])), before);
+  await shown(t); assert.deepEqual([t.side().launch, t.side().group], [true, 'app']); const before = Object.fromEntries(t.medeo.windows.map(w => [w.id, w.frame]));
+  const frames = () => Object.fromEntries(t.medeo.windows.map(w => [w.id, w.frame])), go = async () => { t.fromSide({ type: 'workspace', id: 'w1' }); await until(() => t.side().workspace === 'w1' && t.medeo.windows.some(w => w.parked), 'the workspace'); };
+  await go(); assert.ok(t.row('md').state === 'away'); const there = frames();
+  t.fromSide({ type: 'workspace', id: null }); await until(() => t.side().launch && !t.medeo.windows.some(w => w.parked), 'every window'); assert.equal(t.side().workspace, undefined); assert.deepEqual(frames(), there, 'where they are');
+  await go(); assert.ok(t.side().restore); t.fromSide({ type: 'restore' }); await until(() => t.toastText() === '窗口都回到了整理前的位置', 'the line'); assert.deepEqual([frames(), t.side().launch, t.medeo.windows.filter(w => w.parked)], [before, true, []]);
+  t.press('undo'); await until(() => t.side().workspace === 'w1', 'it to be undone'); assert.deepEqual(frames(), there);
 }));
 test('by use cannot be chosen while there is nothing to group by, and what was chosen before stays', () => plugin(with_({ windows: finder() }), async t => {
   await shown(t); t.fromSide({ type: 'group', group: 'app' }); await sleep(60); assert.equal(t.kept('wm.here').sides.u1.group, 'use'); t.medeo.born('Obsidian', 'n'); await until(() => t.side().group === 'use', 'by use');

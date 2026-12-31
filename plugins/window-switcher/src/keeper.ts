@@ -223,9 +223,9 @@ export function keeper(ports: Ports) {
       return done?.moved ? done : undefined;
     }),
     /** To the front with a workspace. Undefined where none of its windows is open. `focus`: this one gets the keyboard, else one of
-     * the main container (B21). `keep`: this one stays in view although it belongs elsewhere. `wanted`: nobody has gone on to something
-     * else. */
-    show: (workspace: Workspace, windows: readonly Window[], hiding: Hiding, { focus, keep, wanted = () => true }: { focus?: string; keep?: string; wanted?: () => boolean } = {}) => alone(async (): Promise<Done | undefined> => {
+     * the main container (B21). `keep`: this one stays in view although it belongs elsewhere. `only`: what has come since is on its way to its
+     * place, and is left alone. `wanted`: nobody has gone on to something else. */
+    show: (workspace: Workspace, windows: readonly Window[], hiding: Hiding, { focus, keep, only, wanted = () => true }: { focus?: string; keep?: string; only?: ReadonlySet<string>; wanted?: () => boolean } = {}) => alone(async (): Promise<Done | undefined> => {
       await known.look(windows);
       const screens = await ports.screens(), was = ports.workspace(), main = new Set(workspace.containers.filter(c => c.priority === 'main').map(c => c.id));
       shape = shapeOf(screens);
@@ -234,9 +234,9 @@ export function keeper(ports: Ports) {
       if (!todo) return undefined;
       const step: Step = { moved: [], hid: [], shown: [], was, focus: windows.find(w => w.focused)?.id };
       await ports.setWorkspace(workspace);
-      known.settle(windows);
+      known.settle(only ? windows.filter(w => only.has(w.id)) : windows);
       try {
-        const { moved, stubborn } = await arrange(windows, ports.repositions() ? todo.place : [], screens, true);
+        const { moved, stubborn } = await arrange(windows, ports.repositions() ? todo.place.filter(m => !only || only.has(m.id)) : [], screens, true);
         step.moved = moved;
         const come = [...new Set([...todo.show, ...(focus && windows.some(w => w.id === focus && w.parked) ? [focus] : [])])];
         if (come.length) {
@@ -249,7 +249,7 @@ export function keeper(ports: Ports) {
           stubborn.push(...late.stubborn.filter(app => !stubborn.includes(app)));
         }
         // Somebody who went on to a window meanwhile keeps it.
-        if (hiding !== 'off' && wanted()) step.hid = await hide(windows, todo.hide.filter(id => id !== focus), hiding);
+        if (hiding !== 'off' && wanted()) step.hid = await hide(windows, todo.hide.filter(id => id !== focus && (!only || only.has(id))), hiding);
         coming.clear();
         return { focus: focus && windows.some(w => w.id === focus) ? focus : todo.focus, moved: step.moved.length, hid: step.hid.length, shown: step.shown.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
       } finally { took(step); void ports.flush().catch(() => {}); }
@@ -267,8 +267,11 @@ export function keeper(ports: Ports) {
       took({ moved, hid: [], shown, was: ports.workspace() });
       return { moved: moved.length, hid: 0, suggested: false, stubborn };
     }),
-    /** Everything from now on until `done` is one step to undo: a workspace that is launched has its windows one after the other. */
-    join: (): { done(): void } => { const step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() }; joint = step; return { done: () => { if (joint === step) joint = undefined; } }; },
+    /** Everything from now on until `done` is one step to undo: a workspace that is launched has its windows one after the other. `done` says
+     * whether there is anything to undo. */
+    join: (): { done(): boolean } => { const step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() }; joint = step; return { done: () => { if (joint === step) joint = undefined; return history.at(-1) === step; } }; },
+    /** It is the one that is shown from now on, though none of its windows is open: they come one after the other. */
+    enter: (workspace: Workspace, windows: readonly Window[]) => alone(async () => { await known.look(windows); shape = shapeOf(await ports.screens()); await ports.setWorkspace(workspace); known.settle(windows); }),
     /** The displays changed, or the computer woke up. Undefined where nothing had to be done. */
     displays: (windows: readonly Window[]) => alone(async (): Promise<Done | undefined> => {
       const screens = await ports.screens(), now = shapeOf(screens), workspace = ports.workspace();
@@ -325,7 +328,7 @@ export function keeper(ports: Ports) {
      * again, and so does what was hidden (B32). */
     release: () => alone(async () => { if (on) await ports.show(); began = undefined; seen.clear(); coming.clear(); }),
     /** Hidden or brought back by themselves, such as a window that is set aside (B26). */
-    away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto') => alone(() => hide(windows, ids, hiding)),
+    away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto', undo = false) => alone(async () => { const hid = await hide(windows, ids, hiding); if (undo) took({ moved: [], hid, shown: [], was: ports.workspace() }); return hid; }),
     back: (ids: readonly string[], windows: readonly Window[]) => alone(() => back(windows, ids)),
     regions: (screens: ManagedScreen[], workspace: Workspace) => regionsFor(screens, workspace),
     /** A place for a container on the displays there are now; its windows go there at once. What was only suggested for the others

@@ -151,7 +151,7 @@ export function here(value: unknown): Here {
     switchers: each(value.switchers, switcher, LIMITS.switchers, s => s.id),
     sides: Object.fromEntries(Object.entries(isObject(value.sides) ? value.sides : {}).slice(-24).map(([key, s]) => [key, side(s)])),
     order: { apps: ids(order.apps, appId), app: ids(order.app, (v): v is string => isId(v)), use: ids(order.use, (v): v is string => isId(v)), none: ids(order.none, (v): v is string => isId(v)) },
-    told: each(value.told, t => typeof t === 'string' && t.length < 40 ? t : undefined, 40, t => t), laid: each(value.laid, id => isId(id) ? id : undefined, 40, id => id),
+    told: each(value.told, t => typeof t === 'string' && t.length < 64 ? t : undefined, 120, t => t), laid: each(value.laid, id => isId(id) ? id : undefined, 40, id => id),
   };
 }
 export function now(value: unknown): Now {

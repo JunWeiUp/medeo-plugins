@@ -12,6 +12,7 @@ import { newDevice, store as storeOf } from './data/store.ts';
 import { syncer } from './data/syncer.ts';
 import { usage as usageOf } from './data/snapshot.ts';
 import { STASH, type Device, type Here, type Now, type SideSettings, type System, type Workspace } from './data/types.ts';
+import { itemsOf, openerOf } from './data/targets.ts';
 import * as ws from './data/workspaces.ts';
 import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, TOAST_ACTION_MS, WITHOUT_FN } from './defaults.ts';
 import { INSTALLED, desk as deskOf } from './desk.ts';
@@ -23,8 +24,10 @@ import { keeper as keeperOf, type Hiding } from './keeper.ts';
 import { keeping } from './keeping.ts';
 import { keyboard as keyboardOf, spaceKeys } from './keyboard.ts';
 import { layouts as layoutsOf } from './layouts.ts';
+import { launching as launchingOf, type Item as Opening } from './launch.ts';
+import { launchpad } from './launchpad.ts';
 import { canLearn, letters, meant, teach } from './learned.ts';
-import type { Chip, Deed, FromHome, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
+import type { Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
 import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
@@ -119,15 +122,16 @@ export function run(context: PluginContext) {
   const wantsOf = (space: Workspace): Want[] => wants(space, { windows: desk.now().windows, placed: assigned(desk.now().windows, space), bindings: windows.all(), of: id => windows.of(id), book: books(), forKind: kind => installed.forKind(kind), ignored: (app, title) => isIgnored(app, title, kept.shared.apps, kept.shared.ignore) });
   function wantRow(want: Want): Row {
     const { app, kind, title } = want, found = app ? installed.find(app) : undefined, names = books().names(app), entry = found?.entry, state = !app || found?.state === 'absent' ? 'absent' as const : found?.state === 'strange' ? 'strange' as const : 'missing' as const;
-    return { id: want.id, app, icon: entry ? INSTALLED + entry.id : '', name: app ? books().label(app, texts.locale()) : books().categoryName(kind!, texts.locale()), title: shownTitle(title, names).slice(0, 200), also: [], current: false, state, ...(state === 'absent' && app && books().get(app) ? { get: true as const } : {}) };
+    return { id: want.id, app, icon: entry ? INSTALLED + entry.id : '', name: app ? books().label(app, texts.locale()) : books().categoryName(kind!, texts.locale()), title: shownTitle(title, names).slice(0, 200), also: [], current: false, state: state === 'missing' && tried.has(want.id) ? 'tried' as const : state, ...(state === 'absent' && app && books().get(app) ? { get: true as const } : {}) };
   }
-  /** The workspace the sidebar is about: the one that is shown, once a window of it is open. Before that, as after the computer was started,
-   * there is nothing to group yet, and the workspaces come first of all (WF-4). */
-  function spaceOn(): Workspace | undefined { const space = shown(), list = desk.now().windows, own = space && new Set(space.containers.map(c => c.id)), placed = space && assigned(list, space); return own && list.some(w => own.has(placed!.get(w.id)?.container ?? '')) ? space : undefined; }
+  /** The workspace the sidebar is about: the one that is shown, once a window of it is open or the user has gone there. Before that, as after
+   * the computer was started, there is nothing to group yet, and the workspaces come first of all (WF-4). */
+  let entered: string | undefined;
+  function spaceOn(): Workspace | undefined { const space = shown(), list = desk.now().windows, own = space && new Set(space.containers.map(c => c.id)), placed = space && assigned(list, space); return own && (space.id === entered || list.some(w => own.has(placed!.get(w.id)?.container ?? ''))) ? space : undefined; }
   const wantBy = (id: string): Want | undefined => { const space = spaceOn(); return space && wantsOf(space).find(w => w.id === id); };
   /** Opens what a grey row stands for. Its window goes to its place by itself, as whenever an app comes again. */
   async function openWant(want: Want): Promise<void> {
-    side.chosen(); panel.close(); switching.moved();
+    side.chosen(); panel.close(); switching.moved(); tried.delete(want.id);
     const name = wantRow(want).name, error = want.app ? await installed.run(want.app) : 'application_missing';
     if (error === 'application_missing' && books().get(want.app)) return download(want.app);
     if (error) { warn('open')(new Error(error)); say({ text: tr('open.failed', { app: name }) }); }
@@ -188,9 +192,10 @@ export function run(context: PluginContext) {
     return kept.here.reposition ? undefined : { kind: 'still' };
   }
   const toAll = (m: ToAll) => void channel.post(m).catch(() => {});
-  async function icons(): Promise<void> {
+  /** `more`: also of these apps. */
+  async function icons(more: readonly string[] = []): Promise<void> {
     const { windows: list, apps } = desk.now();
-    const space = started ? shown() : undefined, news = Object.entries(await desk.fetchIcons([...list.map(w => w.application_id), ...apps.map(a => a.application_id), ...(space ? wantsOf(space).map(w => wantRow(w).icon) : [])]));
+    const space = started ? shown() : undefined, news = Object.entries(await desk.fetchIcons([...list.map(w => w.application_id), ...apps.map(a => a.application_id), ...(space ? wantsOf(space).map(w => wantRow(w).icon) : []), ...more]));
     for (let at = 0; at < news.length; at += ICONS) toAll({ to: 'all', type: 'icons', icons: Object.fromEntries(news.slice(at, at + ICONS)) });
   }
   const sendIcons = () => { const all = [...desk.icons]; for (let at = 0; at < all.length; at += ICONS) toAll({ to: 'all', type: 'icons', icons: Object.fromEntries(all.slice(at, at + ICONS)) }); };
@@ -257,7 +262,7 @@ export function run(context: PluginContext) {
   const paused = (): string[] => { const apps = new Set(kept.shared.apps.filter(a => a.pauseKeys).map(a => a.id)); return apps.size ? [...new Set([...desk.now().windows.filter(w => apps.has(books().ofWindow(w))).map(w => w.application_id), ...desk.now().apps.filter(a => apps.has(books().of({ name: a.application, ids: [a.application_id] }))).map(a => a.application_id)])].sort() : []; };
   const keys = keyboardOf({
     native, panel: { kind: () => panel.kind(), close: () => panel.close(), start: (kind, how) => panel.start(kind, how), key: (key, how) => panel.key(key, how), held: key => panel.held(key), up: key => panel.up(key), end: by => panel.end(by) }, numbers: numbered, after, now, failed: warn('keys'),
-    wish: () => ({ here: kept.here, system, workspaces: kept.shared.workspaces, pause: paused(), pinned: displays.keysOf(desk.now().screens).some(k => sideOf(k.key).pinned), ...(feeling ? { feel: true } : {}) }), felt: () => { if (feeling) feeling = 'felt'; }, workspace: id => void spaces.show(id).catch(warn('workspace')),
+    wish: () => ({ here: kept.here, system, workspaces: kept.shared.workspaces, pause: paused(), pinned: displays.keysOf(desk.now().screens).some(k => sideOf(k.key).pinned), ...(feeling ? { feel: true } : {}) }), felt: () => { if (feeling) feeling = 'felt'; }, workspace: id => void spaces.launch(id).catch(warn('workspace')),
     changed: () => { const { state, reason } = keys.state(), there = SIDEBAR_WORKS_WHILE_PAUSED || !(state === 'paused' && reason === 'secure_input'); if (started && side.on() !== there) void side.turn(there).catch(warn('side')); draw(); },
     foundElse: r => { if (kept.here.told.includes('find-else')) return; void set({ told: [...kept.here.told, 'find-else'] }); const read = (keys: string) => chordName(keys, system === 'windows', tr('key.space')), what = { taken: read(KEYS[system].find), keys: read(KEYS[system].findElse) }; say({ text: r.by === 'input_source' ? tr('find.else', what) : tr('find.else.other', { ...what, who: settings.whoHas(r) }) }); },
   });
@@ -287,13 +292,71 @@ export function run(context: PluginContext) {
   const countName = (n: number) => tr(n <= 3 ? `displays.${n}` : 'displays.name', { n }), setName: displays.Naming = screens => screens.length === 1 && displays.builtIn(screens[0]) ? tr('displays.laptop') : countName(screens.length);
   let keep!: ReturnType<typeof keeperOf>;
   const setNow = (next: Now) => kept.put('now', next);
-  function showing(workspace: Workspace | undefined): Promise<void> { const { workspace: was, last, hidden } = kept.now, before = was ?? last, more = hidden ? { hidden } : {}; return setNow(workspace ? { workspace: workspace.id, last: workspace.id, definition: workspace, ...more } : { workspace: null, ...(before ? { last: before } : {}), ...more }); }
+  function showing(workspace: Workspace | undefined): Promise<void> { entered = workspace?.id; const { workspace: was, last, hidden } = kept.now, before = was ?? last, more = hidden ? { hidden } : {}; return setNow(workspace ? { workspace: workspace.id, last: workspace.id, definition: workspace, ...more } : { workspace: null, ...(before ? { last: before } : {}), ...more }); }
   const leave = (w: Window) => { const app = books().ofWindow(w), s = settingOf(kept.shared.apps, app); return !s.move || !s.show || !!books().traits(w.application_id).leave; };
   const flush = () => disk.saveBindings(windows.stored());
   const spaces = spacesOf({
     kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, fresh: markFresh, tr, say, change, told, tell: tellOnce,
-    leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn,
+    leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn, launching: () => launch, items: toOpen,
+    preview(space, then) { if (kept.here.laid.includes(space.id) || kept.displays.configurations.some(c => space.id in c.layouts)) return false; void layouting.open(space.id, then).catch(warn('layout')); return true; },
   });
+
+  // -------------------------------------------------------------- a workspace is launched
+  /** What was there today, by day: apps the user has closed since stay closed while he goes to and fro, and what is opened along with an app is
+   * opened once (add. 8.2). Not written down: after the computer was started again everything is opened. */
+  let today = { day: '', apps: new Set<string>(), opened: new Set<string>() };
+  const ofToday = () => { const day = new Date(now()).toDateString(); if (today.day !== day) today = { day, apps: new Set(), opened: new Set() }; return today; };
+  /** What a launch did not get open: its grey row says so until it is there. */
+  const tried = new Set<string>(), absent = (app: string) => `absent:${app}`;
+  async function toOpen(space: Workspace, again: boolean): Promise<Opening[]> {
+    if (!space.openMissing) return [];
+    await installed.load();
+    // One that is not installed may be by now, but nobody waits for that each time.
+    if (wantsOf(space).some(w => w.app && installed.find(w.app).state === 'absent' && !told(absent(w.app)))) await installed.load(true);
+    const book = books(), { apps: seen, opened } = ofToday(), items: Opening[] = [], put = (want: Want, stage: Opening['stage'], targets: string[] = []) => items.push({ want, stage, targets, tried: 0, maybe: [] });
+    for (const want of wantsOf(space)) {
+      const { app, kind } = want, state = app ? installed.find(app).state : 'absent', stage = state === 'absent' || state === 'strange' ? state : 'waiting' as const;
+      if (!again && (seen.has(app) || (kind && [...seen].some(a => book.category(a) === kind)))) continue;
+      // Said once: from then on it is in the sidebar, where it can be downloaded or chosen (add. 12.1, 14.7).
+      if (stage !== 'waiting' && told(absent(app || `kind ${kind}`))) continue;
+      put(want, stage);
+    }
+    // What is attached to a group goes to the app that can open it, once a day.
+    for (const c of space.containers) for (const item of itemsOf(c, kept.files)) {
+      const app = openerOf(c, item, book, kind => installed.forKind(kind)), key = `${c.id} ${item.target}`;
+      if (!app || opened.has(key) || installed.find(app).state !== 'here') continue;
+      opened.add(key); const there = items.find(i => i.want.app === app && i.want.container === c.id && i.stage === 'waiting') ?? items.find(i => i.want.id === `open:${c.id}:${app}`);
+      if (there) there.targets = [...there.targets, item.target]; else put({ id: `open:${c.id}:${app}`, container: c.id, app, title: item.name }, 'waiting', [item.target]);
+    }
+    // Windows that are there, but nobody can tell which one it is: the user is asked (SM17).
+    for (const b of windows.all()) {
+      const place = b.places[space.id], list = desk.now().windows, first = Math.min(...list.filter(w => windows.unsure.has(w.id) && book.ofWindow(w) === b.app).map(w => windows.live(w.id)?.first ?? Infinity));
+      if (!place?.container || place.by === 'rule' || b.stash !== undefined || !Number.isFinite(first) || (b.closed !== undefined && b.closed < first) || list.some(w => windows.of(w.id)?.id === b.id) || !space.containers.some(c => c.id === place.container)) continue;
+      put({ id: `want:${b.id}`, container: place.container, app: b.app, binding: b.id, title: b.title }, 'expecting');
+    }
+    return items;
+  }
+  const corner = launchpad({
+    open: bounds => appWindows.open({ id: 'launch', entry: 'ui/launch.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: false }),
+    close: () => appWindows.close('launch'), post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, failed: warn('launch panel'),
+  });
+  const launch = launchingOf({
+    now, after, pause, read: () => desk.windows(), changed: () => desk.windowsChanged(), keep: () => keep, windows: () => windows, book: books, hiding: () => hiding, shown: () => kept.now.workspace, course: switching.course, repositions: () => kept.here.reposition,
+    mine: (w, list) => { const space = shown(); return !!space?.containers.some(c => c.id === assigned(list, space).get(w.id)?.container); },
+    open: (app, targets) => installed.run(app, [...targets], false), pointer: native.pointer, activate: id => native.activate(id), failed: warn,
+    row: want => { const { icon, name, title, get } = wantRow(want); return { icon, name, title, ...(get ? { get } : {}) }; }, name: w => { const row = rowBy(w.id); return { icon: w.application_id, name: row?.name ?? w.application, title: row?.title ?? w.title }; },
+    draw: view => { void corner.draw(view && { ...view, system }); if (view?.rows.some(r => r.icon && !desk.icons.has(r.icon))) void icons(view.rows.map(r => r.icon)).catch(warn('icons')); draw(); }, tried: want => { tried.add(want.id); },
+    finished({ stopped, undo, items }) {
+      for (const { stage, want } of items) if (stage === 'skipped' && (want.app === '' || !installed.find(want.app).entry)) tellOnce(absent(want.app || `kind ${want.kind}`));
+      say({ text: tr(stopped ? 'launch.stopped' : 'arranged.toast'), ...(undo ? { actions: [{ id: 'undo', label: tr('moved.undo'), run: () => spaces.undo() }] } : {}) });
+    },
+  });
+  async function fromLaunch(m: FromLaunch): Promise<void> {
+    if (m.type === 'hello') sendIcons();
+    if (m.type === 'hello' || m.type === 'size') return corner.heard(m);
+    if (m.type === 'stop') return launch.stop();
+    if (m.type === 'later') return launch.later();
+  }
   const area = async () => (await pointed())?.visible_frame;
   const sheet = sheets({
     open: bounds => appWindows.open({ id: 'sheet', entry: 'ui/sheet.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: true }),
@@ -331,8 +394,11 @@ export function run(context: PluginContext) {
     if (state !== 'ready' || stopped) return;
     usage.look(list);
     if (ws.active(kept.shared.workspaces).length) void installed.load();
+    const { apps: seen } = ofToday(), book = books();
+    for (const w of list) if (w.role !== 'dialog') seen.add(book.ofWindow(w));
     const done = await keep.observe(list);
-    if (done) { desk.windowsChanged(); spaces.tellMoved(done.moved); }
+    if (done) { desk.windowsChanged(); if (!launch.active()) spaces.tellMoved(done.moved); }
+    void launch.tick();
     keepSoon(KEEP_MS); await remember(); draw();
   }
   /** It has seen windows: from now on not being able to is something to explain, not a step that is still to be done (table 7-4). */
@@ -381,7 +447,7 @@ export function run(context: PluginContext) {
       case 'move': { const order = kept.here.order, group = shownGroup(display), key = (id?: string) => { const r = id === undefined ? undefined : rowBy(id); return r && keyOf(r); }, from = key(m.id); if (from) { void set({ order: { ...order, [group]: moved(order[group], from, { before: key(m.before), after: key(m.after) }) } }); numbered.again(); draw(); } break; }
       case 'move-group': { const space = spaceOn(); if (shownGroup(display) === 'app') void set({ order: { ...kept.here.order, apps: moved(kept.here.order.apps, m.id, m) } }); else if (space) { const at = space.containers.findIndex(c => c.id === m.after), before = m.before ?? space.containers[at + 1]?.id ?? null; await spaces.edit(space.id, all => ws.moveContainer(all, space.id, m.id, before)); } numbered.again(); draw(); break; }
       case 'ignore': { const row = rowBy(m.id); if (row) ignoreApp(row); break; }
-      case 'workspace': await (m.id === null ? spaces.all() : spaces.show(m.id)); break;
+      case 'workspace': await (m.id === null ? spaces.all() : spaces.launch(m.id)); break;
       case 'restore': await spaces.restore(); break;
       case 'save': side.chosen(); await saving.start(); break;
       case 'layout': if (kept.now.workspace) { side.chosen(); await layouting.open(kept.now.workspace); } break;
@@ -543,10 +609,11 @@ export function run(context: PluginContext) {
   on(events.onSignal('permissions', async () => { if (!started) { grantSoon(0); return; } desk.windowsChanged(); await refresh(); }));
   on(texts.onChange(() => void texts.load().then(() => { side.redraw(); panel.redraw(); }).catch(() => {})));
   on(kept.onChange(name => { if (!started) return; if (name === 'shared') syncSoon(SYNC_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
-  on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome | FromSheet>(m => {
+  on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome | FromSheet | FromLaunch>(m => {
     const { from } = m ?? {};
     if (from === 'toast') void toast.heard(m as FromToast).catch(warn('toast'));
     else if (from === 'home') void ready.then(() => fromHome(m as FromHome)).catch(warn('home'));
+    else if (from === 'launch') void fromLaunch(m as FromLaunch).catch(warn('launch'));
     else if (from === 'sheet') void fromSheet(m as FromSheet).catch(warn('sheet'));
     else if (from === 'side' && started) void fromSide(m as FromSide).catch(warn('side'));
     else if (from === 'panel' && started) { const p = m as FromPanel; if (p.type === 'hello') sendIcons(); void panel.heard(p.n, p); }

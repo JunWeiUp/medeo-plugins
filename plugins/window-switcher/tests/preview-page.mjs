@@ -42,7 +42,7 @@ fake.onOpen = (w, fresh) => {
   let f = frames.get(w.id);
   if (!f) { f = document.createElement('iframe'); f.name = w.id; f.src = `/${w.entry}`; frames.set(w.id, f); document.body.append(f); }
   if (w.id === 'home') titled = !w.panel;
-  fake.onBounds(w); f.style.display = 'block'; f.style.zIndex = { toast: 9, home: 5, sheet: 8 }[w.id] ?? (w.id.startsWith('panel') ? 7 : 6);
+  fake.onBounds(w); f.style.display = 'block'; f.style.zIndex = { toast: 9, home: 5, sheet: 8, launch: 7 }[w.id] ?? (w.id.startsWith('panel') ? 7 : 6);
   // A window as the system draws it: with a title bar, and a shadow of its own.
   if (w.id === 'home') { f.style.borderRadius = w.panel ? '0' : '0 0 10px 10px'; f.style.boxShadow = w.panel ? 'none' : '0 12px 40px rgba(0,0,0,.35)'; bar.style.display = w.panel ? 'none' : 'flex'; bar.textContent = w.title; }
   if (w.focusable !== false && !fresh) f.contentWindow.focus();
@@ -58,7 +58,8 @@ const api = (mine, others) => ({
 });
 const commands = new Map();
 globalThis.hostOf = () => api(toPages, toWorker);
-globalThis.pointer = (from, e) => { const f = [...frames.values()].find(f => f.contentWindow === from), r = f.getBoundingClientRect(); fake.pointer = { ...fake.pointer, x: r.left + e.clientX, y: r.top + e.clientY }; if (held) { if (e.buttons && e.type !== 'pointerup') drag(r.left + e.clientX, r.top + e.clientY); else letGo(); } };
+for (const type of ['pointermove', 'pointerdown', 'keydown']) addEventListener(type, () => { fake.touched = Date.now(); }, true);
+globalThis.pointer = (from, e) => { fake.touched = Date.now(); const f = [...frames.values()].find(f => f.contentWindow === from), r = f.getBoundingClientRect(); fake.pointer = { ...fake.pointer, x: r.left + e.clientX, y: r.top + e.clientY }; if (held) { if (e.buttons && e.type !== 'pointerup') drag(r.left + e.clientX, r.top + e.clientY); else letGo(); } };
 let at = 0;
 addEventListener('pointermove', e => { fake.pointer = { ...fake.pointer, x: e.clientX, y: e.clientY }; const s = screens.find(s => e.clientX >= s.frame.x && e.clientX < s.frame.x + s.frame.width), hit = s && e.clientX - s.frame.x < 4; if (hit && !e.buttons && Date.now() - at > 400) { at = Date.now(); fake.edge(e.clientY, s.id); } });
 globalThis.medeoPlugin = api(toWorker, toPages);
