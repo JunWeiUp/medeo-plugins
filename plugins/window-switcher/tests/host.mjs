@@ -33,5 +33,6 @@ export async function plugin(options, body) {
   /** As the menu of Medeo, or a launcher, runs it. */
   t.command = (id, args) => host.api.run(`window-switcher.${id}`, args);
   try { await app.ready; await sleep(30); await body(t); } finally { over = true; app.stop(); await sleep(0); off(); uninstall(); await host.dispose(); }
+  assert.deepEqual(medeo.invalid, [], 'Medeo would have refused these calls');
   return medeo;
 }

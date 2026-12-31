@@ -1,6 +1,7 @@
 // A Medeo that is made up: windows, apps, displays, keys, storage, the account and the windows of the plugin, with the methods and
 // signals of the real one (medeo-desktop docs/plugin-platform.md). Nothing in here is of Node, so that the preview in a browser
 // (tests/preview.mjs) runs on the same.
+import { bytes, refusal } from './rules.mjs';
 export const SCREEN = (id, x = 0, width = 1500, height = 980, more = {}) => ({ id, uuid: `u${id}`, name: `Display ${id}`, primary: x === 0, scale: 2, frame: { x, y: 0, width, height }, visible_frame: { x, y: 40, width, height: height - 40 }, ...more });
 const IDS = { 'Google Chrome': 'com.google.Chrome', 'VS Code': 'com.microsoft.VSCode', Obsidian: 'md.obsidian', 微信: 'com.tencent.xinWeChat', 飞书: 'com.electron.lark', 访达: 'com.apple.finder', 终端: 'com.apple.Terminal', Medeo: 'app.medeo.desktop', ChatGPT: 'com.openai.chat', Claude: 'com.anthropic.claudefordesktop', 日历: 'com.apple.iCal', Slack: 'com.tinyspeck.slackmacgap', '1Password': 'com.1password.1password', Contexts: 'com.contextsformac.Contexts' };
 export const idOf = application => IDS[application] ?? `id.${application}`;
@@ -19,7 +20,7 @@ export function fakeMedeo(options = {}) {
     /** Apps by name: what is installed (all that have an id here, unless it says so), the titles of the windows each opens, and how many
      * milliseconds until the first of them is there; `none`: it opens none by itself. `forward`: it comes forward even when it is told not to. */
     installed: undefined, opens: {}, takes: {}, forward: new Set(), launchMs: 5,
-    storage: new Map(), opened: new Map(), calls: [], queue: { edges: [], keys: [] }, watch: undefined, refused: {}, keyState: { state: 'on' }, others: [], edges: undefined, input: 'user', acks: [], ...options,
+    storage: new Map(), opened: new Map(), calls: [], queue: { edges: [], keys: [] }, watch: undefined, refused: {}, keyState: { state: 'on' }, others: [], edges: undefined, input: 'user', acks: [], /** Calls the real one would have refused. */ invalid: [], ...options,
   };
   if (!(m.storage instanceof Map)) m.storage = new Map(Object.entries(structuredClone(m.storage)));
   const signal = channel => { for (const l of [...listeners]) l({ type: 'signal', channel }); };
@@ -67,7 +68,7 @@ export function fakeMedeo(options = {}) {
     ],
     'i18n.catalog': () => m.catalogs[m.locale] ?? {}, 'i18n.state': () => ({ preference: 'system', locale: m.locale, system_locale: m.locale, catalog_locale: m.locale, direction: 'ltr' }), 'i18n.t': ({ key }) => m.catalogs[m.locale]?.[key] ?? key,
     'storage.get': ({ key }) => structuredClone(m.storage.get(key) ?? null), 'storage.remove': ({ key }) => { m.storage.delete(key); return null; },
-    'storage.set': ({ key, value }) => { wrong('storage.set', key); if (JSON.stringify(value).length > 64 * 1024) throw new Error('storage_quota'); m.storage.set(key, structuredClone(value)); return null; },
+    'storage.set': ({ key, value }) => { wrong('storage.set', key); if ([...m.storage].reduce((sum, [k, v]) => sum + (k === key ? 0 : bytes(v)), bytes(value)) > 1024 * 1024) throw new Error('storage_quota'); m.storage.set(key, structuredClone(value)); return null; },
     'system.running': settle(({ rules }) => rules.map(r => m.running.includes(r.name))), 'system.info': () => ({ platform: m.system === 'mac' ? 'darwin' : 'win32', architecture: 'arm64', release: '27', locale: m.locale, device_name: m.name, medeo: { version: '0.1.91', channel: 'stg' }, displays: [] }),
     'window_management.status': settle(() => ({ authorization: m.trusted ? 'granted' : 'denied' })), 'window_management.request': settle(() => { m.requested = (m.requested ?? 0) + 1; return { authorization: m.trusted ? 'granted' : 'denied' }; }),
     'window_management.list': async () => { if (m.slow) await pause(m.slow); return { state: m.trusted ? m.state : 'denied', revision: m.revision, windows: m.trusted && m.state === 'ready' ? structuredClone(m.windows) : [], next: null }; },
@@ -92,9 +93,9 @@ export function fakeMedeo(options = {}) {
     'window_management.keys': settle(watch => { wrong('keys'); m.watch = watch; const refused = [...watch.chords.map(c => [c.id, c.keys]), ...watch.holds.map(h => [h.id, h.key])].flatMap(([id, keys]) => m.refused[keys] ? [{ id, ...m.refused[keys] }] : []); return { ...m.keyState, taken: [...watch.chords, ...watch.holds].map(c => c.id).filter(id => !refused.some(r => r.id === id)), refused, others: m.others }; }),
     'window_management.key_events': () => ({ now: performance.now(), events: m.queue.keys.splice(0, 64) }), 'window_management.key_ack': settle(({ session }) => { m.acks.push(session); return null; }),
     'window_management.input_source': settle(({ mode }) => { const changed = m.input !== mode; m.input = mode === 'latin' ? 'latin' : 'user'; return { changed }; }),
-    'windows.open': args => { wrong('windows.open', args.id); const had = m.opened.get(args.id); m.opened.set(args.id, { ...had, ...args, visible: true }); m.onOpen?.(m.opened.get(args.id), !had); return { id: args.id }; },
-    'windows.hide': ({ id }) => { const w = m.opened.get(id); if (w) { w.visible = false; m.onHide?.(w); } return null; }, 'windows.close': ({ id }) => { const w = m.opened.get(id); m.opened.delete(id); if (w) m.onClose?.(w); return null; },
-    'windows.focus': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('window_missing'); w.visible = true; return null; }, 'windows.setBounds': ({ id, bounds }) => { const w = m.opened.get(id); if (!w) throw new Error('window_missing'); w.bounds = bounds; m.onBounds?.(w); return null; }, 'windows.list': () => [...m.opened.values()].map(({ id, title, visible }) => ({ id, title, visible })),
+    'windows.open': args => { wrong('windows.open', args.id); const had = m.opened.get(args.id); if (!had && m.opened.size >= 24) throw new Error('invalid_argument'); m.opened.set(args.id, { ...had, ...args, visible: true }); m.onOpen?.(m.opened.get(args.id), !had); return { id: args.id }; },
+    'windows.hide': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); w.visible = false; m.onHide?.(w); return null; }, 'windows.close': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); m.opened.delete(id); m.onClose?.(w); return null; },
+    'windows.focus': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); w.visible = true; return null; }, 'windows.setBounds': ({ id, bounds }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); w.bounds = bounds; m.onBounds?.(w); return null; }, 'windows.list': () => [...m.opened.values()].map(({ id, title, visible }) => ({ id, title, visible })),
     'platform.keep_running': ({ on }) => { wrong('platform.keep_running'); m.keepsRunning = on; return { on }; }, 'applications.catalog': () => m.table ? { sequence: m.table.sequence, data: JSON.stringify(m.table), next: null } : null,
     'applications.list': () => { const entries = (m.installed ?? Object.keys(IDS)).map(app => ({ id: `a-${app}`, title: app, path: `/Applications/${app}.app`, bundle_id: idOf(app), application_id: idOf(app) })); return { status: 'ready', error: null, incomplete: false, total: entries.length, entries }; },
     'applications.state': () => ({ status: 'ready', error: null, launch: m.launched ? { ...m.launched } : null }), 'applications.icons': ({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, `data:image/png;base64,${m.icon ? m.icon(idOf(id.slice(2))) : 'aWNvbg=='}`])), pending: 0 }),
@@ -111,7 +112,7 @@ export function fakeMedeo(options = {}) {
       'storage.sync_put': ({ items, collection }) => { const all = box(collection); for (const i of items) { const key = `${collection}/${i.id}`; if (i.deleted) { all.delete(i.id); a.gone.add(key); } else if (!(i.create && (all.has(i.id) || a.gone.has(key)))) all.set(i.id, Object.fromEntries(Object.entries({ ...all.get(i.id), ...structuredClone(i.fields) }).filter(([, v]) => v !== null))); } return { ...a.state }; },
     });
   }
-  for (const [name, handler] of Object.entries(m.handlers)) m.handlers[name] = async args => { m.calls.push([name, args]); const { ...copy } = args ?? {}; return handler(copy); };
+  for (const [name, handler] of Object.entries(m.handlers)) m.handlers[name] = async args => { m.calls.push([name, args]); const { ...copy } = args ?? {}, no = refusal(name, copy); if (no) { m.invalid.push([name, no, JSON.stringify(copy).slice(0, 400)]); throw new Error(no); } return handler(copy); };
   m.on = listener => { listeners.add(listener); return () => listeners.delete(listener); };
   m.count = name => m.calls.filter(([n]) => n === name).length; m.args = name => m.calls.filter(([n]) => n === name).map(([, a]) => a);
   /** The user goes to the left edge; holds and types keys as Medeo reports them. */
