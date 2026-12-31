@@ -276,7 +276,7 @@
   "sync.refused.one": "有 {n} 項太大或超出數量，只留在這台電腦上",
   "sync.signed_out": "請先登入 Medeo",
   "sync.waiting": "正在等待和帳號同步",
-  "sync.what": "視窗標題、附帶的檔案和快速鍵只留在這台電腦上。",
+  "sync.what": "視窗標題、附帶的檔案和快速鍵設定只留在這台電腦上。",
   "tab.apps": "應用程式",
   "tab.common": "一般",
   "tab.ignore": "不顯示的視窗",
