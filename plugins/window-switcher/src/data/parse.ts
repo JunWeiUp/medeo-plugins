@@ -133,7 +133,7 @@ export function here(value: unknown): Here {
   if (!isObject(value)) return all;
   const keys = isObject(value.keys) ? value.keys : {}, holds = isObject(value.holds) ? value.holds : {}, order = isObject(value.order) ? value.order : {}, ids = (v: unknown, read: (id: unknown) => id is string) => each(v, id => read(id) ? id : undefined, LIMITS.order, id => id);
   return {
-    ...all, on: value.on === true, ...(typeof value.takeover === 'boolean' ? { takeover: value.takeover } : {}), ...(isObject(value.keysOff) ? { keysOff: { asked: value.keysOff.asked === true } } : {}),
+    ...all, ...(typeof value.on === 'boolean' ? { on: value.on } : {}), ...(typeof value.takeover === 'boolean' ? { takeover: value.takeover } : {}), ...(isObject(value.keysOff) ? { keysOff: { asked: value.keysOff.asked === true } } : {}),
     reposition: value.reposition !== false, fullscreen: value.fullscreen === true, trackpad: value.trackpad === true,
     keys: Object.fromEntries((['switch', 'app', 'find'] as const).flatMap(k => isChord(keys[k]) ? [[k, tidyChord(keys[k] as string)]] : [])),
     holds: {

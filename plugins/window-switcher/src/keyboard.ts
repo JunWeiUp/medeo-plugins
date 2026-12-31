@@ -30,10 +30,12 @@ export interface Wish {
   pause: string[];
   /** A sidebar is on screen all the time: its numbers are to be seen at once. */
   pinned: boolean;
+  /** Tell when the key for typing is held, letters or not: whether this keyboard has one at all. */
+  feel?: boolean;
   /** The usual key for the search is somebody else's. */
   findElse: boolean;
 }
-export function watchFor({ here, system, workspaces, pause, pinned, findElse }: Wish): KeyWatch {
+export function watchFor({ here, system, workspaces, pause, pinned, feel, findElse }: Wish): KeyWatch {
   // The user left them to Contexts for now.
   if (here.keysOff) return NOBODY;
   const keys = chosen(here, system), over = (chord: string) => OVER[system].test(chord) ? { over_system: true } : {}, find = here.holds.find === undefined ? HOLDS[system].find : here.holds.find, numbers = here.holds.numbers === undefined ? HOLDS[system].numbers : here.holds.numbers;
@@ -43,7 +45,7 @@ export function watchFor({ here, system, workspaces, pause, pinned, findElse }: 
       { id: 'switch', keys: keys.switch, hold: true, ...over(keys.switch) }, { id: 'app', keys: keys.app, hold: true, ...over(keys.app) }, { id: 'find', keys: findElse && !here.keys.find ? KEYS[system].findElse : keys.find },
       ...here.switchers.filter(s => known.some(w => w.id === s.workspace)).map(s => ({ id: `custom-${s.id}`, keys: s.keys, hold: true })), ...[...spaceKeys(here, system, workspaces)].map(([id, chord]) => ({ id: `space-${id}`, keys: chord, ...over(chord) })),
     ],
-    holds: [...(find ? [{ id: 'hold', key: find, starts: 'letter' as const }] : []), ...(numbers ? NUMBER_KEYS[numbers].map((key, i) => ({ id: i ? `numbers-${i + 1}` : 'numbers', key, starts: 'digit' as const, alone_ms: pinned ? 0 : HOLD_NUMBERS_MS })) : [])],
+    holds: [...(find ? [{ id: 'hold', key: find, starts: 'letter' as const, ...(feel ? { alone_ms: 0 } : {}) }] : []), ...(numbers ? NUMBER_KEYS[numbers].map((key, i) => ({ id: i ? `numbers-${i + 1}` : 'numbers', key, starts: 'digit' as const, alone_ms: pinned ? 0 : HOLD_NUMBERS_MS })) : [])],
     pause_in: pause.slice(0, 64),
   };
 }
@@ -51,12 +53,16 @@ export function watchFor({ here, system, workspaces, pause, pinned, findElse }: 
 /** Medeo gave them back because we were too slow to answer, or the system turned them off: they are asked for again by ourselves, each
  * time a little later. After that only the user does. */
 const AGAIN_MS = [1000, 5000, 20_000], CALM_MS = 5 * 60_000;
+/** The page may be gone before it says that new keys were pressed. */
+export const RECORD_MS = 15_000;
 export interface Ports {
   native: Pick<Native, 'keys' | 'keyEvents' | 'keyAck'>;
   wish(): Omit<Wish, 'findElse'>;
   panel: { kind(): PanelKind | undefined; close(): void; start(kind: PanelKind, how?: { custom?: string; back?: boolean; key?: string }): unknown; key(key: string, how: { shift: boolean; repeat: boolean }): unknown; held(key: string): unknown; up(key: string): unknown; end(by: 'release' | 'escape' | 'enter' | 'blocked'): unknown };
   numbers: { alone(on: boolean, held?: number): void; start(digit: string): void; key(key: string): void; end(by: string): void };
   workspace(id: string): void;
+  /** The key for typing was held (`Wish.feel`). */
+  felt(): void;
   /** Whether the keys are ours, or why not, has changed. */
   changed(): void;
   /** The search goes by another key, because this one is used by somebody (table 3-4). */
@@ -66,19 +72,19 @@ export interface Ports {
   failed(error: unknown): void;
 }
 export function keyboard(ports: Ports) {
-  let on = false, watch = NOBODY, sent = JSON.stringify(NOBODY), state: KeyState = { state: 'off' }, refused: Refused[] = [], others: string[] = [], findElse = false, session: 'panel' | 'numbers' | undefined, work: Promise<unknown> = Promise.resolve(), again = false, tries: number[] = [];
+  let on = false, watch = NOBODY, sent = JSON.stringify(NOBODY), state: KeyState = { state: 'off' }, refused: Refused[] = [], others: string[] = [], lost: Refused | undefined, session: 'panel' | 'numbers' | undefined, work: Promise<unknown> = Promise.resolve(), again = false, tries: number[] = [], aside: (() => void) | undefined;
   /** Tells Medeo what is wanted, when that is something else than before. Not in the middle of somebody's typing. */
   function apply(): Promise<void> {
     const job = work.then(async () => {
       if (session) { again = true; return; }
-      const next = on ? watchFor({ ...ports.wish(), findElse }) : NOBODY, text = JSON.stringify(next);
+      const next = on && !aside ? watchFor({ ...ports.wish(), findElse: !!lost }) : NOBODY, text = JSON.stringify(next);
       if (text === sent) return;
       sent = text; watch = next;
       const answer = await ports.native.keys(watch), find = answer.refused.find(r => r.id === 'find');
       state = { state: answer.state, ...(answer.reason ? { reason: answer.reason } : {}), ...(answer.application ? { application: answer.application } : {}), ...(answer.application_id ? { application_id: answer.application_id } : {}) };
       refused = answer.refused; others = answer.others ?? [];
       ports.changed();
-      if (find && !findElse && !ports.wish().here.keys.find) { findElse = true; ports.foundElse(find); again = true; }
+      if (find && !lost && !ports.wish().here.keys.find) { lost = find; ports.foundElse(find); again = true; }
     }).catch(error => { sent = ''; ports.failed(error); });
     work = job.then(() => { if (again && !session) { again = false; void apply(); } });
     return job;
@@ -103,7 +109,7 @@ export function keyboard(ports: Ports) {
       case 'held': if (session === 'panel') ports.panel.held(e.key); break;
       case 'up': if (session === 'panel') ports.panel.up(e.key); break;
       case 'end': if (session === 'numbers') ports.numbers.end(e.by); else ports.panel.end(e.by); session = undefined; if (again) { again = false; void apply(); } break;
-      case 'alone': ports.numbers.alone(e.on, watch.holds.find(h => h.id === e.id)?.alone_ms); break;
+      case 'alone': if (e.id === 'hold') { if (e.on) ports.felt(); break; } ports.numbers.alone(e.on, watch.holds.find(h => h.id === e.id)?.alone_ms); break;
       case 'state': {
         const { at: _, type: __, ...next } = e; state = next;
         if (next.state === 'off') {
@@ -120,9 +126,17 @@ export function keyboard(ports: Ports) {
     turn(now: boolean): Promise<void> { on = now; if (!on) state = { state: 'off' }; return apply(); },
     apply,
     /** Asks again for what was refused, or was taken away. */
-    retry(): Promise<void> { sent = ''; findElse = false; tries = []; return apply(); },
+    retry(): Promise<void> { sent = ''; lost = undefined; tries = []; return apply(); },
+    /** None of them are ours while the user presses new ones: those have to reach the page. */
+    suspend(now: boolean): Promise<void> { aside?.(); aside = now ? ports.after(RECORD_MS, () => { aside = undefined; void apply(); }) : undefined; return apply(); },
+    /** Would Medeo give us these, with the settings as they would be then? Who has them if not. */
+    async trial(here: Here, id: string): Promise<Refused | undefined> {
+      const job = work.then(async () => { const wish = watchFor({ ...ports.wish(), here, findElse: false }); sent = ''; return wish.chords.length ? (await ports.native.keys(wish)).refused.find(r => r.id === id) : undefined; });
+      work = job.catch(() => {});
+      try { return await job; } finally { void apply(); }
+    },
     async pull(): Promise<void> { for (const e of (await ports.native.keyEvents()).events) heard(e); },
-    state: () => state, refused: () => refused, others: () => others, findElse: () => findElse, busy: () => session,
+    state: () => state, refused: () => refused, others: () => others, /** Who has the usual keys of the search, when it goes by others for that reason. */ lost: () => lost, busy: () => session,
   };
 }
 export type Keyboard = ReturnType<typeof keyboard>;

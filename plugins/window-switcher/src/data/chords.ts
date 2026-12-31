@@ -29,6 +29,14 @@ export function chordOf(e: Press): string | undefined {
 }
 
 const SIGNS: Record<Held, string> = { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘' }, WORDS: Record<Held, string> = { Control: 'Ctrl', Command: 'Win', Alt: 'Alt', Shift: 'Shift' };
+/** What is held: `Fn`, `⌥`, or `right ⌥` in the words of `side`. */
+export function holdName(key: string, windows: boolean, side: (which: 'left' | 'right', key: string) => string): string {
+  const [, which, plain = key] = /^(Left|Right)(.+)$/.exec(key) ?? [], sign = plain === 'CapsLock' ? 'Caps Lock' : windows ? WORDS[plain as Held] ?? plain : SIGNS[plain as Held] ?? plain;
+  // Medeo can only tell the right one of these.
+  return which ? side(which === 'Left' ? 'left' : 'right', sign) : key === 'Control' ? side('right', sign) : sign;
+}
+/** `Control+Alt`, to be followed by another key. */
+export const heldName = (keys: string, windows: boolean): string => chordName(`${keys}+`, windows).replace(/\+$/, '');
 const ARROWS: Record<string, string> = { Up: '↑', Down: '↓', Left: '←', Right: '→', Enter: '↩', Backspace: '⌫' };
 /** As the user reads it. `space`: what the long key is called in the user's language. */
 export function chordName(keys: string, windows: boolean, space = 'Space'): string {

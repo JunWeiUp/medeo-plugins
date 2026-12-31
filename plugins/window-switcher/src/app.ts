@@ -1,6 +1,6 @@
 // Window Management, put together: what Medeo tells, what the user has set, and the windows that show it. Each part decides about its
 // own matter (sidebar, panel, places, switching); this passes things from one to the other and says when something is to be done.
-import { appWindows, capabilities, channel, config, events, launcher, storage, system as machine } from '@one2x/medeo-plugin-sdk';
+import { appWindows, capabilities, channel, config, events, launcher, operations, storage, system as machine } from '@one2x/medeo-plugin-sdk';
 import type { PluginContext } from '@one2x/medeo-plugin-sdk';
 import { recognizer, type Recognizer } from './data/bindings.ts';
 import { PACKAGED, book as bookOf, newer, setApp, settingOf, type Book, type Catalog } from './data/catalog.ts';
@@ -11,20 +11,22 @@ import { newDevice, store as storeOf } from './data/store.ts';
 import { syncer } from './data/syncer.ts';
 import { STASH, type Device, type Here, type Now, type SideSettings, type System, type Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
-import { EDGE_LINE, KEYS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED } from './defaults.ts';
+import { CONTEXTS_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, WITHOUT_FN } from './defaults.ts';
 import { desk as deskOf } from './desk.ts';
-import { chordName } from './data/chords.ts';
-import { find, typed } from './find.ts';
+import { chordName, holdName } from './data/chords.ts';
+import { find, initialsOf, typed } from './find.ts';
+import { home as homeOf } from './home.ts';
 import { strong, texts as textsOf } from './i18n.ts';
 import { keeper as keeperOf, type Hiding } from './keeper.ts';
 import { keeping } from './keeping.ts';
 import { keyboard as keyboardOf, spaceKeys } from './keyboard.ts';
-import { canLearn, meant, teach } from './learned.ts';
-import type { Chip, Deed, FromPanel, FromSide, FromToast, PanelKind, SideView, ToAll } from './messages.ts';
+import { canLearn, letters, meant, teach } from './learned.ts';
+import type { Chip, Deed, FromHome, FromPanel, FromSide, FromToast, PanelKind, SideView, ToAll } from './messages.ts';
 import { ableTo, code, downloaded, known, native, oldRecords, type Able, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
 import { bareOf, isIgnored, roleOf, rowsOf, type Row, type Sources } from './rows.ts';
+import { named, settings as settingsOf } from './settings.ts';
 import { sidebars, type Why } from './side.ts';
 import { follow, followApps, groupsOf, inRange, keyOf, lasting, moved, numbersOf, type Group } from './sidebar.ts';
 import { switching as switchingOf } from './switching.ts';
@@ -39,11 +41,14 @@ const LOOK_MS = 300, KEEP_MS = 2000, SYNC_MS = 2000;
 const SIGNED_OUT_MS = 30_000;
 /** As many icons as fit into one message. */
 const ICONS = 24;
+/** Whoever asks for something does so at once; started without that, Medeo keeps us running. Looked again for the permission so often. */
+const ASKED_MS = 2000, GRANT_MS = 3000;
+const CONTEXTS = { name: 'Contexts', id: 'com.contextsformac.Contexts' };
 const NOTHING: Able = { arrange: false, apps: false, keys: false, act: false, input: false, sync: false, launch: false, catalog: false, keepRunning: false };
 
 export function run(context: PluginContext) {
   const now = () => Date.now(), texts = textsOf(), tr = texts.tr, timers = new Set<ReturnType<typeof setTimeout>>();
-  let stopped = false, able = NOTHING, system: System = /Windows/.test(navigator.userAgent) ? 'windows' : 'mac', hiding: Hiding = 'auto', started = false;
+  let stopped = false, able = NOTHING, system: System = /Windows/.test(navigator.userAgent) ? 'windows' : 'mac', hiding: Hiding = 'auto', started = false, asked = false, contextsThere = false, pad: 'on' | 'off' | 'missing' | undefined, seen = false;
   const warn = (what: string) => (error: unknown) => { if (!stopped) console.warn(what, code(error)); };
   function after(ms: number, job: () => void): () => void { const timer = setTimeout(() => { timers.delete(timer); if (!stopped) job(); }, ms); timers.add(timer); return () => { clearTimeout(timer); timers.delete(timer); }; }
   /** Runs it once after a while, however often it is asked for until then; a shorter wait counts. */
@@ -117,12 +122,12 @@ export function run(context: PluginContext) {
     screens: () => desk.screens(), post: m => void channel.post(m).catch(() => {}), pointer: () => native.pointer(), view: sideView, settings: sideOf, after, failed: warn('side'),
     open: (id, entry, bounds) => appWindows.open({ id, entry, title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: false }),
     hide: id => appWindows.hide(id), full: screen => desk.now().windows.some(w => w.fullscreen && w.display_id === screen.id && w.space !== 'elsewhere' && !w.minimized && !w.hidden),
-    edges: closed => { const options: EdgeOptions = able.apps ? { in_fullscreen: kept.here.fullscreen, trackpad: kept.here.trackpad, line: EDGE_LINE ? closed : [] } : {}; void native.edges(side.on() ? ['left'] : [], REST_MS, side.on() ? options : able.apps ? { line: [], trackpad: false } : {}).catch(warn('edges')); },
+    edges: closed => { const options: EdgeOptions = able.apps ? { in_fullscreen: kept.here.fullscreen, trackpad: kept.here.trackpad, line: EDGE_LINE ? closed : [] } : {}; void native.edges(side.on() ? ['left'] : [], REST_MS, side.on() ? options : able.apps ? { line: [], trackpad: false } : {}).then(answer => { if (answer.trackpad !== pad) { pad = answer.trackpad; home.update(); } }).catch(warn('edges')); },
   });
   /** Something is not as usual, and the user can see why (table 7-4). */
   function chipNow(): Chip | undefined {
     const { state, reason, application, application_id } = keys.state();
-    if (kept.here.keysOff) return { kind: 'off', contexts: false };
+    if (kept.here.keysOff) return { kind: 'off', contexts: contextsThere };
     if (able.keys && state === 'paused') { const why = reason === 'application' || reason === 'elevated' ? reason : 'secure_input'; return { kind: 'paused', reason: why, ...(application ? { name: application } : {}), ...(why === 'secure_input' && desk.now().windows.some(w => w.application_id === application_id) ? { window: true as const } : {}) }; }
     if (able.keys && state === 'off' && reason && reason !== 'permission') return { kind: 'paused', reason: 'broken' };
     return kept.here.reposition ? undefined : { kind: 'still' };
@@ -135,7 +140,7 @@ export function run(context: PluginContext) {
   }
   const sendIcons = () => { const all = [...desk.icons]; for (let at = 0; at < all.length; at += ICONS) toAll({ to: 'all', type: 'icons', icons: Object.fromEntries(all.slice(at, at + ICONS)) }); };
   /** Everything on screen, as things are now. */
-  function draw(): void { if (stopped || !started) return; side.update(); }
+  function draw(): void { if (stopped || !started) return; side.update(); home.update(); }
   const badges = () => side.all().some(s => s.open);
 
   // -------------------------------------------------------------- the panel
@@ -178,7 +183,7 @@ export function run(context: PluginContext) {
     if (!canLearn(query)) return;
     const window = item.window && windows.ensure(item.window).id, letters = typed(query);
     lookSoon(0);
-    void change(shared => ({ learned: teach(shared.learned, query, item.app, window, now()) }));
+    void change(shared => ({ apps: named(shared.apps, books(), item), learned: teach(shared.learned, query, item.app, window, now()) }));
     say({ text: tr('learn.toast', { letters: strong(letters), window: [item.name, item.title].filter(Boolean).join(' ') }) });
   }
   /** What was learned under 0.3.0 is known by a print of the title only, until such a window is there. */
@@ -197,11 +202,30 @@ export function run(context: PluginContext) {
   const paused = (): string[] => { const apps = new Set(kept.shared.apps.filter(a => a.pauseKeys).map(a => a.id)); return apps.size ? [...new Set([...desk.now().windows.filter(w => apps.has(books().ofWindow(w))).map(w => w.application_id), ...desk.now().apps.filter(a => apps.has(books().of({ name: a.application, ids: [a.application_id] }))).map(a => a.application_id)])].sort() : []; };
   const keys = keyboardOf({
     native, panel: { kind: () => panel.kind(), close: () => panel.close(), start: (kind, how) => panel.start(kind, how), key: (key, how) => panel.key(key, how), held: key => panel.held(key), up: key => panel.up(key), end: by => panel.end(by) }, numbers: numbered, after, now, failed: warn('keys'),
-    wish: () => ({ here: kept.here, system, workspaces: kept.shared.workspaces, pause: paused(), pinned: displays.keysOf(desk.now().screens).some(k => sideOf(k.key).pinned) }), workspace: id => void showWorkspace(id).catch(warn('workspace')),
+    wish: () => ({ here: kept.here, system, workspaces: kept.shared.workspaces, pause: paused(), pinned: displays.keysOf(desk.now().screens).some(k => sideOf(k.key).pinned), ...(feeling ? { feel: true } : {}) }), felt: () => { if (feeling) feeling = 'felt'; }, workspace: id => void showWorkspace(id).catch(warn('workspace')),
     changed: () => { const { state, reason } = keys.state(), there = SIDEBAR_WORKS_WHILE_PAUSED || !(state === 'paused' && reason === 'secure_input'); if (started && side.on() !== there) void side.turn(there).catch(warn('side')); draw(); },
-    foundElse: () => { if (kept.here.told.includes('find-else')) return; void set({ told: [...kept.here.told, 'find-else'] }); say({ text: tr('find.else', { taken: chordName(KEYS[system].find, system === 'windows', tr('key.space')), keys: chordName(KEYS[system].findElse, system === 'windows', tr('key.space')) }) }); },
+    foundElse: r => { if (kept.here.told.includes('find-else')) return; void set({ told: [...kept.here.told, 'find-else'] }); const read = (keys: string) => chordName(keys, system === 'windows', tr('key.space')), what = { taken: read(KEYS[system].find), keys: read(KEYS[system].findElse) }; say({ text: r.by === 'input_source' ? tr('find.else', what) : tr('find.else.other', { ...what, who: settings.whoHas(r) }) }); },
   });
   const keysSoon = soon(() => keys.apply(), 'keys');
+  /** The hint about Fn is on screen: whether that key was felt. */
+  let feeling: 'waiting' | 'felt' | undefined;
+  /** Once, after the first window was chosen in the sidebar: letters lead there as well (WF-1). Many keyboards keep Fn to themselves,
+   * and then another key is offered (plan 3). */
+  async function hint(row: Row): Promise<void> {
+    const key = kept.here.holds.find === undefined ? HOLDS[system].find : kept.here.holds.find;
+    if (kept.here.told.includes('letters') || !key || !able.keys || keys.state().state !== 'on') return;
+    const all = await list('find'), text = all && letters(row, q => find(all.pool, q, meant(all.pool, q, kept.shared.learned, id => !!windows.byId(id)))[0]?.id, initialsOf);
+    if (!text) return;
+    void set({ told: [...kept.here.told, 'letters'] });
+    const said = (k: typeof key) => ({ text: tr('hint.hold', { key: holdName(k, system === 'windows', (which, key) => tr(`key.${which}`, { key })), letters: strong(text) }) });
+    if (key !== 'Fn') { say(said(key)); return; }
+    feeling = 'waiting'; void keys.apply(); say({ ...said(key), ms: NO_FN_MS + 1500 });
+    after(NO_FN_MS, () => {
+      const felt = feeling === 'felt';
+      feeling = undefined; void keys.apply();
+      if (!felt) say({ ...said(key), actions: [{ id: 'no-fn', label: tr('hint.no_fn'), run: async () => { await set({ holds: { ...kept.here.holds, find: WITHOUT_FN } }); say(said(WITHOUT_FN)); } }] });
+    });
+  }
 
   // -------------------------------------------------------------- places and workspaces
   let keep!: ReturnType<typeof keeperOf>;
@@ -247,6 +271,10 @@ export function run(context: PluginContext) {
   async function refresh(): Promise<void> {
     await Promise.all([desk.windows(), desk.apps(badges()).catch(() => [])]);
     if (stopped) return;
+    const { state } = desk.now();
+    // The permission was withdrawn: the sidebar comes once by itself and says so, instead of ⌘Tab just being another one (B31, SM19).
+    if (state === 'denied' && seen) { seen = false; panel.close(); const display = displayInUse(); if (display) void side.slide(display, 'asked').catch(warn('side')); }
+    if (state === 'ready') seen = true;
     draw(); void icons().catch(warn('icons'));
     if (able.keys && desk.now().state === 'ready' && keys.state().reason === 'permission') void keys.retry(); else if (able.keys && kept.shared.apps.some(a => a.pauseKeys)) keysSoon(0);
     await panel.refresh();
@@ -261,6 +289,7 @@ export function run(context: PluginContext) {
   const syncSoon = soon(() => rounds = rounds.then(async () => {
     if (!syncing.on()) return;
     if (await syncing.round()) draw();
+    home.update();
     if (syncing.state().status === 'signed_out') syncSoon(SIGNED_OUT_MS);
   }).catch(warn('sync')), 'sync');
 
@@ -272,7 +301,7 @@ export function run(context: PluginContext) {
     const display = side.displayOf(m.n);
     if (!display) return;
     switch (m.type) {
-      case 'pick': { const row = rowBy(m.id); if (row) await goTo(row, 'sidebar'); else await refresh(); break; }
+      case 'pick': { const row = rowBy(m.id); if (row) { await goTo(row, 'sidebar'); await hint(row); } else await refresh(); break; }
       case 'do': { const row = rowBy(m.id); if (row) { const { asks } = await switching.act(row, m.deed); if (asks) side.chosen(); } break; }
       case 'group': await setSide(display, { group: m.group }); break;
       case 'range': await setSide(display, { range: m.range }); break;
@@ -282,7 +311,6 @@ export function run(context: PluginContext) {
       case 'move-group': { const space = used(); if (sideOf(display).group === 'app') void set({ order: { ...kept.here.order, apps: moved(kept.here.order.apps, m.id, m) } }); else if (space) { const at = space.containers.findIndex(c => c.id === m.after), before = m.before ?? space.containers[at + 1]?.id ?? null; await edit(space.id, all => ws.moveContainer(all, space.id, m.id, before)); } numbered.again(); draw(); break; }
       case 'ignore': { const row = rowBy(m.id); if (row) ignoreApp(row); break; }
       case 'workspace': await showWorkspace(m.id); break;
-      case 'allow': await capabilities.invoke('window_management.request').catch(warn('allow')); break;
       case 'assign': { const row = rowBy(m.id); if (row) await assignTo(row, m.container); break; }
       case 'chip': await chipAsked(m.what); break;
     }
@@ -309,10 +337,59 @@ export function run(context: PluginContext) {
     if (what === 'reposition') await set({ reposition: true });
     else if (what === 'unpause') { const app = application_id && books().of({ name: application, ids: [application_id] }); if (app) await change(shared => ({ apps: setApp(shared.apps, app, { pauseKeys: false }) })); }
     else if (what === 'go') { const row = rows().find(r => r.icon === application_id); if (row) await goTo(row, 'sidebar'); }
-    else { if (kept.here.keysOff) { const { keysOff: _, ...rest } = kept.here; await kept.put('here', rest).catch(failedToSave); } await keys.retry(); }
+    else if (kept.here.keysOff && await contexts.runs()) await home.ask();
+    else await useKeys();
   }
+  /** The shortcuts are ours, whoever had them until now. */
+  async function useKeys(): Promise<void> { if (kept.here.keysOff) { const { keysOff: _, ...rest } = kept.here; await kept.put('here', rest).catch(failedToSave); } await keys.retry(); }
   /** Not on any list any more (B15). */
-  function ignoreApp(row: Row): void { void change(shared => ({ apps: setApp(shared.apps, row.app, { show: false }) })); say({ text: tr('ignored.toast', { app: row.name }), actions: [{ id: 'undo', label: tr('toast.undo'), run: () => change(shared => ({ apps: setApp(shared.apps, row.app, { show: true }) })) }] }); }
+  function ignoreApp(row: Row): void { void change(shared => ({ apps: setApp(named(shared.apps, books(), row), row.app, { show: false }) })); say({ text: tr('ignored.toast', { app: row.name }), actions: [{ id: 'undo', label: tr('toast.undo'), run: () => change(shared => ({ apps: setApp(shared.apps, row.app, { show: true }) })) }, { id: 'settings', label: tr('toast.settings'), run: () => home.show('ignore') }] }); }
+
+  // -------------------------------------------------------------- the introduction and the settings
+  const granted = async (): Promise<boolean> => (await operations.wait<{ authorization: string }>(await capabilities.invoke('window_management.status'))).authorization === 'granted';
+  /** Two programs that take the same keys: whoever is asked first is not certain, so Contexts has to go before ours count (figure 7). */
+  const contexts = {
+    runs: async (): Promise<boolean> => system === 'mac' && (await machine.running([{ name: CONTEXTS.name }]).then(job => operations.wait<boolean[]>(job)).catch(() => [false]))[0] === true,
+    quit: async (): Promise<void> => { if (able.act) await native.actApp('quit', [CONTEXTS.id]); },
+  };
+  /** While it has the shortcuts: once it has quit the user is asked, but only once (add. 7.2). */
+  const contextsSoon = soon(async () => {
+    const { keysOff } = kept.here;
+    if (!started || !keysOff) return;
+    contextsThere = await contexts.runs(); draw(); contextsSoon(CONTEXTS_MS);
+    if (contextsThere || keysOff.asked) return;
+    await set({ keysOff: { asked: true } });
+    say({ text: tr('contexts.gone'), actions: [{ id: 'use', label: tr('contexts.use'), run: useKeys }, { id: 'not-yet', label: tr('contexts.not_yet'), run: () => {} }] });
+  }, 'contexts');
+  const home = homeOf({
+    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, state: () => !kept.here.on ? 'off' : started ? 'on' : 'waiting', granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
+    open: (bounds, quiet) => appWindows.open({ id: 'home', entry: 'ui/home.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, resizable: false, ...(quiet ? { panel: true, transparent: true, movable: false, hide_on_blur: false, focusable: false } : {}) }),
+    close: () => appWindows.close('home').catch(() => {}),
+    async begin(ours) { const { keysOff: _, ...rest } = kept.here; contextsThere = !ours; await kept.put('here', { ...rest, on: true, takeover: true, ...(ours ? {} : { keysOff: { asked: false } }), told: [...new Set([...rest.told, 'intro'])] }); },
+    async ready(first, quit) {
+      if (started) await keys.retry(); else await turn(true);
+      contextsSoon(CONTEXTS_MS);
+      if (quit) say({ text: tr('contexts.on') });
+      if (!first) return;
+      void set({ told: [...new Set([...kept.here.told, 'first'])] });
+      const screen = await pointed(), display = keyOfScreen(screen?.id);
+      if (display) await side.slide(display, 'first');
+    },
+  });
+  const settings = settingsOf({
+    kept, keys, system: () => system, able: () => able, book: books, locale: () => texts.locale(), tr, icons: () => desk.icons, known: id => !!windows.byId(id), chip: chipNow, denied: () => desk.now().state === 'denied', trackpad: () => pad, synced: () => syncing.on() ? syncing.state() : undefined, say, post: m => void channel.post(m).catch(() => {}), change, set,
+    all: () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; },
+  });
+  async function fromHome(m: FromHome): Promise<void> {
+    if (m.type === 'hello') sendIcons();
+    if (m.type === 'off') return turnOff();
+    if (m.type === 'sync') { syncSoon(0); return; }
+    if (m.type === 'chip') { await chipAsked(m.what); return; }
+    if (m.type === 'hello' || m.type === 'later' || m.type === 'on' || m.type === 'contexts' || m.type === 'tab') return home.heard(m);
+    if (started) await settings.heard(m);
+  }
+  /** Hidden windows come back, the keys are the system's again, and nothing is watched any more (B32, R17). */
+  async function turnOff(): Promise<void> { panel.close(); if (keep.on()) await keep.release().catch(warn('off')); await set({ on: false }); await turn(false); await home.off(); }
 
   // -------------------------------------------------------------- from start to end
   async function load(): Promise<void> {
@@ -336,9 +413,26 @@ export function run(context: PluginContext) {
     const { order } = kept.here, there = (id: string) => !!windows.byId(id), clean = (ids: string[]) => lasting(ids, there, LIMITS.order);
     kept.drift({ order: { apps: order.apps, app: clean(order.app), use: clean(order.use), none: clean(order.none) } });
   }
+  /** On, but the system does not let Medeo see windows yet: it goes on as soon as it does, also without the window that says so. */
+  const grantSoon = soon(async () => {
+    if (started || !kept.here.on) return;
+    if (!await granted().catch(() => false)) { grantSoon(GRANT_MS); return; }
+    if (home.showing() === 'grant') await home.check(); else { await turn(true); void set({ told: [...new Set([...kept.here.told, 'first'])] }); const display = keyOfScreen((await pointed())?.id); if (display) await side.slide(display, 'first'); }
+  }, 'grant');
+  /** Turned on before. Whoever has never given the permission is still at that step, and has no sidebar (table 7-4). */
+  async function wake(): Promise<void> { if (kept.here.takeover === undefined || kept.here.told.includes('first') || await granted().catch(() => false)) { await turn(true); contextsSoon(0); } else grantSoon(GRANT_MS); }
+  /** Nobody has asked for anything: Medeo keeps us running. That is so for whoever had 0.3.0, and for a plugin that was installed by
+   * hand. The first has the new sidebar at once, but ⌘Tab only once they say so; the other is asked before anything is read. */
+  async function byItself(): Promise<void> {
+    if (stopped || asked || started) return;
+    const had = await disk.old().catch(() => false);
+    if (kept.here.on === undefined && !had) { await home.introduce(); return; }
+    await set({ on: true }); await wake();
+    if (kept.here.takeover === undefined && !kept.here.told.includes('intro')) { void set({ told: [...kept.here.told, 'intro'] }); await home.introduce(); }
+  }
   async function turn(on: boolean): Promise<void> {
     started = on;
-    if (on) { await Promise.all([desk.windows(), desk.apps().catch(() => [])]); lookSoon(0); }
+    if (on) { await Promise.all([desk.windows(), desk.apps().catch(() => [])]); seen = desk.now().state === 'ready'; lookSoon(0); }
     await side.turn(on);
     if (on) void icons().catch(warn('icons'));
     if (able.keys) await keys.turn(on);
@@ -350,27 +444,31 @@ export function run(context: PluginContext) {
       try { await load(); break; } catch (error) { warn(`start ${attempt}`)(error); if (/permission_denied/.test(code(error))) return; }
     }
     if (stopped || !windows) return;
-    await turn(true);
+    if (kept.here.on) await wake(); else if (kept.here.on === undefined || able.keepRunning) after(ASKED_MS, () => void byItself().catch(warn('start')));
     await syncing.load(able.sync); syncSoon(0);
   })().catch(warn('start'));
 
   const on = (dispose: () => void) => { context.subscriptions.push({ dispose }); };
-  const command = (id: string, job: (args: unknown) => unknown) => context.commands.register(id, async args => { await ready; await job(args); return { ok: true }; });
-  command('window-switcher.open', () => panel.start('find'));
-  command('window-switcher.save-workspace', () => {});
-  command('window-switcher.sync', () => {});
+  const command = (id: string, job: (args: unknown) => unknown) => context.commands.register(id, async args => { asked = true; await ready; await job(args); return { ok: true }; });
+  /** Before it is on, everything leads to what it is. */
+  const whenOn = (job: () => unknown) => () => started ? job() : home.show();
+  command('window-switcher.open', whenOn(() => panel.start('find')));
+  command('window-switcher.settings', () => home.show());
+  command('window-switcher.save-workspace', whenOn(() => {}));
+  command('window-switcher.sync', whenOn(() => home.show('common')));
   const signal = (name: string, job: () => unknown) => on(events.onSignal(name as 'windows', async () => { if (started) await job(); }));
   signal('windows', async () => { desk.windowsChanged(); lookSoon(LOOK_MS); await refresh(); });
   signal('displays', async () => { desk.screensChanged(); await side.displays(); const { state, windows: list } = await desk.windows(); if (state !== 'ready') return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); tellMoved(done.moved); } });
   signal('edges', async () => { for (const e of await native.edgeEvents()) if (e.kind === undefined || e.kind === 'edge' || e.kind === 'trackpad') { const key = keyOfScreen(e.display_id); if (key) { if (!side.isOpen(key)) void desk.apps(true).then(() => draw()).catch(() => {}); await side.slide(key, e.kind === 'trackpad' ? 'trackpad' : 'edge'); } } });
   signal('keys', () => keys.pull());
   signal('sync', () => syncSoon(0));
-  signal('permissions', async () => { desk.windowsChanged(); await refresh(); });
+  on(events.onSignal('permissions', async () => { if (!started) { grantSoon(0); return; } desk.windowsChanged(); await refresh(); }));
   on(texts.onChange(() => void texts.load().then(() => { side.redraw(); panel.redraw(); }).catch(() => {})));
   on(kept.onChange(name => { if (!started) return; if (name === 'shared') syncSoon(SYNC_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
-  on(channel.onMessage<FromToast | FromSide | FromPanel>(m => {
+  on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome>(m => {
     const { from } = m ?? {};
     if (from === 'toast') void toast.heard(m as FromToast).catch(warn('toast'));
+    else if (from === 'home') void ready.then(() => fromHome(m as FromHome)).catch(warn('home'));
     else if (from === 'side' && started) void fromSide(m as FromSide).catch(warn('side'));
     else if (from === 'panel' && started) { const p = m as FromPanel; if (p.type === 'hello') sendIcons(); void panel.heard(p.n, p); }
   }));

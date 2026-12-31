@@ -30,16 +30,21 @@ function drawDesk() {
 fake.on(e => { if (e.channel === 'windows') drawDesk(); });
 
 // The plugin's windows: a frame each, shown and hidden as Medeo would.
+const bar = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:absolute;display:none;align-items:center;justify-content:center;height:28px;z-index:5;border-radius:10px 10px 0 0;background:light-dark(#ececec,#2b2b2b);font-weight:600' }));
 const frames = new Map(), toPages = new Set(), toWorker = new Set(), clone = structuredClone;
 fake.onOpen = (w, fresh) => {
   let f = frames.get(w.id);
   if (!f) { f = document.createElement('iframe'); f.name = w.id; f.src = `/${w.entry}`; frames.set(w.id, f); document.body.append(f); }
+  if (w.id === 'home') titled = !w.panel;
   fake.onBounds(w); f.style.display = 'block'; f.style.zIndex = { toast: 9, home: 5 }[w.id] ?? (w.id.startsWith('panel') ? 7 : 6);
-  if (w.focusable && !fresh) f.contentWindow.focus();
+  // A window as the system draws it: with a title bar, and a shadow of its own.
+  if (w.id === 'home') { f.style.borderRadius = w.panel ? '0' : '0 0 10px 10px'; f.style.boxShadow = w.panel ? 'none' : '0 12px 40px rgba(0,0,0,.35)'; bar.style.display = w.panel ? 'none' : 'flex'; bar.textContent = w.title; }
+  if (w.focusable !== false && !fresh) f.contentWindow.focus();
   drawDesk();
 };
-fake.onBounds = w => { const f = frames.get(w.id), { x, y, width, height } = w.bounds ?? { x: 380, y: 120, width: w.width, height: w.height }; if (f) Object.assign(f.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` }); };
-fake.onHide = w => { const f = frames.get(w.id); if (f) f.style.display = 'none'; }; fake.onClose = w => { frames.get(w.id)?.remove(); frames.delete(w.id); };
+let titled = false;
+fake.onBounds = w => { const f = frames.get(w.id), all = w.bounds ?? { x: 380, y: 120, width: w.width, height: w.height }, top = w.id === 'home' && titled ? 28 : 0, { x, width } = all, y = all.y + top, height = all.height - top; if (f) Object.assign(f.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` }); if (w.id === 'home') Object.assign(bar.style, { left: `${x}px`, top: `${y - 28}px`, width: `${width}px` }); };
+fake.onHide = w => { const f = frames.get(w.id); if (f) f.style.display = 'none'; }; fake.onClose = w => { frames.get(w.id)?.remove(); frames.delete(w.id); if (w.id === 'home') bar.style.display = 'none'; };
 const api = (mine, others) => ({
   post: async m => { const message = clone(m); setTimeout(() => { for (const l of [...others]) l(message); }, 0); }, onMessage: cb => { mine.add(cb); return () => mine.delete(cb); },
   invoke: async (method, args = {}) => { const h = fake.handlers[method]; if (!h) throw new Error(`unknown_method: ${method}`); return clone(await h(clone(args))); }, run: async (command, args) => commands.get(command)?.(args),

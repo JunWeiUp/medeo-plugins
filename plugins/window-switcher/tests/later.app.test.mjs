@@ -1,0 +1,32 @@
+// After the first start, in the whole plugin: the one hint (feature 11), the permission withdrawn and given again (9), and turning it off.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { plugin, sleep, until } from './host.mjs';
+import { VIDEO, WRITING, saved } from './preview-scenes.mjs';
+
+const step = t => t.home()?.step, chords = t => t.medeo.watch?.chords.map(c => c.keys) ?? [];
+
+test('the first window chosen in the sidebar: which letters lead there as well, once (WF-1, B12)', () => plugin({ storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+  await t.slide(); t.fromSide({ type: 'pick', id: 'ch1' }); await until(() => t.toastText(), 'the hint'); assert.deepEqual([t.toastText(), t.toast().buttons], ['也可以按住 Fn，敲 dx 切到这里', []]);
+  assert.equal(t.medeo.watch.holds.find(h => h.id === 'hold').alone_ms, 0, 'whether there is an Fn is found out'); await until(() => t.toast().buttons.length, 'another key to be offered'); assert.equal(t.toast().buttons[0].label, '没有 Fn 键？改用右边的 ⌥');
+  t.press('no-fn'); await until(() => t.medeo.watch.holds.find(h => h.id === 'hold')?.key === 'RightAlt', 'the other key'); await until(() => t.toastText() === '也可以按住 右 ⌥，敲 dx 切到这里', 'the hint with it');
+  const said = t.seen.filter(m => m.to === 'toast' && m.type === 'say').length; await t.slide(); t.fromSide({ type: 'pick', id: 'ob' }); await sleep(100); assert.equal(t.seen.filter(m => m.to === 'toast' && m.type === 'say').length, said, 'only once');
+}));
+test('whoever has pressed Fn by then is offered nothing else', () => plugin({ storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+  await t.slide(); t.fromSide({ type: 'pick', id: 'fs' }); await until(() => t.toastText() === '也可以按住 Fn，敲 hy 切到这里', 'the hint'); t.medeo.keys.alone('hold', true); t.medeo.keys.alone('hold', false); await sleep(3200);
+  assert.deepEqual(t.toast().buttons, []); assert.equal(t.medeo.watch.holds.find(h => h.id === 'hold').alone_ms, undefined);
+}));
+
+test('the permission is withdrawn: the sidebar says so by itself and nothing else is left; given again, everything goes on (SM19, B31, WF-5)', () => plugin({ storage: { ...saved({ sides: { u1: { group: 'none', range: 'all', pinned: false } } }), 'wm.ignore': [{ id: 'a', app: 'chrome', title: '竞品' }] } }, async t => {
+  await t.slide(); assert.equal(t.rows().length, 11); t.fromSide({ type: 'leave' }); t.medeo.pointer = { ...t.medeo.pointer, x: 900 }; await until(() => !t.shows('side-1'), 'the sidebar to go');
+  t.medeo.trusted = false; t.medeo.keys.state({ state: 'off', reason: 'permission' }); t.medeo.signal('windows'); await until(() => t.shows('side-1') && t.side().mode === 'denied', 'the sidebar'); assert.deepEqual(t.side().groups, []);
+  void t.command('settings'); await until(() => t.view()?.denied, 'the settings to say it too');
+  const asked = t.medeo.count('window_management.keys'); t.medeo.trusted = true; t.medeo.keyState = { state: 'on' }; t.medeo.signal('permissions'); await until(() => t.side().mode === 'list' && t.medeo.count('window_management.keys') > asked, 'it to go on');
+  assert.deepEqual([t.rows().length, t.side().group, t.view().denied, t.view().ignored.length], [11, 'none', undefined, 1]);
+}));
+test('turned off: hidden windows are back, the keys are the system\'s, nothing is watched; on again it is as before (B32, R17)', () => plugin({ storage: { ...saved({ sides: { u1: { group: 'app', range: 'all', pinned: true } } }, [WRITING, VIDEO]) } }, async t => {
+  t.medeo.keys.press('space-w2'); await until(() => t.medeo.windows.some(w => w.parked), 'the workspace'); void t.command('settings'); await until(() => t.view(), 'the settings');
+  t.fromHome({ type: 'off' }); await until(() => step(t) === 'intro' && !t.shows('side-1') && !t.medeo.windows.some(w => w.parked), 'it to be off'); assert.deepEqual([t.medeo.watch, t.medeo.edges.edges, t.kept('wm.here').on], [{ chords: [], holds: [], pause_in: [] }, [], false]);
+  const listed = t.medeo.count('window_management.list'); t.medeo.front('ob'); t.medeo.edge(); await sleep(400); assert.equal(t.medeo.count('window_management.list'), listed, 'nothing is read any more');
+  t.fromHome({ type: 'on' }); await until(() => t.shows('side-1') && chords(t)[0] === 'Command+Tab', 'it to be on again'); assert.deepEqual([t.kept('wm.now').workspace, t.side().workspaces.map(w => w.name)], ['w2', ['写方案', '剪视频']]);
+}));

@@ -114,8 +114,8 @@ export type HoldKey = 'Fn' | 'Alt' | 'LeftAlt' | 'RightAlt' | 'LeftCommand' | 'R
 /** A switcher the user added: only the windows of a workspace, or of one of its containers. */
 export interface CustomSwitcher { id: string; name: string; workspace: string; container: string | null; keys: string }
 export interface Here {
-  /** Window Management is on. */
-  on: boolean;
+  /** Window Management is on. Undefined while the user was never asked. */
+  on?: boolean;
   /** It has ⌘Tab and ⌘` (Alt+Tab and Alt+` on Windows). Undefined for whoever had 0.3.0 and was not asked yet. */
   takeover?: boolean;
   /** The user gave the shortcuts to Contexts for now: `asked` again once it has quit, and only once. */

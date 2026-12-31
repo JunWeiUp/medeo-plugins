@@ -30,5 +30,5 @@ test('the pages of the eight displays are the same but for their number', async 
   }
 });
 test('PRD, table 2-5: no window of ours says "container", and the old names are gone', async () => {
-  for (const lang of ['zh-CN', 'zh-TW', 'en']) for (const [key, text] of Object.entries(await json(`../locales/${lang}.json`))) assert.ok(!/容器|工作界面|工作介面|未归位|未歸位|窗口切换$|container|In no |[Ss]et aside/.test(text), `${lang} ${key}: ${text}`);
+  for (const lang of ['zh-CN', 'zh-TW', 'en']) for (const [key, text] of Object.entries(await json(`../locales/${lang}.json`))) assert.ok(!/容器|工作界面|工作介面|未归位|未歸位|^窗口切换$|「窗口切换」|container|In no |[Ss]et aside/.test(text), `${lang} ${key}: ${text}`);
 });

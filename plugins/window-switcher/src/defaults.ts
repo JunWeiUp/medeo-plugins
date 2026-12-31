@@ -54,5 +54,5 @@ export const SWITCHER_KEYS = 'Control+Alt+Tab';
 
 /** `on` and `takeover` are asked for (src/home.ts): nothing is watched before. */
 export const here = (): Here => ({
-  on: false, reposition: true, fullscreen: false, trackpad: false, keys: {}, holds: {}, switchers: [], sides: {}, order: { apps: [], app: [], use: [], none: [] }, told: [],
+  reposition: true, fullscreen: false, trackpad: false, keys: {}, holds: {}, switchers: [], sides: {}, order: { apps: [], app: [], use: [], none: [] }, told: [],
 });

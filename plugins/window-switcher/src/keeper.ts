@@ -240,6 +240,8 @@ export function keeper(ports: Ports) {
       took({ moved: [], hid: [], shown: await back(), was: ports.workspace() });
       await ports.setWorkspace(undefined);
     }),
+    /** It is turned off: every hidden window is back, and the workspace stays the one for when it is on again (B32). */
+    release: () => alone(async () => { if (on) await back(); }),
     /** Hidden or brought back by themselves, such as a window that is set aside (B26). */
     away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto') => alone(() => hide(windows, ids, hiding)),
     back: (ids: readonly string[]) => alone(() => back([...ids])),

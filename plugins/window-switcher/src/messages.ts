@@ -1,6 +1,6 @@
 // What the worker and its windows say to each other. A message of the worker reaches every window, so each names the one it is for.
 // Pages get what there is to show, not how: the words on buttons they have themselves.
-import type { Grouping, Range, System } from './data/types.ts';
+import type { Grouping, HoldKey, Range, System } from './data/types.ts';
 import type { State } from './rows.ts';
 import type { Group } from './sidebar.ts';
 
@@ -55,7 +55,7 @@ export type FromSide = { from: 'side'; n: number } & (
   /** A row was dragged into another container. */
   | { type: 'assign'; id: string; container: string }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
-  | { type: 'workspace'; id: string | null } | { type: 'allow' });
+  | { type: 'workspace'; id: string | null });
 
 /** How a panel was opened: ⌘Tab, ⌘` for the app in use, a switcher the user added; the search, and typing while a key is held. */
 export type PanelKind = 'switch' | 'app' | 'custom' | 'find' | 'hold';
@@ -84,3 +84,59 @@ export type FromPanel = { from: 'panel'; n: number } & (
 
 /** Icons, for every page that asks for them; what is meant for all of them. */
 export type ToAll = { to: 'all'; type: 'icons'; icons: Record<string, string> };
+
+// ---------------------------------------------------------------- the window of Window Management: what it is, and its settings
+export type Tab = 'common' | 'keys' | 'apps' | 'ignore' | 'learn';
+/** `intro`: before it is on. `contexts`: the user says whose shortcuts count. `grant`: the system has to let Medeo see windows first. */
+export type HomeStep = 'intro' | 'contexts' | 'grant' | 'settings';
+export type KeyId = 'switch' | 'app' | 'find';
+/** What is held for the numbers, in one word for both of a pair. */
+export type NumberKey = 'Alt' | 'Control' | 'Command';
+export interface SettingsView {
+  system: System;
+  /** Not as usual: the same as at the top of the sidebar. */
+  denied?: true; chip?: Chip;
+  /** Missing where this Medeo has no keys for us. Keys are written as they are read: `⌃⌥1`. */
+  keys?: {
+    takeover: boolean; usual: Record<'switch' | 'app', string>; free: Record<'switch' | 'app', string>;
+    /** `changed`: not the usual one. `instead`: of this one, which somebody else uses. `by`: somebody else has these keys, and who. */
+    rows: { id: KeyId; keys: string; changed?: true; instead?: string; /** Unless it is changing the input source. */ instead_by?: string; by?: string }[];
+    find: HoldKey | null; numbers: NumberKey | null; workspaces: string | null; holds: { find: HoldKey[]; numbers: NumberKey[]; workspaces: string[] };
+    switchers: { id: string; name: string; workspace: string; container: string | null; only: string; keys: string; by?: string }[];
+    /** What a switcher can be limited to; none without a workspace. `suggest`: keys nobody uses yet. */
+    places: { workspace: string; container: string | null; name: string }[]; name: string; suggest?: { keys: string; name: string };
+    /** Other programs that see keys before the system does. */
+    others: string[];
+  };
+  reposition?: boolean; edge?: { fullscreen: boolean; trackpad?: boolean | 'missing' };
+  sync?: { on: boolean; status: 'off' | 'signed_out' | 'waiting' | 'up_to_date' | 'needs_confirmation'; at: number | null; refused: number };
+  apps: { id: string; name: string; icon: string; show: boolean; move: boolean; pause: boolean }[];
+  /** A whole app has the id `app:<id>`. */
+  ignored: { id: string; name: string; icon: string; title?: string; count: number }[];
+  /** Without a title the window is not open now. */
+  learned: { text: string; name: string; icon: string; title?: string }[];
+  /** Medeo keeps us running, or not: then it can be turned off here. */
+  keeps: boolean;
+}
+export type ToHome = { to: 'home' } & (
+  | { type: 'step'; step: Exclude<HomeStep, 'settings'>; system: System; keeps: boolean; /** It came by itself: over the windows, without a title bar and without the keyboard (R8). */ quiet?: true; /** Contexts was asked to quit, or did not. */ contexts?: 'quitting' | 'stuck' }
+  | { type: 'settings'; view: SettingsView; tab?: Tab }
+  /** What became of keys that were pressed: they can be used, or why not. */
+  | { type: 'pressed'; id: string; keys: string; name: string; error?: string }
+  | { type: 'preview'; text: string; app: string | null; windows: string[] });
+export type FromHome = { from: 'home' } & (
+  | { type: 'hello' } | { type: 'later' }
+  /** The user has clicked: the page itself has told Medeo to keep us running, which only a click can. */
+  | { type: 'on' } | { type: 'off' } | { type: 'contexts'; ours: boolean } | { type: 'tab'; tab: Tab }
+  | { type: 'set'; what: 'takeover' | 'reposition' | 'fullscreen' | 'trackpad'; on: boolean }
+  | { type: 'hold'; what: 'find' | 'numbers' | 'workspaces'; key: string | null }
+  /** The user is about to press new keys: until they have, none are ours. */
+  | { type: 'record'; on: boolean }
+  /** For one of the three; for a switcher (`switcher`, or a new one) they are only looked at. `null`: the usual ones again. */
+  | { type: 'press'; id: string; keys: string | null }
+  | { type: 'switcher'; id?: string; name: string; workspace: string; container: string | null; keys: string } | { type: 'switcher-gone'; id: string }
+  | { type: 'app'; id: string; what: 'show' | 'move' | 'pause'; on: boolean }
+  | { type: 'preview'; app: string | null; text: string } | { type: 'ignore'; app: string | null; text: string } | { type: 'listed'; id: string }
+  | { type: 'forget'; text: string }
+  /** Syncing was turned on or off; the page has asked Medeo itself, as only a window may. */
+  | { type: 'sync' } | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' });

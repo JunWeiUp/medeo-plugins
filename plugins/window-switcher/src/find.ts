@@ -42,6 +42,8 @@ function shape(name: string, title: string): Shape {
   shapes.set(key, made);
   return made;
 }
+/** The first letters of its words as one would type them: `dxzt` for 对象状态. */
+export const initialsOf = (text: string): string => { const { at, starts } = shape('', text); return starts.map(i => [...at[i]].find(c => /[a-z0-9]/.test(c)) ?? '').join(''); };
 const goes = (s: Shape, i: number, letter: string) => s.at[i] !== undefined && s.at[i].includes(letter);
 
 /** Its letters, one after the other, among the first letters of the words. */

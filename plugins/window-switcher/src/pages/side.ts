@@ -1,6 +1,6 @@
 // The page of a sidebar. It draws what the worker sends and says what the user does; it keeps only what is under way in it: an open
 // menu, and a row that is being dragged.
-import { channel } from '@one2x/medeo-plugin-sdk';
+import { capabilities, channel } from '@one2x/medeo-plugin-sdk';
 import { SWIPE_AWAY } from '../defaults.ts';
 import { texts } from '../i18n.ts';
 import type { Deed, FromSide, GroupView, Place, RowView, SideView, ToAll, ToSide } from '../messages.ts';
@@ -37,7 +37,7 @@ function draw(): void {
   if (!v) return;
   if (v.mode === 'denied') {
     top.replaceChildren(el('b', { class: 'title' }, tr('side.title')));
-    list.replaceChildren(el('div', { class: 'denied', role: 'alert', testid: 'denied' }, el('b', {}, tr('denied.title')), el('p', {}, tr('denied.detail')), button(tr('denied.allow'), 'allow', () => tell({ type: 'allow' }), 'primary')));
+    list.replaceChildren(el('div', { class: 'denied', role: 'alert', testid: 'denied' }, el('b', {}, tr('denied.title')), el('p', {}, tr('denied.detail')), button(tr('denied.allow'), 'allow', () => void capabilities.invoke('window_management.request').catch(() => {}), 'primary')));
     foot.replaceChildren();
     return;
   }

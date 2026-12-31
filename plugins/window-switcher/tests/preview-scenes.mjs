@@ -20,5 +20,10 @@ export const SCENES = {
   hold: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.start('hold', 'h'); fake.keys.type('yj'); } },
   numbers: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.alone('numbers', true); } },
   paused: { medeo: ({ win }) => ({ storage: saved(pinned(), []), keyState: { state: 'paused', reason: 'secure_input', application: '1Password', application_id: 'com.1password.1password' }, windows: [win('op', '1Password', '1Password — 锁定', { frame: { x: 420, y: 150, width: 560, height: 380 }, focused: true }), win('vs1', 'VS Code', 'app.tsx — medeo', { frame: { x: 330, y: 70, width: 700, height: 460 } }), win('wx', '微信', '产品群')] }) },
+  intro: { medeo: { storage: {} }, then: ({ command }) => { void command('window-switcher.settings'); } },
+  /** Started by itself: the introduction comes as a card, without the keyboard. */
+  quiet: { medeo: { storage: {}, able: { arrange: true, apps: true, keys: true, act: true, input: true } }, then: () => wait(2400) },
+  contexts: { medeo: { storage: {}, running: ['Contexts'] }, then: ({ command }) => { void command('window-switcher.settings'); } },
+  settings: { medeo: { storage: { ...saved({ told: ['intro', 'first', 'letters', 'hidden'] }), 'wm.apps': [{ id: 'wechat', show: false, move: false, pauseKeys: false, names: {}, builtin: true }], 'wm.ignore': [{ id: 'a', app: 'chrome', title: '竞品' }], 'wm.learned': [{ text: 'me', app: 'medeo', at: 1 }, { text: 'hy', app: 'feishu', at: 2 }, { text: 'sl', app: 'slack', at: 3 }] }, refused: { 'Control+Space': { error: 'shortcut_system', by: 'input_source' } }, account: { state: { last_synced_at: Date.now() - 60_000 } } }, then: ({ command }) => { void command('window-switcher.settings'); } },
   displays: { medeo: { storage: saved({ sides: { u1: { group: 'app', range: 'all', pinned: true }, u2: { group: 'app', range: 'display', pinned: true } } }) } },
 };
