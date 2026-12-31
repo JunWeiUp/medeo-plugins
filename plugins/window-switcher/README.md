@@ -37,7 +37,7 @@ One row per window. What is unusual about one is said in words at its end: minim
 - **Using a window never changes the order.** A new one comes last in its group. Drag a row, or the title of a group, to change it; that lasts across restarts.
 - **Grouping and range**, at the top right: by app, by purpose or without groups; everything, only this display, or only the current desktop. Each display has a sidebar with settings of its own. When only some windows are listed, the bottom says how many are not.
 - **Pin** it to keep it. Two fingers to the left put it away for now, and the left edge brings it back.
-- **Right-click a row** to close, minimize, hide or quit, or to leave its app out of the sidebar. “Close” is also there when the pointer rests on a row. An app that asks whether to save is brought to the front.
+- **Right-click a row** to close, minimize, hide or quit, to put it into the stash, or to leave its app out of the sidebar. “Close” is also there when the pointer rests on a row. An app that asks whether to save is brought to the front.
 
 ### The switcher
 
@@ -65,15 +65,57 @@ One row per window. What is unusual about one is said in words at its end: minim
 
 Hold ⌥ and every row shows its number: 1 to 9 and 0 for the first group, tens, twenties and so on for the next ones. Type it, then let go. Typed fast enough the sidebar does not even slide out. Where two displays are grouped differently, the numbers are those of the display with the window you are in.
 
-## Workspaces, and groups by purpose
+## Workspaces
 
-A workspace is a set of windows in a few groups by what they are for. With one, the sidebar can be grouped by purpose, and its top switches between workspaces.
+A workspace is a set of windows in a few groups by what they are for, such as “Ask AI”, “Writing” and “Research”. Save it once, and one click opens all of it and puts everything in its place.
 
-- **Assigning**: drag a row to another group, and it belongs there from then on, also after it was closed and opened again. The line that says so can undo it. What belongs nowhere is under “Unassigned”.
-- **Switching**: click the name at the top of the sidebar, or press ⌃⌥ and a digit. These windows take their places and the others are put away. Those are still in the sidebar, and a click goes to where they belong. A window you minimized yourself stays minimized.
-- **Auto-reposition**: windows are only moved after you switch workspaces, reopen an app, restart Medeo or the computer, or connect a display. It says how many were moved, can undo all of it, and can be turned off. Every set of displays has places of its own.
-- A window that cannot be told from another one is not moved. Neither is a full-screen one.
-- When Medeo quits, when this is turned off, or when something breaks, every hidden window comes back.
+### Save what is on screen
+
+![Save as Workspace](media/en/save.png)
+
+Arrange your windows and click “Save as Workspace” at the bottom of the sidebar. The groups come from where the windows are, and have names already: type to change one, and press Return. Windows that were only open for a moment are left out.
+
+From then on the sidebar is grouped by purpose.
+
+- **Another group**: drag a row, or the window itself, onto a group of the sidebar. It belongs there from then on, also after it was closed and opened again. The line that says so can undo it. What belongs nowhere is under “Unassigned”.
+- **What is not open** stays as a grey row. Click it to open it. For an app that is not installed there is a link to download it.
+
+### Launch and switch
+
+![How far a launch is](media/en/launch.png)
+
+Click a workspace, or press ⌃⌥ and a digit. Apps that are not open are opened one after another, and each window goes to its place when it comes. The panel at the bottom right says how far it is, and can stop it. It never takes your keyboard: click a window that is there already, and you stay in it.
+
+- Once everything has a result, only what did not work out is listed, with one thing to do about each: “This Is It”, wait, try again, download, or skip.
+- A window that cannot be told from another one is not moved. You are asked once, and it is known afterwards.
+- When you switch, these windows take their places and the others are put away. Those are still in the sidebar, and a click goes to where they belong. A window you minimized yourself stays minimized.
+- The name at the top of the sidebar also has “Arrange Again”, “Show All Windows”, and the way back to where everything was before.
+
+### Where the groups are
+
+![The layout](media/en/layout.png)
+
+Before the first launch on a computer you see where each group will be. Drag the line between two, or start from where your windows are now; “Adjust Layout…” brings it back later. Every set of displays has a layout of its own, and it only counts on this computer. Layouts of your other computers can be looked at, and be a start for this one.
+
+**Auto-reposition**: windows are only moved after you launch a workspace, reopen an app, restart the computer, or connect a display. It says how many were moved, can undo all of it, and can be turned off. A full-screen window is not moved.
+
+### Edit
+
+![Editing a workspace](media/en/workspace.png)
+
+Click the name at the top of the sidebar and choose “Edit…”. Everything counts at once; there is no button to save.
+
+- A workspace: its name, icon, shortcut and order, and whether launching it opens what is not open.
+- A group: which apps it takes, or only windows with certain words in the title. Browsers and terminals can go in as a kind. How important it is, how many windows it holds, and which folders, files and addresses are opened with it.
+- A deleted workspace can be restored for 30 days. Deleting the one in use brings back every window that was put away for it.
+
+### The stash
+
+For a window you want out of the way: right-click it and choose “Stash”, or drag it to the bottom of the sidebar. It is out of sight at once, and in the stash whatever workspace you switch to. One click brings it back.
+
+### No window is ever lost
+
+When Medeo quits, when this is turned off, or when something breaks, every hidden window comes back.
 
 ## Settings
 
@@ -81,6 +123,7 @@ Choose “Window Management…” in Medeo's menu, or run it from the launcher.
 
 ![Settings](media/en/settings.png)
 
+- **Workspaces**: see “Edit” above. Recently deleted ones are here as well.
 - **General**: take over ⌘Tab, auto-reposition, slide out over full-screen apps, swipe down from the top edge of the trackpad, syncing, and turning it all off.
 - **Shortcuts**: change any of them; it says who uses one already. Add switchers of your own for one workspace, or one of its groups.
 - **Apps**: three switches each: show in the sidebar, may move its windows, and pause shortcuts while it is in front, for virtual machines and remote desktops.
@@ -116,9 +159,12 @@ It is on once you are signed in to Medeo, and can be turned off under General in
 - **Synced**: workspaces and their groups (names, rules, order, shortcuts), the three switches of each app, windows that are not shown, app names you added, learned letters, and the name of this computer with its layouts, which other devices can see but not change.
 - **Only on this computer**: window titles, projects recognized from them, attached files, shortcuts, and how the sidebar is grouped, pinned and ordered.
 - Words you write yourself are synced, such as those of a title to hide. It says so where you write them.
-- Changes to different things on two devices are both kept; for the same thing the later one counts. It works offline too. What another device changes never moves your windows right away.
+- Changes to different things on two devices are both kept; for the same thing the later one counts. It works offline too.
+- What another device changes never moves your windows right away. It counts from the next launch on, or when windows go back to their places.
 - When you delete most of what the account has at once, Medeo asks first and keeps it there until you confirm.
 - When another account signs in on this computer, syncing is turned off until you turn it on again.
+
+**On another computer** you are told how many workspaces came along when you sign in, and no window is touched before you click “Turn On Here”. Apps are the same ones as far as this system has them; for browsers and terminals the one you use here is taken; for others you choose once.
 
 ## Limits
 

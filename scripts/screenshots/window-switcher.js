@@ -1,4 +1,4 @@
-/*shots {"shots":[{"name":"sidebar","page":"side-1.html","width":320,"height":600,"dark":false},{"name":"numbers","page":"side-1.html","width":320,"height":560,"dark":true},{"name":"switcher","page":"panel-1.html","width":704,"height":496,"dark":false},{"name":"search","page":"panel-1.html","width":704,"height":300,"dark":true},{"name":"intro","page":"home.html","width":500,"height":322,"dark":false},{"name":"settings","page":"home.html","width":760,"height":560,"dark":false}]}*/
+/*shots {"shots":[{"name":"sidebar","page":"side-1.html","width":320,"height":600,"dark":false},{"name":"numbers","page":"side-1.html","width":320,"height":560,"dark":true},{"name":"switcher","page":"panel-1.html","width":704,"height":496,"dark":false},{"name":"search","page":"panel-1.html","width":704,"height":300,"dark":true},{"name":"intro","page":"home.html","width":500,"height":322,"dark":false},{"name":"settings","page":"home.html","width":760,"height":560,"dark":false},{"name":"save","page":"sheet.html","width":584,"height":416,"dark":false},{"name":"launch","page":"launch.html","width":464,"height":316,"dark":true},{"name":"layout","page":"sheet.html","width":764,"height":500,"dark":false},{"name":"workspace","page":"home.html","width":760,"height":800,"dark":false}]}*/
 // Made-up windows for the README screenshots, sent as the worker would send them (src/messages.ts).
 (() => {
   const zh = demoLocale === 'zh-CN', dark = matchMedia('(prefers-color-scheme: dark)').matches;
@@ -30,9 +30,25 @@
     switcher: panel({ kind: 'switch', at: 1, rows: [rows.plugin, rows.plan, rows.team, rows.test, rows.design, rows.site, rows.notes].map(({ current: _, unread: __, ...r }) => r) }),
     search: panel({ kind: 'find', field: true, query: zh ? 'fb' : 'rp', rows: [rows.plan] }),
   };
+  const t = (cn, en) => zh ? cn : en, at = (...area) => ({ display: 'u1', area }), regions = { c1: at(0, 0, 2 / 3, 1), c2: at(2 / 3, 0, 1 / 3, 1), c3: at(0, 0, 2 / 3, 1) }, w1 = t('写插件', 'Plugins');
+  const boxes = [{ id: 'c1', name: t('写', 'Writing'), priority: 'main' }, { id: 'c2', name: t('查', 'Looking up'), priority: 'side' }, { id: 'c3', name: t('聊', 'Talking'), priority: 'stack' }];
+  const sheets = {
+    save: { kind: 'save', name: t('工作区 1', 'Workspace 1'), left: [names.notes], groups: [{ name: t('写', 'Writing'), where: t('左边', 'Left'), apps: t('代码编辑器、终端', 'Code Editor, Terminal') }, { name: t('查', 'Looking up'), where: t('中间', 'Middle'), apps: t('浏览器，2 个', 'Browser, 2') }, { name: t('聊', 'Talking'), where: t('右边', 'Right'), apps: names.chat }] },
+    layout: { kind: 'layout', space: 'w1', name: w1, boxes, shapes: [{ key: 'u1', width: 1512, height: 945, primary: true }], regions, suggested: regions, set: t('只有笔记本', 'Laptop only'), now: { ...regions, c1: at(0, 0, 0.5, 1) }, others: [{ device: t('办公室的电脑', 'Office computer'), sets: [{ id: 'o1', name: t('两块屏', 'Two displays'), used: Date.now() - 86400_000, shapes: [], regions: {} }] }] },
+  };
+  const step = (id, icon, title, stage, actions = []) => ({ id, icon, name: names[icon], title, stage, actions });
+  const launch = { name: w1, system, done: 2, total: 4, over: false, left: 2, rows: [step('1', 'code', rows.plugin.title, 'done'), step('2', 'term', 'npm test', 'done'), step('3', 'web', rows.plan.title, 'expecting'), step('4', 'chat', rows.team.title, 'waiting')] };
+  const take = (icon, more = {}) => ({ key: `rule:${icon}:`, icon, name: names[icon], ...more });
+  const spaces = {
+    list: [{ id: 'w1', name: w1, icon: 'code', keys: '⌃⌥1' }, { id: 'w2', name: t('写方案', 'Writing'), icon: '', keys: '⌃⌥2' }], kinds: [], gone: [],
+    at: { id: 'w1', name: w1, icon: 'code', keys: '⌃⌥1', open: true, boxes: [
+      { ...boxes[0], icon: 'pen', span: '1–0', capacity: null, overflow: 'stack', takes: [take('code', { title: 'medeo-plugins' }), take('term')], opens: [{ key: 'folder:1', kind: 'folder', name: 'medeo-plugins', with: names.code }], can: ['folder', 'file'] },
+      { ...boxes[1], icon: 'search', span: '10–19', capacity: null, overflow: 'stack', takes: [take('web')], opens: [], can: ['address'] }, { ...boxes[2], icon: 'chat', span: '20–29', capacity: 1, overflow: 'stash', takes: [take('chat')], opens: [], can: [] },
+    ] },
+  };
   const words = zh ? { ours: '切换器 1', only: '查' } : { ours: 'Switcher 1', only: 'Looking up' };
   const settings = {
-    system, keeps: true, reposition: true, edge: { fullscreen: false, trackpad: false }, apps: [], ignored: [], learned: [],
+    system, spaces, keeps: true, reposition: true, edge: { fullscreen: false, trackpad: false }, apps: [], ignored: [], learned: [],
     keys: {
       takeover: true, usual: { switch: '⌘Tab', app: '⌘`' }, free: { switch: '⌥Tab', app: '⌥`' }, others: [], no: {}, name: '',
       rows: [{ id: 'switch', keys: '⌘Tab' }, { id: 'app', keys: '⌘`' }, { id: 'find', keys: zh ? '⌃空格' : '⌃Space' }], find: 'Fn', numbers: 'Alt', workspaces: 'Control+Alt', holds: { find: ['Fn', 'LeftAlt', 'RightAlt'], numbers: ['Alt', 'Command'], workspaces: ['Control+Alt'] },
@@ -45,8 +61,11 @@
     post(message, emit, shot) {
       if (message.type !== 'hello') return;
       emit({ to: 'all', type: 'icons', icons });
-      if (message.from === 'home') emit(shot === 'intro' ? { to: 'home', type: 'step', step: 'intro', system, keeps: true } : { to: 'home', type: 'settings', view: settings, tab: 'keys' });
+      if (message.from === 'sheet' || message.from === 'launch') { behind(); emit({ to: message.from, type: 'draw', view: sheets[shot] ?? launch }); }
+      else if (message.from === 'home') emit(shot === 'intro' ? { to: 'home', type: 'step', step: 'intro', system, keeps: true } : { to: 'home', type: 'settings', view: settings, tab: shot === 'workspace' ? 'spaces' : 'keys' });
       else { const to = `${message.from}-${message.n}`; behind(); emit({ to, type: 'draw', view: views[shot] }); if (message.from === 'side') emit({ to, type: 'in' }); }
     },
+    /** The first group is open, as after a click on "Change". */
+    after(shot) { if (shot === 'workspace') document.querySelector('[data-testid="window-switcher.box-c1"]')?.click(); },
   };
 })();
