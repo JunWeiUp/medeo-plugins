@@ -9,11 +9,11 @@ import { follow, followApps, groupsOf, inRange, lasting, moved, numbersOf, spanO
 const IDS = { 'VS Code': 'com.microsoft.VSCode', Obsidian: 'md.obsidian', Chrome: 'com.google.Chrome', 微信: 'com.tencent.xinWeChat', Slack: 'com.tinyspeck.slackmacgap', Excel: 'com.microsoft.Excel' }, known = book();
 const win = (id, application, title, more = {}) => ({ id, title, application, application_id: IDS[application] ?? `id.${application}`, application_path: '', bundle_id: '', frame: { x: 0, y: 0, width: 9, height: 9 }, display_id: '1', minimized: false, hidden: false, fullscreen: false, focused: false, role: 'standard', ...more });
 const app = (application, more = {}) => ({ application, application_id: IDS[application] ?? `id.${application}`, bundle_id: '', application_path: '', windows: 1, active: false, hidden: false, ...more });
-const sources = (windows, more = {}) => ({ windows, apps: [], book: known, settings: [], ignore: [], locale: 'zh-CN', binding: id => `b${id}`, stuck: new Set(), place: () => undefined, ...more });
+const sources = (windows, more = {}) => ({ windows, apps: [], book: known, settings: [], ignore: [], locale: 'zh-CN', binding: id => `b${id}`, aside: () => false, stuck: new Set(), place: () => undefined, ...more });
 const rows = (windows, more) => rowsOf(sources(windows, more));
 const NONE = { apps: [], app: [], use: [], none: [] };
 /** As the worker does it: the order learns of what is there, then the rows are put into it. */
-function arrange(list, group, order = NONE, use) { const next = { ...order, apps: followApps(order.apps, list), [group]: follow(order[group], list) }; return { order: next, groups: groupsOf(list, group, next, use) }; }
+function arrange(list, group, order = NONE, use) { const next = { ...order, apps: followApps(order.apps, list), [group]: follow(order[group], list) }; return { order: next, groups: groupsOf(list, group, next, '暂存', use) }; }
 const said = groups => groups.map(g => [g.name, ...g.rows.map(r => r.title || r.name)]);
 const DESK = [win('1', 'VS Code', 'app.tsx — medeo', { focused: true }), win('2', 'Obsidian', '方案笔记 - Obsidian'), win('3', 'Chrome', '对象状态 SSOT - Google Chrome'), win('4', 'VS Code', 'README — medeo-docs'), win('5', 'Chrome', '(3) 竞品价格对比 - Google Chrome')];
 
@@ -67,7 +67,7 @@ test('only this display, or only this Space; where the system does not tell, a w
 test('by use: containers in their order, also empty ones; then what is unassigned, set aside, and of other workspaces', () => {
   const box = (id, name) => ({ id, name }), list = rows([...DESK, win('6', 'Slack', '设计组', { parked: true })], { place: () => ({ id: 'w2', name: '剪视频' }) });
   const placed = new Map([['1', 'write'], ['2', 'write'], ['3', 'look'], ['4', null], ['5', STASH], ['6', null]].map(([id, container]) => [id, { container }]));
-  const { groups } = arrange(list, 'use', NONE, { containers: [box('ai', '问 AI'), box('write', '写'), box('look', '查')], placed, rest: '未分配', stash: '暂存' });
+  const { groups } = arrange(list, 'use', NONE, { containers: [box('ai', '问 AI'), box('write', '写'), box('look', '查')], placed, rest: '未分配' });
   assert.deepEqual(groups.map(g => [g.kind, g.name, g.rows.map(r => r.id).join()]), [['use', '问 AI', ''], ['use', '写', '1,2'], ['use', '查', '3'], ['rest', '未分配', '4'], ['stash', '暂存', '5'], ['away', '剪视频', '6']]);
   assert.deepEqual([...numbersOf(groups)], [['1', '10'], ['2', '11'], ['3', '20'], ['4', '30'], ['5', '40'], ['6', '50']], 'an empty group keeps its numbers');
 });
@@ -85,4 +85,9 @@ test('numbers (B14, SM9, SM31): 1 to 9 and 0, then 10 to 99; more rows and group
 test('the unread of an app are at its first row, those a title tells at their own', () => {
   const list = rows([win('1', '微信', 'a'), win('2', '微信', 'b'), win('3', 'Chrome', '(3) x'), win('4', 'Chrome', 'y')], { apps: [app('微信', { badge: '5' }), app('Chrome', { badge: '9' })] });
   assert.deepEqual([...unreadOf(arrange(list, 'app').groups)], [['1', '5'], ['3', '3']]);
+});
+test('what the user has put aside is the last group, however the others are grouped, and has numbers of its own (add. 10.2)', () => {
+  const list = rows(Array.from({ length: 14 }, (_, i) => win(String(i), i % 2 ? 'Chrome' : 'Slack', `t${i}`)), { aside: id => id === '3' || id === '4' });
+  const app = arrange(list, 'app').groups, none = arrange(list, 'none').groups; assert.deepEqual(app.map(g => [g.kind, g.rows.length]), [['app', 6], ['app', 6], ['stash', 2]]); assert.deepEqual(none.map(g => [g.kind, g.name, g.rows.length]), [['flat', '', 12], ['stash', '暂存', 2]]);
+  const numbers = numbersOf(none); assert.deepEqual([numbers.get('0'), numbers.get(none[0].rows[11].id), numbers.get('3'), numbers.get('4'), new Set(numbers.values()).size], ['1', '11', '20', '21', 14]);
 });

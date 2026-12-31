@@ -21,6 +21,8 @@ export interface Row {
   current: boolean; state?: State;
   /** Where it is `away`: the workspace it belongs to. */
   place?: { id: string; name: string };
+  /** The user has put it aside (B26). */
+  stash?: true;
   /** How many are unread in this window; `badge`: in all of its app. */
   unread?: string; badge?: string;
   /** Where it is `absent`: it can be downloaded. */
@@ -31,6 +33,7 @@ export interface Sources {
   windows: readonly Window[]; apps: readonly App[];
   book: Book; settings: readonly AppSetting[]; ignore: readonly IgnoreRule[]; locale: string;
   binding(window: string): string | undefined;
+  aside(window: string): boolean;
   /** Windows of apps that did not answer just now. */
   stuck: ReadonlySet<string>;
   /** The workspace a window belongs to that Medeo keeps out of sight. */
@@ -47,7 +50,7 @@ function stateOf(w: Window, stuck: ReadonlySet<string>): State | undefined {
   if (w.reason === 'not_answering' || stuck.has(w.id)) return 'stuck';
   return w.parked ? 'away' : w.hidden ? 'hidden' : w.minimized ? 'minimized' : undefined;
 }
-export function rowsOf({ windows, apps, book, settings, ignore, locale, binding, stuck, place }: Sources): Row[] {
+export function rowsOf({ windows, apps, book, settings, ignore, locale, binding, aside, stuck, place }: Sources): Row[] {
   // A dialog is no row of its own, but for an app that has nothing else: there would be no way to it.
   const real = new Set(windows.filter(w => roleOf(w, book) === 'window').map(w => w.application_id)), badges = new Map(apps.flatMap(a => a.badge ? [[a.application_id, a.badge] as const] : []));
   return windows.flatMap(w => {
@@ -56,7 +59,7 @@ export function rowsOf({ windows, apps, book, settings, ignore, locale, binding,
     const name = book.label(app, locale, w.application), names = book.names(app, w.application), state = stateOf(w, stuck), count = unread(w.title), badge = badges.get(w.application_id), at = state === 'away' ? place(w) : undefined, bound = binding(w.id);
     return [{
       id: w.id, app, icon: w.application_id, name, title: shown(w.title, names).slice(0, 200), also: names.filter(n => n !== name), window: w, current: w.focused,
-      ...(bound ? { binding: bound } : {}), ...(state ? { state } : {}), ...(at ? { place: at } : {}), ...(count ? { unread: String(count) } : {}), ...(badge ? { badge } : {}),
+      ...(bound ? { binding: bound } : {}), ...(aside(w.id) ? { stash: true as const } : {}), ...(state ? { state } : {}), ...(at ? { place: at } : {}), ...(count ? { unread: String(count) } : {}), ...(badge ? { badge } : {}),
     }];
   });
 }

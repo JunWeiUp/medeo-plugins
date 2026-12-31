@@ -14,11 +14,13 @@ export type FromToast = { from: 'toast' } & ({ type: 'hello' } | { type: 'size';
 export type Deed = 'close' | 'minimize' | 'hide' | 'quit';
 export interface RowView {
   id: string; name: string; title: string; icon: string;
-  state?: State; /** The workspace it waits in. */ place?: string; /** Why it is as it is, for whoever rests the pointer on it. */ why?: 'elevated' | 'no_accessibility' | 'not_answering' | 'away' | 'missing' | 'absent' | 'strange'; /** Its app can be downloaded. */ get?: true; unread?: string; current?: true;
+  state?: State; /** The workspace it waits in. */ place?: string; /** Why it is as it is, for whoever rests the pointer on it. */ why?: 'elevated' | 'no_accessibility' | 'not_answering' | 'away' | 'stash' | 'missing' | 'absent' | 'strange'; /** Its app can be downloaded. */ get?: true; unread?: string; current?: true;
   /** While ⌥ is held: its number, and whether that is what was typed. */
   number?: string; hit?: true;
   /** The user taught these letters to mean this one. */
   taught?: true;
+  /** The user has put it aside; or it cannot be put out of sight. */
+  stash?: true; stays?: true;
   /** It was put into its group a moment ago (WF-3). */
   fresh?: true;
   /** All windows of a container, by its name: how many. */
@@ -45,8 +47,8 @@ export interface SideView {
   first?: true;
   /** What this Medeo can do with windows. */
   deeds: Deed[];
-  /** What is on screen can be saved: the way to it is always at the bottom (WF-3). */
-  save?: true;
+  /** What is on screen can be saved: the way to it is always at the bottom (WF-3). Windows can be put aside. */
+  save?: true; aside?: true;
 }
 /** `icon`: the name of a drawing, else empty. `count`: how many windows it has, open or not; only where they come first of all. */
 export interface SpaceView { id: string; name: string; icon: string; keys?: string; count?: number }
@@ -64,7 +66,7 @@ export type FromSide = { from: 'side'; n: number } & (
   | { type: 'group'; group: Grouping } | { type: 'range'; range: Range } | { type: 'pin'; on: boolean } | { type: 'away' }
   /** A row, or a whole group, was dragged before or after another. */
   | ({ type: 'move'; id: string } & Place) | ({ type: 'move-group'; id: string } & Place)
-  /** A row was dragged into another group; `null`: out of all of them. */
+  /** A row was dragged into another group; `null`: out of all of them; `stash`: it is put aside. */
   | { type: 'assign'; id: string; container: string | null } | { type: 'zones'; zones: Zone[] }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
   /** `null`: none of them, and every window is there. `restore`: to where they were before anything was arranged. `get`: to its download page. */

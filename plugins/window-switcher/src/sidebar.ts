@@ -40,26 +40,32 @@ export function moved(order: string[], key: string, to: { before?: string; after
 /** `space` says nothing where the system does not tell: such a window counts as being here. */
 export const inRange = (row: Row, range: Range, display: string): boolean => range === 'all' || !row.window || (range === 'display' ? row.window.display_id === display : row.window.space !== 'elsewhere');
 /** What is shown of the workspace: its containers in their order, and which window is in which. */
-export interface Use { containers: readonly WindowContainer[]; placed: ReadonlyMap<string, Assigned>; /** Names for the two that are no containers. */ rest: string; stash: string; /** What belongs into one and is not open: grey, and last (WF-4). */ wants?(container: string): Row[] }
-export function groupsOf(rows: readonly Row[], group: Grouping, order: Order, use?: Use): Group[] {
+export interface Use { containers: readonly WindowContainer[]; placed: ReadonlyMap<string, Assigned>; /** The name of the group of all others. */ rest: string; /** What belongs into one and is not open: grey, and last (WF-4). */ wants?(container: string): Row[] }
+/** `stash`: what the group is called of those the user has put aside. It is the last one, however the others are grouped (add. 10.2). */
+export function groupsOf(rows: readonly Row[], group: Grouping, order: Order, stash: string, use?: Use): Group[] {
   const sorted = (list: string[]) => { const at = new Map(list.map((k, i) => [k, i])), place = (r: Row) => at.get(keyOf(r)) ?? list.length; return rows.map((r, i) => ({ r, i })).sort((a, b) => place(a.r) - place(b.r) || a.i - b.i).map(x => x.r); };
   if (group === 'use' && use) {
     const all = sorted(order.use), of = (r: Row) => use.placed.get(r.id)?.container ?? null, elsewhere = (r: Row) => !!r.place && of(r) === null;
     const others = new Map(all.filter(elsewhere).map(r => [r.place!.id, r.place!.name]));
     return [
       ...use.containers.map(c => ({ id: c.id, kind: 'use' as const, name: c.name, ...(c.icon ? { icon: c.icon } : {}), rows: [...all.filter(r => of(r) === c.id), ...use.wants?.(c.id) ?? []] })),
-      ...[{ id: 'rest', kind: 'rest' as const, name: use.rest, rows: all.filter(r => of(r) === null && !elsewhere(r)) }, { id: STASH, kind: 'stash' as const, name: use.stash, rows: all.filter(r => of(r) === STASH) },
+      ...[{ id: 'rest', kind: 'rest' as const, name: use.rest, rows: all.filter(r => of(r) === null && !elsewhere(r)) }, { id: STASH, kind: 'stash' as const, name: stash, rows: all.filter(r => of(r) === STASH) },
         ...[...others].map(([id, name]) => ({ id: `away:${id}`, kind: 'away' as const, name, rows: all.filter(r => elsewhere(r) && r.place!.id === id) }))].filter(g => g.rows.length),
     ];
   }
-  if (group === 'none') return [{ id: 'all', kind: 'flat', name: '', rows: sorted(order.none) }];
-  const all = sorted(order.app), at = new Map(order.apps.map((a, i) => [a, i])), ids = [...new Set(all.map(r => r.app))].sort((a, b) => (at.get(a) ?? 1e9) - (at.get(b) ?? 1e9));
-  return ids.map(id => { const own = all.filter(r => r.app === id); return { id, kind: 'app' as const, name: own[0].name, rows: own }; });
+  const every = sorted(order[group === 'none' ? 'none' : 'app']), all = every.filter(r => !r.stash), aside = every.filter(r => r.stash), last: Group[] = aside.length ? [{ id: STASH, kind: 'stash', name: stash, rows: aside }] : [];
+  if (group === 'none') return [{ id: 'all', kind: 'flat', name: '', rows: all }, ...last];
+  const at = new Map(order.apps.map((a, i) => [a, i])), ids = [...new Set(all.map(r => r.app))].sort((a, b) => (at.get(a) ?? 1e9) - (at.get(b) ?? 1e9));
+  return [...ids.map(id => { const own = all.filter(r => r.app === id); return { id, kind: 'app' as const, name: own[0].name, rows: own }; }), ...last];
 }
 /** The first group has 1 to 9 and 0, the nine after it 10 to 99. Further rows and groups have none. Without groups every ten rows are one. */
 export function numbersOf(groups: readonly Group[]): Map<string, string> {
   const out = new Map<string, string>(), number = (group: number, place: number) => group > 9 || place > 9 ? undefined : group === 0 ? String((place + 1) % 10) : `${group}${place}`;
-  groups.forEach((g, i) => g.rows.forEach((row, n) => { const text = g.kind === 'flat' ? number(Math.floor(n / 10), n % 10) : number(i, n); if (text) out.set(row.id, text); }));
+  let i = 0;
+  for (const g of groups) {
+    g.rows.forEach((row, n) => { const text = g.kind === 'flat' ? number(i + Math.floor(n / 10), n % 10) : number(i, n); if (text) out.set(row.id, text); });
+    i += g.kind === 'flat' ? Math.max(1, Math.ceil(g.rows.length / 10)) : 1;
+  }
   return out;
 }
 /** `1–0`, `10–19`: which numbers a group has. */

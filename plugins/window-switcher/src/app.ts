@@ -99,7 +99,7 @@ export function run(context: PluginContext) {
     for (const s of [...all.filter(s => s.id === kept.now.last), ...all]) { const at = assigned([w], s).get(w.id)?.container; if (at && at !== STASH) return { id: s.id, name: s.name }; }
     return undefined;
   }
-  const sources = (): Sources => ({ windows: desk.now().windows, apps: desk.now().apps, book: books(), settings: kept.shared.apps, ignore: kept.shared.ignore, locale: texts.locale(), binding: id => windows.of(id)?.id, stuck: switching.stuck, place: placeOf });
+  const sources = (): Sources => ({ windows: desk.now().windows, apps: desk.now().apps, book: books(), settings: kept.shared.apps, ignore: kept.shared.ignore, locale: texts.locale(), binding: id => windows.of(id)?.id, aside: id => windows.of(id)?.stash !== undefined, stuck: switching.stuck, place: placeOf });
   /** New windows get their place at the end; nothing else changes the order (R10). */
   function ordered(rows: Row[]): void {
     const { order } = kept.here, next = { apps: followApps(order.apps, rows), app: follow(order.app, rows), use: follow(order.use, rows), none: follow(order.none, rows) };
@@ -152,8 +152,8 @@ export function run(context: PluginContext) {
   const setSide = (display: string, more: Partial<SideSettings>) => set({ sides: { ...kept.here.sides, [display]: { ...(kept.here.sides[display] ?? SIDE), ...more } } });
   function groupsOn(display: string, screen: string, all: Row[] = rows()): { groups: Group[]; missing: number; side: SideSettings } {
     const set = sideOf(display), space = set.group === 'use' ? spaceOn() : undefined, side: SideSettings = set.group === 'use' && !space ? { ...set, group: 'app' } : set, list = all.filter(r => inRange(r, side.range, screen)), wanted = space && wantsOf(space);
-    const use = space && { containers: space.containers, placed: assigned(desk.now().windows, space), rest: tr('group.rest'), stash: tr('group.stash'), wants: (id: string) => wanted!.filter(w => w.container === id).map(wantRow) };
-    return { groups: groupsOf(list, side.group, kept.here.order, use), missing: all.length - list.length, side };
+    const use = space && { containers: space.containers, placed: assigned(desk.now().windows, space), rest: tr('group.rest'), wants: (id: string) => wanted!.filter(w => w.container === id).map(wantRow) };
+    return { groups: groupsOf(list, side.group, kept.here.order, tr('group.stash'), use), missing: all.length - list.length, side };
   }
   /** A row that was put into its group just now is marked as long as that can be taken back. */
   let fresh: string | undefined, freshStop = () => {};
@@ -173,7 +173,7 @@ export function run(context: PluginContext) {
     if (state === 'starting') return why === 'edge' ? undefined : { ...base, mode: 'starting', workspaces: spaceViews(false), groups: [], missing: 0 };
     const { groups, missing, side } = groupsOn(display, screen.id), held = numbered.on(display), space = spaceOn(), workspaces = spaceViews(!space);
     return {
-      ...base, group: side.group, mode: 'list', workspaces, ...(able.arrange ? { save: true as const } : {}), groups: groupViews(groups, side.group === 'use', held?.numbers, held?.typed, fresh), missing,
+      ...base, group: side.group, mode: 'list', workspaces, ...(able.arrange ? { save: true as const, aside: true as const } : {}), groups: groupViews(groups, side.group === 'use', held?.numbers, held?.typed, fresh), missing,
       ...(space ? { workspace: space.id, missing_here: wantsOf(space).filter(w => wantRow(w).state === 'missing').length } : workspaces.length ? { launch: true as const } : {}), ...(keep.on() && keep.state(list).restore ? { restore: true as const } : {}), ...(why === 'first' ? { first: true as const } : {}),
     };
   }
@@ -236,6 +236,15 @@ export function run(context: PluginContext) {
   async function goTo(item: Item, why: string): Promise<boolean> {
     side.chosen();
     if (item.box) { const space = shown(), ids = space && ws.forward([...desk.now().windows], space.containers.filter(c => `box:${c.id}` === item.id), assigned(desk.now().windows, space)); for (const id of ids ?? []) { const row = item.box.find(r => r.id === id); if (row && !await switching.go(row, why)) return false; } return true; }
+    // Taken back: into its former group, and where that is one of another workspace, to that one (add. 10.3).
+    if (item.stash && item.window) {
+      const w = item.window, space = shown();
+      await spaces.setAside(w, false);
+      const place = space && (assigned([w], space).get(w.id)?.container ?? null) === null ? placeOf(w) : undefined;
+      if (place) await spaces.show(place.id, w.id); else await switching.go(item, why);
+      await refresh();
+      return inUse()?.id === w.id;
+    }
     if (item.state === 'away' && item.place && item.window) { await spaces.show(item.place.id, item.window.id); return inUse()?.id === item.window.id; }
     return switching.go(item, why);
   }
@@ -455,7 +464,7 @@ export function run(context: PluginContext) {
       case 'save': side.chosen(); await saving.start(); break;
       case 'layout': if (kept.now.workspace) { side.chosen(); await layouting.open(kept.now.workspace); } break;
       case 'edit': side.chosen(); editing.look(m.id); await home.show('spaces'); break;
-      case 'assign': { const row = rowBy(m.id); if (row) await spaces.assign(row, m.container); break; }
+      case 'assign': { const row = rowBy(m.id); if (row) await (m.container === STASH ? spaces.stash(row) : spaces.assign(row, m.container)); break; }
       case 'zones': side.zones(m.n, m.zones); break;
       case 'chip': await chipAsked(m.what); break;
     }
@@ -611,7 +620,7 @@ export function run(context: PluginContext) {
     if (kind === 'over') { for (const s of side.all()) side.over(s.n, String(s.n) === n ? group : null); return; }
     side.over(Number(n), null); desk.windowsChanged(); await refresh();
     const row = rowBy(window);
-    if (row) await spaces.assign(row, group === 'rest' ? null : group);
+    if (row) await (group === STASH ? spaces.stash(row) : spaces.assign(row, group === 'rest' ? null : group));
   }
   signal('edges', async () => { for (const e of await native.edgeEvents()) if (e.kind === 'over' || e.kind === 'drop') await dragged(e); else { const key = keyOfScreen(e.display_id); if (key) { if (!side.isOpen(key)) void desk.apps(true).then(() => draw()).catch(() => {}); await side.slide(key, e.kind === 'trackpad' ? 'trackpad' : 'edge'); } } });
   signal('keys', () => keys.pull());

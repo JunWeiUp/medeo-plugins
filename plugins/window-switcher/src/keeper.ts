@@ -176,14 +176,12 @@ export function keeper(ports: Ports) {
   /** Those the user has set aside stay there, whatever else comes back. */
   const stashed = (w: { id: string }) => known.of(w.id)?.stash !== undefined;
   /** Hidden windows that somebody else has brought back, such as the user by a click in the Dock: they are not hidden any more, and
-   * not set aside either (add. 10.4). */
+   * not set aside either (add. 10.4). One may have been minimized when it was set aside: then Medeo has not hidden it. */
   function returned(windows: readonly Window[]): void {
-    const now = ports.now(), hidden = new Set(ports.hidden());
-    if (!hidden.size) { seen.clear(); return; }
-    const gone: string[] = [];
+    const now = ports.now(), hidden = new Set(ports.hidden()), gone: string[] = [];
     for (const w of windows) {
       const b = known.of(w.id);
-      if (!b || !hidden.has(b.id) || w.parked || coming.has(b.id)) { seen.delete(w.id); continue; }
+      if (!b || (!hidden.has(b.id) && b.stash === undefined) || w.parked || asleep(w) || coming.has(b.id)) { seen.delete(w.id); continue; }
       const since = seen.get(w.id) ?? now;
       seen.set(w.id, since);
       // In use it is what the user wants; otherwise it may only be on its way.

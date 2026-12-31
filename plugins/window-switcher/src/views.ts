@@ -12,8 +12,8 @@ export function cannot(row: Row): Deed[] {
   return w?.reason === 'elevated' ? ['close', 'minimize', 'hide', 'quit'] : w?.reason === 'no_accessibility' ? ['close', 'minimize'] : no;
 }
 export function rowView(row: Row, more: Partial<RowView> = {}): RowView {
-  const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'tried' ? 'missing' : row.state === 'away' || row.state === 'missing' || row.state === 'absent' || row.state === 'strange' ? row.state : undefined;
-  return { id: row.id, name: row.name, title: row.title, icon: row.icon, ...(row.state ? { state: row.state } : {}), ...(why ? { why } : {}), ...(row.place ? { place: row.place.name } : {}), ...(row.get ? { get: true as const } : {}), ...(row.current ? { current: true as const } : {}), ...(no.length ? { no } : {}), ...more };
+  const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'tried' ? 'missing' : row.state === 'away' && row.stash ? 'stash' : row.state === 'away' || row.state === 'missing' || row.state === 'absent' || row.state === 'strange' ? row.state : undefined;
+  return { id: row.id, name: row.name, title: row.title, icon: row.icon, ...(row.state ? { state: row.state } : {}), ...(why ? { why } : {}), ...(row.place ? { place: row.place.name } : {}), ...(row.get ? { get: true as const } : {}), ...(row.current ? { current: true as const } : {}), ...(row.stash ? { stash: true as const } : {}), ...(row.window?.limits?.includes('hide') || row.window?.fullscreen ? { stays: true as const } : {}), ...(no.length ? { no } : {}), ...more };
 }
 /** `numbers`: while ⌥ is held; `typed`: the digits so far. `fresh`: this one was put into its group just now. */
 export function groupViews(groups: readonly Group[], byUse: boolean, numbers?: ReadonlyMap<string, string>, typed?: string, fresh?: string): GroupView[] {

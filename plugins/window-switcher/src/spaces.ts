@@ -121,12 +121,36 @@ export function spaces(ports: Ports) {
     const { windows: list } = await ports.read(), own = new Set(space.containers.map(c => c.id)), placed = ports.assigned(list, space), come = list.filter(w => w.parked && own.has(placed.get(w.id)?.container ?? '')).map(w => w.id);
     if (come.length && (await keep.back(come, list)).length) { ports.changed(); await ports.refresh(); }
   }
+  /** Out of sight and marked as put aside, or the other way round. False where it cannot be hidden. */
+  async function setAside(w: Window, on: boolean): Promise<boolean> {
+    const windows = ports.windows(), keep = ports.keep(), { id } = windows.edit(windows.ensure(w), { stash: on ? ports.now() : undefined }, true), { windows: list } = await ports.read(), was = list.find(o => o.id === w.id) ?? w;
+    const done = await (on ? keep.away([w.id], list, ports.hiding() === 'minimize' ? 'minimize' : 'auto') : keep.back([w.id], list)).catch(error => { ports.failed('aside')(error); return []; });
+    ports.changed();
+    if (!on || done.length || was.parked || was.minimized || was.hidden) return true;
+    const b = windows.byId(id);
+    if (b) windows.edit(b, { stash: undefined }, true);
+    return false;
+  }
+  /** Put aside for later (B26): out of sight at once, whatever workspace is shown, with a row at the end of the sidebar. */
+  async function stash(row: Row): Promise<void> {
+    const w = row.window;
+    if (!w || !ports.keep().on() || row.stash) return;
+    const list = (await ports.read()).windows, focused = !!list.find(o => o.id === w.id)?.focused, next = list.find(o => o.id !== w.id && !o.parked && !o.minimized && !o.hidden && o.role !== 'dialog' && o.space !== 'elsewhere');
+    if (!await setAside(w, true)) { ports.say({ text: tr('stash.failed', { window: nameOf(row) }) }); return; }
+    // The keyboard goes to the one before it: nobody types into what cannot be seen.
+    if (focused && next) await ports.native.activate(next.id).catch(ports.failed('aside'));
+    ports.say({ text: tr('stash.toast', { window: nameOf(row) }), actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { await setAside(w, false); if (focused) await ports.native.activate(w.id).catch(ports.failed('aside')); await ports.refresh(); } }] });
+    await ports.refresh();
+  }
   /** Dragged into another container, or out of all of them (`null`): it belongs there from now on, before any rule (R3, B20). What tells it
    * from others stays here; only a window with a project, document or account of its own is one that other devices can know (Q9). */
   async function assign(row: Row, container: string | null): Promise<void> {
     const space = kept.now.workspace ? kept.now.definition ?? ws.find(ids(), kept.now.workspace) : undefined, box = space?.containers.find(c => c.id === container);
     if (!space || (container !== null && !box) || !row.window) return;
-    const windows = ports.windows(), w = row.window, b = windows.ensure(w), was = b.places[space.id], owner = space.containers.find(c => c.windows.some(o => o.id === b.id))?.id ?? null, what = b.qualifier?.text;
+    const windows = ports.windows(), w = row.window;
+    // Out of the stash as well.
+    if (row.stash) await setAside(w, false);
+    const b = windows.ensure(w), was = b.places[space.id], owner = space.containers.find(c => c.windows.some(o => o.id === b.id))?.id ?? null, what = b.qualifier?.text;
     // What tells it from others is found out now: its app may quit next.
     ports.look(0);
     windows.place(w, space.id, { container, by: 'hand', at: ports.now() });
@@ -137,10 +161,10 @@ export function spaces(ports: Ports) {
     if (done) ports.changed();
     ports.say({
       text: !box ? tr('assigned.none', { window: nameOf(row) }) : what ? tr('assigned.that', { what, app: row.name, name: box.name }) : tr('assigned.toast', { window: nameOf(row), name: box.name }),
-      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner)); if (done?.moved) await undo(); } }],
+      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner)); if (done?.moved) await undo(); if (row.stash) { await setAside(w, true); await ports.refresh(); } } }],
     });
     ports.draw();
   }
-  return { show, launch, all, restore, undo, edit, recall, assign, tellMoved };
+  return { show, launch, all, restore, undo, edit, recall, assign, stash, setAside, tellMoved };
 }
 export type Spaces = ReturnType<typeof spaces>;

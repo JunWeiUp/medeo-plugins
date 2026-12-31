@@ -1,6 +1,7 @@
 // The page of a sidebar. It draws what the worker sends and says what the user does; it keeps only what is under way in it: an open
 // menu, and a row that is being dragged.
 import { capabilities, channel } from '@one2x/medeo-plugin-sdk';
+import { STASH } from '../data/types.ts';
 import { SWIPE_AWAY } from '../defaults.ts';
 import { texts } from '../i18n.ts';
 import type { Deed, FromSide, GroupView, Place, RowView, SideView, SpaceView, ToAll, ToSide, Zone } from '../messages.ts';
@@ -15,9 +16,10 @@ const tell = (m: Said) => send({ from: 'side', n, ...m });
 let view: SideView | undefined, later: SideView | undefined, menu: { box: HTMLElement; row?: string } | undefined, over = false;
 
 // ---------------------------------------------------------------- drawing
-const count = (group: GroupView) => group.span ?? (group.kind === 'rest' || group.rows.length > 1 ? tr('side.count', { n: group.rows.length }) : '');
+const count = (group: GroupView) => group.span ?? (group.kind === 'rest' || group.kind === 'stash' || group.rows.length > 1 ? tr('side.count', { n: group.rows.length }) : '');
 function rowOf(row: RowView, group: GroupView): HTMLElement {
-  const tail = row.state === 'away' && row.place ? row.place : row.state ? tr(`state.${row.state}`) : '', e = el('div', { class: 'row', role: 'button', testid: 'row' });
+  // In the stash all of them are out of sight.
+  const tail = row.state === 'away' && row.stash ? '' : row.state === 'away' && row.place ? row.place : row.state ? tr(`state.${row.state}`) : '', e = el('div', { class: 'row', role: 'button', testid: 'row' });
   e.dataset.id = row.id; e.dataset.group = group.id;
   e.classList.toggle('current', !!row.current); e.classList.toggle('dim', !!row.state); e.classList.toggle('hit', !!row.hit);
   if (row.state) e.dataset.state = row.state;
@@ -125,7 +127,8 @@ function rowMenu(id: string, x: number, y: number): void {
   if (wanted(row)) return show(menuOf(row.name, row.get ? { id: 'get', text: tr('side.get'), run: () => tell({ type: 'get', id }) } : { id: 'open', text: tr('menu.open'), run: () => tell({ type: 'pick', id }) }), x, y, id);
   const deed = (d: Deed, text: string): Item[] => view!.deeds.includes(d) ? [{ id: d, text, off: !can(d, row), run: () => tell({ type: 'do', id, deed: d }) }] : [], back = (text: string): Item[] => [{ id: 'back', text, run: () => tell({ type: 'pick', id }) }];
   const parts = [...deed('close', tr('menu.close')), ...(row.state === 'minimized' ? back(tr('menu.restore')) : deed('minimize', tr('menu.minimize'))), ...(row.state === 'hidden' ? back(tr('menu.unhide')) : deed('hide', tr(`menu.hide.${view.system}`))), ...deed('quit', tr('menu.quit'))];
-  show(menuOf(row.name, ...parts, ...(parts.length ? ['-' as const] : []), { id: 'ignore', text: tr('menu.ignore'), run: () => tell({ type: 'ignore', id }) }), x, y, id);
+  const aside: Item[] = !view.aside ? [] : row.stash ? [{ id: 'unstash', text: tr('menu.unstash'), run: () => tell({ type: 'pick', id }) }] : [{ id: 'stash', text: tr('menu.stash'), off: !!row.stays, run: () => tell({ type: 'assign', id, container: STASH }) }];
+  show(menuOf(row.name, ...parts, ...(parts.length ? ['-' as const] : []), ...aside, { id: 'ignore', text: tr('menu.ignore'), run: () => tell({ type: 'ignore', id }) }), x, y, id);
 }
 /** What is not as usual, and why (figure 6 of the additions). */
 function chipOf(v: SideView): HTMLElement {
@@ -145,21 +148,33 @@ function about(from: HTMLElement): void {
 // ---------------------------------------------------------------- dragging: a row in its group, a group among the others, a row into another container
 interface Drag { el: HTMLElement; x: number; y: number; id?: string; group: string; on: boolean; to?: Place | { container: string | null }; ghost?: HTMLElement; pointer: number }
 let drag: Drag | undefined, dropped = 0;
+const rowIn = (id: string) => view?.groups.flatMap(g => g.rows).find(r => r.id === id);
 const parts = (selector: string) => [...list.querySelectorAll<HTMLElement>(selector)], line = el('div', { class: 'line' });
 function clean(): void { line.remove(); light(null); }
+/** Where a window can be put aside: the group of those that are, and as long as that is not in view a place at the bottom, over the list. It is
+ * there only while something is dragged (add. 10.1). */
+const shelf = el('div', { class: 'shelf', testid: 'shelf' }, el('span', { class: 't' }), el('span', { class: 'note' })), SHELF = 40;
+const seen = (e: HTMLElement | undefined) => { const a = list.getBoundingClientRect(), b = e?.getBoundingClientRect(); return !!b && b.top >= a.top && b.bottom <= a.bottom; }, stashHead = () => parts('.head.stash')[0];
+function shelve(on: boolean): void {
+  if (!on || !view?.aside || seen(stashHead())) { shelf.remove(); shelf.classList.remove('drop'); return; }
+  if (shelf.isConnected) return;
+  shelf.querySelector('.t')!.textContent = tr('group.stash'); shelf.querySelector('.note')!.textContent = tr('side.drop'); shelf.style.bottom = `${foot.offsetHeight}px`; card.append(shelf);
+}
 /** What is dragged can be put into this group: its head stands out and says so. */
 function light(group: string | null): void {
   for (const h of parts('.head.drop')) if (h.dataset.group !== group) { h.classList.remove('drop'); h.querySelector('.note')!.textContent = h.dataset.note ?? ''; }
-  const head = group === null ? undefined : parts('.head.use, .head.rest').find(h => h.dataset.group === group), note = head?.querySelector('.note');
+  shelf.classList.toggle('drop', group === STASH);
+  const head = group === null ? undefined : parts('.head.use, .head.rest, .head.stash').find(h => h.dataset.group === group), note = head?.querySelector('.note');
   if (head && !head.classList.contains('drop')) { head.dataset.note = note!.textContent!; note!.textContent = tr('side.drop'); head.classList.add('drop'); }
 }
 /** The group a window itself is dragged over now: Medeo says so, the page does not hear of it. */
 let under_: string | null = null, told = '', zoning: ReturnType<typeof setTimeout> | undefined;
 /** Where the groups are on screen now, so that a window can be dropped there. */
 function zones(): Zone[] {
-  if (view?.group !== 'use') return [];
-  const area = list.getBoundingClientRect(), heads = parts('.head');
-  return heads.flatMap((h, i) => { const top = Math.max(area.top, h.getBoundingClientRect().top), end = Math.min(area.bottom, heads[i + 1]?.getBoundingClientRect().top ?? area.bottom); return (h.classList.contains('use') || h.classList.contains('rest')) && end - top >= 12 ? [{ group: h.dataset.group!, top: Math.round(top), height: Math.round(end - top) }] : []; });
+  if (!view || view.mode !== 'list') return [];
+  const area = list.getBoundingClientRect(), heads = parts('.head'), below = view.aside && !seen(stashHead()), bottom = area.bottom - (below ? SHELF : 0), own = ['use', 'rest', 'stash'];
+  const all = heads.flatMap((h, i) => { const top = Math.max(area.top, h.getBoundingClientRect().top), end = Math.min(bottom, heads[i + 1]?.getBoundingClientRect().top ?? bottom); return own.some(k => h.classList.contains(k)) && end - top >= 12 ? [{ group: h.dataset.group!, top: Math.round(top), height: Math.round(end - top) }] : []; });
+  return below ? [...all, { group: STASH, top: Math.round(bottom), height: SHELF }] : all;
 }
 function zonesSoon(): void { clearTimeout(zoning); zoning = setTimeout(() => { const all = zones(), text = JSON.stringify(all); if (text !== told) { told = text; tell({ type: 'zones', zones: all }); } }, 120); }
 list.addEventListener('scroll', zonesSoon, { passive: true }); window.addEventListener('resize', zonesSoon);
@@ -167,7 +182,7 @@ list.addEventListener('scroll', zonesSoon, { passive: true }); window.addEventLi
 function offer(): void { if (view?.group === 'use' && !parts('.head.rest').length) { const e = el('div', { class: 'head rest offer' }, el('span', { class: 't' }, tr('group.rest')), el('span', { class: 'note' })), after = parts('.head.use').at(-1); e.dataset.group = 'rest'; if (after) (parts('.row').filter(r => r.dataset.group === after.dataset.group).at(-1) ?? after).after(e); } }
 function stop(): void {
   if (!drag) return;
-  clean(); for (const e of parts('.offer')) e.remove(); drag.el.classList.remove('dragged'); drag.ghost?.remove(); if (card.hasPointerCapture(drag.pointer)) card.releasePointerCapture(drag.pointer);
+  clean(); shelve(false); for (const e of parts('.offer')) e.remove(); drag.el.classList.remove('dragged'); drag.ghost?.remove(); if (card.hasPointerCapture(drag.pointer)) card.releasePointerCapture(drag.pointer);
   drag = undefined; card.classList.remove('dragging');
   if (later) { view = later; later = undefined; draw(); }
 }
@@ -182,7 +197,7 @@ document.addEventListener('pointermove', e => {
   if (!d.on) {
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 6) return;
     d.on = true; card.setPointerCapture(d.pointer); card.classList.add('dragging'); d.el.classList.add('dragged');
-    d.ghost = el('div', { class: 'ghost' }, d.el.querySelector('.t')!.textContent!); card.append(d.ghost); if (menu) shut(); if (d.id) offer();
+    d.ghost = el('div', { class: 'ghost' }, d.el.querySelector('.t')!.textContent!); card.append(d.ghost); if (menu) shut(); if (d.id) { offer(); if (d.group !== STASH && !rowIn(d.id)?.stays) shelve(true); }
   }
   const all = box(), area = list.getBoundingClientRect(), y = e.clientY, wide = d.ghost!.getBoundingClientRect().width;
   d.ghost!.style.left = `${Math.max(4, Math.min(e.clientX - all.left + 12, all.width - wide - 4))}px`; d.ghost!.style.top = `${y - all.top + 8}px`;
@@ -190,14 +205,16 @@ document.addEventListener('pointermove', e => {
   clean(); d.to = undefined;
   const put = (at: number) => { list.append(line); line.style.top = `${at - 1}px`; }, own = (e: HTMLElement) => e.dataset.group === d.group && !e.dataset.want;
   if (e.clientX < all.left - 20 || e.clientX > all.right + 60) return;
-  if (d.id) {
+  const under = (e: HTMLElement | undefined, to = e) => { const a = e?.getBoundingClientRect(), b = to?.getBoundingClientRect(); return !!a && !!b && y >= a.top && y <= b.bottom; };
+  if (d.id && d.group !== STASH && !rowIn(d.id)?.stays && view?.aside && (shelf.isConnected ? under(shelf) : under(stashHead(), parts(`.row[data-group=${STASH}]`).at(-1)))) { light(STASH); d.to = { container: STASH }; }
+  else if (d.id) {
     const rows = parts('.row').filter(own), first = rows[0].getBoundingClientRect(), last = rows.at(-1)!.getBoundingClientRect();
     if (y > first.top - 12 && y < last.bottom + 12) {
       const next = rows.find(r => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
       put(next ? next.offsetTop : rows.at(-1)!.offsetTop + rows.at(-1)!.offsetHeight);
       d.to = next ? { before: next.dataset.id } : { after: rows.at(-1)!.dataset.id };
     } else if (view?.group === 'use') {
-      const under = parts('.head, .row').filter(r => r.getBoundingClientRect().top <= y).at(-1), head = under && parts('.head.use, .head.rest').find(h => h.dataset.group === under.dataset.group);
+      const at = parts('.head, .row').filter(r => r.getBoundingClientRect().top <= y).at(-1), head = at && parts('.head.use, .head.rest').find(h => h.dataset.group === at.dataset.group);
       if (head && !own(head)) { light(head.dataset.group!); d.to = { container: head.classList.contains('rest') ? null : head.dataset.group! }; }
     }
   } else {
@@ -251,9 +268,9 @@ document.documentElement.addEventListener('pointerleave', () => { over = false; 
 channel.onMessage<ToSide | ToAll>(m => {
   if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); if (!drag?.on) redraw(); } return; }
   if (m?.to !== me) return;
-  if (m.type === 'over') { under_ = m.group; light(m.group); return; }
+  if (m.type === 'over') { under_ = m.group; shelve(m.group !== null); light(m.group); return; }
   if (m.type === 'draw') { if (drag?.on) later = m.view; else { view = m.view; redraw(); } }
-  else { if (m.type === 'in') { told = ''; zonesSoon(); } if (m.type === 'out') { under_ = null; stop(); if (menu) { menu.box.remove(); menu = undefined; } over = false; } requestAnimationFrame(() => card.classList.toggle('in', m.type === 'in')); }
+  else { if (m.type === 'in') { told = ''; zonesSoon(); } if (m.type === 'out') { under_ = null; shelve(false); stop(); if (menu) { menu.box.remove(); menu = undefined; } over = false; } requestAnimationFrame(() => card.classList.toggle('in', m.type === 'in')); }
 });
 t.onChange(() => void t.load().then(draw).catch(() => {}));
 void t.load().catch(() => {}).finally(() => tell({ type: 'hello' }));
