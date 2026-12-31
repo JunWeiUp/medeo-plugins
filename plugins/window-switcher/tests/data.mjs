@@ -1,6 +1,7 @@
 // What 0.3.0 really stored (tests/fixtures/0.3.0/make.mjs wrote it), and a storage to put it into.
 import { readFile } from 'node:fs/promises';
 import { store } from '../src/data/store.ts';
+import { bytes } from './rules.mjs';
 
 export const old = async name => JSON.parse(await readFile(new URL(`./fixtures/0.3.0/${name}.json`, import.meta.url), 'utf8'));
 const screen = (id, uuid, x, width, height, primary) => ({ id, uuid, name: uuid, primary, scale: 2, frame: { x, y: 0, width, height }, visible_frame: { x, y: 40, width, height: height - 40 } });
@@ -12,7 +13,7 @@ export function memory(values = {}) {
   const map = new Map(Object.entries(structuredClone(values))), it = { map, writes: 0, failAt: Infinity, keys: [] };
   it.disk = {
     get: async key => structuredClone(map.get(key) ?? null), remove: async key => { map.delete(key); },
-    set: async (key, value) => { if (++it.writes >= it.failAt) throw new Error('storage_failed'); it.keys.push(key); map.set(key, structuredClone(value)); },
+    set: async (key, value) => { if (++it.writes >= it.failAt) throw new Error('storage_failed'); if (bytes({ key, value }) > 64 * 1024) throw new Error('request_too_large'); it.keys.push(key); map.set(key, structuredClone(value)); },
   };
   it.store = () => store(it.disk);
   it.migrate = (more = {}, records = []) => it.store().migrate(context(more), DEVICE, async () => records);

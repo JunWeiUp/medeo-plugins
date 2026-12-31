@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { ASKING, MOST, match, prune, recognizer } from '../src/data/bindings.ts';
 import { book } from '../src/data/catalog.ts';
 import { digest } from '../src/text.ts';
+import { memory } from './data.mjs';
+import { bytes } from './rules.mjs';
 
 const known = book();
 const binding = (id, title, more = {}) => ({ id, app: 'chrome', title, osWindow: `old-${id}`, seen: 1000, places: {}, tells: title ? 't' : '', ...more });
@@ -87,6 +89,16 @@ function desk(start = []) {
 }
 const id = (w, o) => w.recog.of(o.id)?.id;
 
+test('four hundred windows, each of them in many workspaces: Medeo takes them all the same, and what the user has put somewhere is kept first', async () => {
+  const F = { x: 1234, y: 567, width: 1289, height: 1024 }, spaces = Array.from({ length: 20 }, (_, n) => `space${n}`), hand = n => n % 4 === 0;
+  // The ones put somewhere by hand are those seen longest ago.
+  const all = Array.from({ length: MOST }, (_, n) => binding(`b${n.toString(36)}xyz`, `会议纪要：产品评审与发布计划 ${n}`, { seen: hand(n) ? n : 10_000 + n, before: F, at: F, places: Object.fromEntries(spaces.map(s => [s, { container: 'c1abcdef', by: hand(n) ? 'hand' : 'rule', at: 1_800_000_000_000, area: [0, 50, 100, 50] }])) }));
+  const m = memory({ 'wm.state': { format: 1, imported: { at: 1, containers: 0, workspaces: 0, skipped: { containers: 0, parts: [] }, ids: [] } } }), s = m.store(); await s.load(); await s.saveBindings(all);
+  const back = (await m.store().load()).bindings, sum = [...m.map.values()].reduce((sum, v) => sum + bytes(v), 0); assert.ok(sum < 512 * 1024, `${sum} bytes`);
+  assert.deepEqual([back.filter(b => b.places.space0.by === 'hand').length, back.length > 150], [100, true]); const writes = m.writes; await s.saveBindings(all); assert.equal(m.writes, writes, 'nothing has changed, nothing is written');
+  // More than there is room for: a window somebody has put somewhere is not forgotten for one that was only just seen.
+  const kept = prune([...all, ...Array.from({ length: 50 }, (_, n) => binding(`n${n}`, 'x', { seen: 20_000 + n }))], 20_000); assert.deepEqual([kept.length, kept.filter(b => b.places.space0?.by === 'hand').length, kept[0].id], [MOST, 100, 'n49']);
+});
 test('a window that is there gets a binding at once, one that comes gets it once it has its title', async () => {
   const w = desk(), docs = w.open('Chrome', 'Docs');
   await w.look(); await w.wait(1500);

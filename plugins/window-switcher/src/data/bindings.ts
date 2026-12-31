@@ -67,7 +67,11 @@ export function match(bindings: readonly WindowBinding[], faces: readonly Face[]
   }
   return found;
 }
-export const prune = (all: readonly WindowBinding[], now: number): WindowBinding[] => all.filter(b => b.seen > now - DAYS).sort((a, b) => b.seen - a.seen).slice(0, MOST);
+const latest = (a: WindowBinding, b: WindowBinding) => b.seen - a.seen, byUser = (b: WindowBinding) => Number(b.stash !== undefined || Object.values(b.places).some(p => p.by !== 'rule'));
+/** What stays where there is no room for all of them: what the user has put somewhere, or aside, before what the rules did, and the one seen last before
+ * the others. */
+export const dearest = (a: WindowBinding, b: WindowBinding) => byUser(b) - byUser(a) || latest(a, b);
+export const prune = (all: readonly WindowBinding[], now: number): WindowBinding[] => all.filter(b => b.seen > now - DAYS).sort(dearest).slice(0, MOST).sort(latest);
 
 // ---------------------------------------------------------------- over time
 export interface Ports {

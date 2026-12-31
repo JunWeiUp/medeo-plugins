@@ -4,6 +4,7 @@
 // The keys of 0.3.0 stay as they are. A computer has been brought over once `wm.state` is there; until then it is done again from the start.
 import type { ManagedScreen } from '@one2x/medeo-plugin-sdk';
 import { digest, isObject, same } from '../text.ts';
+import { dearest } from './bindings.ts';
 import type { Catalog } from './catalog.ts';
 import * as displays from './displays.ts';
 import * as legacy from './legacy.ts';
@@ -13,6 +14,8 @@ import type { Device, Displays, Files, Here, Now, Shared, State, System, WindowB
 
 export interface Disk { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown>; remove(key: string): Promise<unknown> }
 export const PARTS = 8;
+/** Medeo takes 64 KB at once, with the key and all, and refuses more. */
+const ROOM = 60 * 1024, size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 /** Always the same one, so that a change writes only that. */
 export const partOf = (id: string, parts = PARTS): number => parseInt(digest(id).slice(-3), 36) % parts;
 const WORKSPACE = (id: string) => `wm.workspace.${id}`, WINDOWS = (part: number) => `wm.windows.${part}`;
@@ -26,6 +29,14 @@ export function store(disk: Disk) {
   let written: Shared = EMPTY, index: string[] = [], bindings: WindowBinding[] = [];
   const save = async (key: string, value: unknown) => { if (locked) throw Error('storage_failed'); await disk.set(key, value); };
   const parts = (all: WindowBinding[], part: number) => all.filter(b => partOf(b.id) === part);
+  /** As many of them as can be written. In ten workspaces each, fifty are too many. */
+  function fitting(part: WindowBinding[]): WindowBinding[] {
+    if (size(part) <= ROOM) return part;
+    const keep = new Set<WindowBinding>();
+    let left = ROOM;
+    for (const b of [...part].sort(dearest)) { left -= size(b) + 1; if (left < 0) break; keep.add(b); }
+    return part.filter(b => keep.has(b));
+  }
 
   async function load(): Promise<Kept> {
     const state = await disk.get('wm.state') ?? undefined;
@@ -55,7 +66,7 @@ export function store(disk: Disk) {
     written = { ...written, workspaces: next.workspaces };
   }
   async function saveBindings(next: WindowBinding[]): Promise<void> {
-    for (let n = 0; n < PARTS; n++) if (!same(parts(next, n), parts(bindings, n))) { await save(WINDOWS(n), parts(next, n)); bindings = [...bindings.filter(b => partOf(b.id) !== n), ...parts(next, n)]; }
+    for (let n = 0; n < PARTS; n++) if (!same(parts(next, n), parts(bindings, n))) { await save(WINDOWS(n), fitting(parts(next, n))); bindings = [...bindings.filter(b => partOf(b.id) !== n), ...parts(next, n)]; }
   }
   const saveDevice = (device: Device, all: Displays) => save('wm.device', { format: 1, device, ...all });
 
