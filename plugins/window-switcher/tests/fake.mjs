@@ -16,7 +16,7 @@ export function fakeMedeo(options = {}) {
     system: 'mac', state: 'ready', windows: DESK(), bare: [], badges: {}, screens: [SCREEN('1')], pointer: { x: 700, y: 500, modifiers: [], idle_ms: 60_000 }, revision: 1, running: [], locale: 'zh-CN', catalogs: {}, name: '办公室的 Mac', table: undefined, keepsRunning: true, trusted: true,
     able: { arrange: true, apps: true, keys: true, act: true, input: true, launch: true, catalog: true, keepRunning: true }, account: undefined,
     /** What goes wrong: a method, or a method and a window or an app, by its error. `asks`: windows whose app wants to save first. */
-    fail: {}, asks: new Set(), smallest: 0, /** How long it takes until a window of ours is open, time after time. */ opening: {},
+    fail: {}, asks: new Set(), smallest: 0, /** How long it takes until a window of ours is open, time after time; and until it is known where the pointer is. */ opening: {}, pointerMs: 0,
     /** Apps by name: what is installed (all that have an id here, unless it says so), the titles of the windows each opens, and how many
      * milliseconds until the first of them is there; `none`: it opens none by itself. `forward`: it comes forward even when it is told not to. */
     installed: undefined, opens: {}, takes: {}, forward: new Set(), launchMs: 5,
@@ -73,7 +73,7 @@ export function fakeMedeo(options = {}) {
     'window_management.status': settle(() => ({ authorization: m.trusted ? 'granted' : 'denied' })), 'window_management.request': settle(() => { m.requested = (m.requested ?? 0) + 1; return { authorization: m.trusted ? 'granted' : 'denied' }; }),
     'window_management.list': async () => { if (m.slow) await pause(m.slow); return { state: m.trusted ? m.state : 'denied', revision: m.revision, windows: m.trusted && m.state === 'ready' ? structuredClone(m.windows) : [], next: null }; },
     'window_management.apps': () => ({ state: m.state, revision: m.revision, apps: apps(), next: null }),
-    'window_management.screens': settle(() => structuredClone(m.screens)), 'window_management.pointer': settle(() => ({ ...m.pointer, ...(m.touched ? { idle_ms: Date.now() - m.touched } : {}) })),
+    'window_management.screens': settle(() => structuredClone(m.screens)), 'window_management.pointer': settle(async () => { if (m.pointerMs) await pause(m.pointerMs); wrong('pointer'); return { ...m.pointer, ...(m.touched ? { idle_ms: Date.now() - m.touched } : {}) }; }),
     'window_management.icons': settle(({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, m.icon ? m.icon(id) : 'aWNvbg=='])) })),
     'window_management.activate': settle(async ({ id, application_id }) => {
       if (m.switchMs) await pause(m.switchMs);

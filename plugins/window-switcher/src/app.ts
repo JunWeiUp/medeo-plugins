@@ -14,7 +14,7 @@ import { usage as usageOf } from './data/snapshot.ts';
 import { STASH, type Device, type Here, type Now, type SideSettings, type System, type Workspace } from './data/types.ts';
 import { itemsOf, openerOf } from './data/targets.ts';
 import * as ws from './data/workspaces.ts';
-import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, TOAST_ACTION_MS, WITHOUT_FN } from './defaults.ts';
+import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLD_NUMBERS_MS, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, TOAST_ACTION_MS, WITHOUT_FN } from './defaults.ts';
 import { INSTALLED, desk as deskOf } from './desk.ts';
 import { chordName, holdName } from './data/chords.ts';
 import { choosing as choosingOf } from './choosing.ts';
@@ -126,8 +126,14 @@ export function run(context: PluginContext) {
     const off = ({ frame: f }: ManagedScreen) => Math.max(f.x - p.x, p.x - f.x - f.width + 1, 0) + Math.max(f.y - p.y, p.y - f.y - f.height + 1, 0);
     return screens.length ? screens.reduce((best, s) => off(s) < off(best) ? s : best) : undefined;
   }
-  /** The display of the window in use: whose numbers ⌥ means, where two sidebars differ (add. 1.4). */
-  const displayInUse = (): string | undefined => keyOfScreen(NUMBERS_ON_DISPLAY_IN_USE ? inUse()?.display_id : undefined) ?? displays.keysOf(desk.now().screens).find(k => k.screen.primary)?.key ?? displays.keysOf(desk.now().screens)[0]?.key;
+  /** The display of the window in use. */
+  const displayInUse = (): string | undefined => keyOfScreen(inUse()?.display_id) ?? displays.keysOf(desk.now().screens).find(k => k.screen.primary)?.key ?? displays.keysOf(desk.now().screens)[0]?.key;
+  /** Whose numbers ⌥ means, where two sidebars differ. Nobody who types waits long for the pointer: when Medeo does not say where it is, it is the
+   * display of the window in use. */
+  async function displayOfNumbers(): Promise<string | undefined> {
+    const at = NUMBERS_ON === 'pointer' ? await Promise.race([pointed().catch(error => { warn('pointer')(error); return undefined; }), pause(HOLD_NUMBERS_MS).then(() => undefined)]) : undefined;
+    return keyOfScreen(at?.id) ?? displayInUse();
+  }
 
   // -------------------------------------------------------------- what of a workspace is not open
   const wantsOf = (space: Workspace): Want[] => wants(space, { windows: desk.now().windows, placed: assigned(desk.now().windows, space), bindings: windows.all(), of: id => windows.of(id), book: books(), forKind: kind => installed.forKind(kind), ignored: (app, title) => isIgnored(app, title, kept.shared.apps, kept.shared.ignore) });
@@ -281,7 +287,7 @@ export function run(context: PluginContext) {
   }
 
   // -------------------------------------------------------------- the keys
-  const numbered = numbersOfKeys({ display: displayInUse, numbers: display => numbersOf(groupsOn(display, displays.keysOf(desk.now().screens).find(k => k.key === display)?.screen.id ?? '').groups), side: { isOpen: d => side.isOpen(d), slide: (d, why) => side.slide(d, why), release: d => side.release(d) }, go: id => { const row = rowBy(id), want = row ? undefined : wantBy(id); if (row) void goTo(row, 'number').catch(warn('number')); else if (want) void openWant(want).catch(warn('open')); }, draw: () => side.update(), after, failed: warn('numbers') });
+  const numbered = numbersOfKeys({ display: displayOfNumbers, numbers: display => numbersOf(groupsOn(display, displays.keysOf(desk.now().screens).find(k => k.key === display)?.screen.id ?? '').groups), side: { isOpen: d => side.isOpen(d), slide: (d, why) => side.slide(d, why), release: d => side.release(d) }, go: id => { const row = rowBy(id), want = row ? undefined : wantBy(id); if (row) void goTo(row, 'number').catch(warn('number')); else if (want) void openWant(want).catch(warn('open')); }, draw: () => side.update(), after, failed: warn('numbers') });
   const paused = (): string[] => { const apps = new Set(kept.shared.apps.filter(a => a.pauseKeys).map(a => a.id)); return apps.size ? [...new Set([...desk.now().windows.filter(w => apps.has(books().ofWindow(w))).map(w => w.application_id), ...desk.now().apps.filter(a => apps.has(books().of({ name: a.application, ids: [a.application_id] }))).map(a => a.application_id)])].sort() : []; };
   const keys = keyboardOf({
     native, panel: { kind: () => panel.kind(), close: () => panel.close(), start: (kind, how) => panel.start(kind, how), key: (key, how) => panel.key(key, how), held: key => panel.held(key), up: key => panel.up(key), end: by => panel.end(by) }, numbers: numbered, after, now, failed: warn('keys'),

@@ -22,8 +22,9 @@ export const NO_FN_MS = 3000;
 export const CONTEXTS_MS = 30_000, CONTEXTS_QUIT_MS = 5000;
 /** After typing in the panel of ⌘Tab, letting ⌘ go leaves the list open; Return switches (the user, 2026-12-30). */
 export const STAYS_AFTER_TYPING = true;
-/** The numbers of ⌥ count on the display of the window in use (add. 1.4). */
-export const NUMBERS_ON_DISPLAY_IN_USE = true;
+/** Holding ⌥ brings the sidebar out, with its numbers, on the display the pointer is on (the user, 2026-12-31; add. 1.4 says on that of the
+ * window in use). */
+export const NUMBERS_ON: 'pointer' | 'window' = 'pointer';
 /** With the keyboard taken by a password field the sidebar can still be clicked (add. 6.1; B31 would switch all of it off). */
 export const SIDEBAR_WORKS_WHILE_PAUSED = true;
 /** Two fingers to the left put the sidebar away: it hangs at the left edge (add. 2.1; B5 says to the right). */

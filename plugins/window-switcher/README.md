@@ -63,7 +63,7 @@ One row per window. What is unusual about one is said in words at its end: minim
 
 ![Numbers while ⌥ is held](media/en/numbers.png)
 
-Hold ⌥ and every row shows its number: 1 to 9 and 0 for the first group, tens, twenties and so on for the next ones. Type it, then let go. Typed fast enough the sidebar does not even slide out. Where two displays are grouped differently, the numbers are those of the display with the window you are in.
+Hold ⌥ and every row shows its number: 1 to 9 and 0 for the first group, tens, twenties and so on for the next ones. Type it, then let go. Typed fast enough the sidebar does not even slide out. The sidebar comes out on the display your pointer is on; where two displays are grouped differently, the numbers are those of that one.
 
 ## Workspaces
 

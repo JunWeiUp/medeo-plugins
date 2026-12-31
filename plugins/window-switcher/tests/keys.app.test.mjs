@@ -34,11 +34,23 @@ test('while ⌥ is held a number stays with its window, also when another one cl
   t.fromSide({ type: 'move', id: 'b3', before: 'b2' }); await until(() => t.row('b3').number === '10', 'the new number'); assert.deepEqual(numbers(t).slice(2), [['b3', '10'], ['b2', '11']]);
   t.medeo.keys.start('numbers', '1'); t.medeo.keys.key('1'); t.medeo.keys.end(); await until(() => front(t) === 'b2', 'the window');
 }));
-test('the numbers are those of the display with the window in use, and a sidebar that is pinned shows them at once (add. 1.4)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)], windows: THREE().map(w => w.id.startsWith('b') ? { ...w, display_id: '2' } : w), ...here({ sides: { u1: { group: 'app', range: 'display', pinned: true }, u2: { group: 'app', range: 'display', pinned: true } } }) }, async t => {
+test('the numbers are those of the display the pointer is on, and a sidebar that is pinned shows them at once (the user, 2026-12-31)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)], windows: THREE().map(w => w.id.startsWith('b') ? { ...w, display_id: '2' } : w), ...here({ sides: { u1: { group: 'app', range: 'display', pinned: true }, u2: { group: 'app', range: 'display', pinned: true } } }) }, async t => {
   assert.equal(t.medeo.watch.holds.find(h => h.id === 'numbers').alone_ms, 0); await until(() => t.shows('side-1') && t.shows('side-2'), 'both sidebars');
   t.medeo.keys.alone('numbers', true); await until(() => t.row('a1').number === '1', 'the numbers'); assert.ok(t.rows(2).every(r => !r.number)); t.medeo.keys.alone('numbers', false); await until(() => !t.row('a1').number, 'them to go'); assert.ok(t.shows('side-1'));
-  t.medeo.front('b2'); await sleep(50); t.medeo.keys.start('numbers', '3'); t.medeo.keys.end(); await until(() => front(t) === 'b3', 'the third of the other display');
+  assert.equal(front(t), 'a1'); t.medeo.pointer = { ...t.medeo.pointer, x: 1800 };
+  t.medeo.keys.alone('numbers', true); await until(() => t.row('b1', 2).number === '1', 'those of the other one'); assert.ok(t.rows(1).every(r => !r.number), 'the window in use is on this one'); t.medeo.keys.alone('numbers', false);
+  await until(() => !t.row('b1', 2).number, 'them to go'); t.medeo.keys.start('numbers', '3'); t.medeo.keys.end(); await until(() => front(t) === 'b3', 'the third of the other display');
 }));
+test('holding ⌥ brings the sidebar out on the display the pointer is on, wherever the window in use is (the user, 2026-12-31)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)], windows: THREE() }, async t => {
+  t.medeo.pointer = { ...t.medeo.pointer, x: 1800 }; t.medeo.keys.alone('numbers', true); await until(() => t.shows('side-2'), 'the sidebar'); assert.ok(!t.shows('side-1')); await until(() => t.row('a1', 2).number === '1', 'its numbers');
+  t.medeo.keys.alone('numbers', false); await until(() => !t.shows('side-2'), 'it to go'); t.medeo.pointer = { ...t.medeo.pointer, x: 700 };
+  t.medeo.keys.alone('numbers', true); await until(() => t.shows('side-1'), 'the sidebar here'); assert.ok(!t.shows('side-2')); t.medeo.keys.alone('numbers', false); await until(() => !t.shows('side-1'), 'it to go');
+  t.medeo.keys.alone('numbers', true); t.medeo.keys.alone('numbers', false); await sleep(500); assert.ok(!t.shows('side-1') && !t.shows('side-2'), 'only touched: nothing comes');
+}));
+test('Medeo does not say where the pointer is, or not in time: the numbers are those of the display with the window in use, and nobody waits', async () => {
+  const two = { screens: [SCREEN('1'), SCREEN('2', 1500)], windows: THREE().map(w => ({ ...w, focused: w.id === 'b2', ...(w.id.startsWith('b') ? { display_id: '2' } : {}) })), ...here({ sides: { u1: { group: 'app', range: 'display', pinned: false }, u2: { group: 'app', range: 'display', pinned: false } } }) };
+  for (const more of [{ fail: { pointer: 'failed' } }, { pointerMs: 3000 }]) await plugin({ ...two, ...more }, async t => { await until(() => t.medeo.watch, 'the keys'); assert.equal(front(t), 'b2'); t.medeo.keys.start('numbers', '3'); t.medeo.keys.end(); const from = performance.now(); await until(() => front(t) === 'b3', 'the third of that display'); assert.ok(performance.now() - from < 1500); });
+});
 
 test('which keys: ⌘Tab and ⌘` over the system, others once it was given back, none while Contexts has them (B17, SM4, R11)', async () => {
   const chords = t => Object.fromEntries(t.medeo.watch.chords.map(({ id, ...c }) => [id, c]));
