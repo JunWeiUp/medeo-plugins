@@ -55,7 +55,7 @@ function draw(): void {
   list.setAttribute('aria-label', v.field ? tr('find.label') : title);
   foot.replaceChildren(...footer(v).filter(f => !!f));
   mark();
-  if (v.field && v.here && document.activeElement !== field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+  take();
 }
 let composing = false, said = '';
 const typed = () => { said = field.value; tell({ type: 'query', text: field.value }); };
@@ -74,13 +74,16 @@ list.addEventListener('mousedown', e => e.preventDefault()); // the field keeps 
 list.addEventListener('click', e => { const row = (e.target as HTMLElement).closest<HTMLElement>('.row'); if (row) tell({ type: 'pick', id: row.dataset.id! }); });
 // The window is larger than its card: what is beside it is not the panel.
 document.addEventListener('mousedown', e => { if (!card.contains(e.target as Node)) tell({ type: 'cancel' }); });
+// What is not to be seen cannot have the keyboard: the card is shown before its field asks for it.
+const take = () => { if (view?.field && view.here && document.activeElement !== field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } };
+window.addEventListener('focus', take);
 window.addEventListener('blur', () => { if (view?.field && view.here) tell({ type: 'blur' }); });
 document.addEventListener('contextmenu', e => e.preventDefault());
 
 channel.onMessage<ToPanel | ToAll>(m => {
   if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); draw(); } return; }
   if (m?.to !== me) return;
-  if (m.type === 'draw') { if (view?.n !== m.view.n) { said = ''; composing = false; field.value = ''; } view = m.view; draw(); card.classList.add('in'); }
+  if (m.type === 'draw') { if (view?.n !== m.view.n) { said = ''; composing = false; field.value = ''; } view = m.view; card.classList.add('in'); draw(); }
   else if (m.type === 'at') { if (view?.n === m.n) { const { holding: _, ...rest } = view; view = { ...rest, at: m.at, ...(m.holding ? { holding: m.holding } : {}) }; mark(); } }
   else { view = undefined; card.classList.remove('in'); list.replaceChildren(); field.value = ''; }
 });
