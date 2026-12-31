@@ -21,7 +21,7 @@ interface Side {
   put: boolean;
   /** The page has loaded; the pointer is on it. */
   there: boolean; over: boolean;
-  drawn?: string; stop(): void;
+  drawn?: string; /** Where its window was put last. */ placed?: string; stop(): void;
   /** Where its groups are, for windows that are dragged onto them. */
   zones: Zone[];
 }
@@ -43,7 +43,8 @@ export interface Ports {
   /** One went away by itself or was put away. */
   closed?(display: string): void;
 }
-export const boundsOf = ({ visible_frame: v }: ManagedScreen): WindowFrame => ({ x: Math.round(v.x), y: Math.round(v.y), width: Math.min(WIDTH + SHADOW, Math.round(v.width)), height: Math.round(v.height) });
+/** `room` for the shadow at its right, where no click gets through. A pinned one has other windows right beside it, and no shadow. */
+export const boundsOf = ({ visible_frame: v }: ManagedScreen, room = SHADOW): WindowFrame => ({ x: Math.round(v.x), y: Math.round(v.y), width: Math.min(WIDTH + room, Math.round(v.width)), height: Math.round(v.height) });
 /** The pointer is on the card, or in the gap at the very edge. */
 const covers = ({ visible_frame: v }: ManagedScreen, p: { x: number; y: number }) => p.x >= v.x - 2 && p.x < v.x + WIDTH && p.y >= v.y - 60 && p.y <= v.y + v.height + 60;
 
@@ -66,14 +67,17 @@ export function sidebars(ports: Ports) {
     if (text !== s.drawn) { s.drawn = text; ports.post({ to: id(s), type: 'draw', view }); }
     return true;
   }
+  const put = (s: Side): Promise<unknown> => { const bounds = boundsOf(s.screen, s.why === 'pinned' ? 0 : SHADOW); s.placed = JSON.stringify(bounds); return ports.open(id(s), `ui/${id(s)}.html`, bounds); };
+  /** Its window, if it is there, where it belongs now. */
+  const fit = (s: Side): void => { if (s.open && s.placed !== JSON.stringify(boundsOf(s.screen, s.why === 'pinned' ? 0 : SHADOW))) void put(s).catch(failed); };
   async function open(s: Side, why: Why): Promise<void> {
     s.stop(); s.put = false;
-    if (s.open) { if (s.why !== 'pinned') s.why = why; draw(s); return; }
+    if (s.open) { if (s.why !== 'pinned') s.why = why; draw(s); fit(s); return; }
     s.why = why;
     // A page that is there draws it while it is still hidden; a new one asks with `hello`.
     if (!draw(s)) return;
     s.open = true; watch();
-    try { await ports.open(id(s), `ui/${id(s)}.html`, boundsOf(s.screen)); } catch (error) { s.open = false; watch(); return failed(error); }
+    try { await put(s); } catch (error) { s.open = false; watch(); return failed(error); }
     if (!s.open) { void ports.hide(id(s)).catch(failed); return; }
     if (s.there) ports.post({ to: id(s), type: 'in' });
     if (why === 'first' || why === 'asked') s.stop = ports.after(FIRST_MS, () => { s.why = 'edge'; void check(s); });
@@ -99,8 +103,8 @@ export function sidebars(ports: Ports) {
   /** Pinned ones are there, everything else as it was. */
   function settle(): void {
     for (const s of all.values()) {
-      if (on && stays(s)) { if (!s.open) void open(s, 'pinned').catch(failed); else { s.stop(); s.why = 'pinned'; draw(s); } }
-      else if (s.open && (!on || s.why === 'pinned')) { if (on && s.over) { s.why = 'edge'; draw(s); s.stop = ports.after(CHECK_MS, () => void check(s)); } else close(s); }
+      if (on && stays(s)) { if (!s.open) void open(s, 'pinned').catch(failed); else { s.stop(); s.why = 'pinned'; draw(s); fit(s); } }
+      else if (s.open && (!on || s.why === 'pinned')) { if (on && s.over) { s.why = 'edge'; draw(s); fit(s); s.stop = ports.after(CHECK_MS, () => void check(s)); } else close(s); }
       else if (s.open && !draw(s)) close(s);
     }
     watch();
@@ -116,7 +120,7 @@ export function sidebars(ports: Ports) {
       for (const [key, s] of all) if (!there.has(key)) { close(s); all.delete(key); }
       for (const { key, screen } of now) {
         const s = all.get(key);
-        if (s) { const moved = JSON.stringify(boundsOf(s.screen)) !== JSON.stringify(boundsOf(screen)); s.screen = screen; if (s.open && moved) void ports.open(id(s), `ui/${id(s)}.html`, boundsOf(screen)).catch(failed); continue; }
+        if (s) { s.screen = screen; fit(s); continue; }
         const used = new Set([...all.values()].map(o => o.n)), n = Array.from({ length: MOST }, (_, i) => i + 1).find(n => !used.has(n));
         if (n) all.set(key, { n, key, screen, open: false, put: false, there: false, over: false, zones: [], stop: () => {} });
       }
@@ -128,7 +132,7 @@ export function sidebars(ports: Ports) {
       const s = at(display) ?? [...all.values()].find(o => o.screen.id === display);
       if (!on || !s || (why === 'edge' && s.open)) return;
       await open(s, stays(s) && !s.put ? 'pinned' : why);
-      if (ports.settings(s.key).pinned && s.open) { s.why = 'pinned'; s.stop(); }
+      if (ports.settings(s.key).pinned && s.open) { s.why = 'pinned'; s.stop(); fit(s); }
     },
     /** The number key was let go, or a row was chosen: goes unless it is pinned or the pointer is on it. */
     release(display: string): void { const s = at(display); if (s?.why === 'keys') { if (s.over) { s.why = 'edge'; void check(s); } else close(s); } },
@@ -151,6 +155,9 @@ export function sidebars(ports: Ports) {
       const s = [...all.values()].find(o => o.n === n);
       if (!s) return;
       if (what === 'hello') { s.there = true; s.drawn = undefined; if (s.open && draw(s)) ports.post({ to: id(s), type: 'in' }); return; }
+      // On its way out: `stop` is what hides its window now. Were it called off here, the window would stay where it is, see-through,
+      // and take every click.
+      if (!s.open) return;
       s.over = what === 'enter'; s.stop();
       if (what === 'enter') { if (s.why === 'first' || s.why === 'asked') s.why = 'edge'; } else if (s.open && s.why !== 'pinned' && s.why !== 'keys') s.stop = ports.after(AWAY_MS, () => void check(s));
     },

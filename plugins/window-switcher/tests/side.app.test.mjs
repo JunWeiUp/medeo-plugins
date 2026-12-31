@@ -13,6 +13,18 @@ test('at the left edge it slides out from top to bottom, over the windows and wi
   await until(() => !t.shows('side-1'), 'the sidebar to go');
   assert.deepEqual([t.last('side-1', 'out').type, t.activated(), t.medeo.windows[0].id], ['out', [], 'vs1'], 'nothing was switched');
 }));
+test('the pointer that crosses it on its way out does not keep its window: see-through, it would take every click there (the user, 2026-12-31)', async () => {
+  for (const late of ['enter', 'leave']) await plugin({}, async t => {
+    await t.slide(); t.fromSide({ type: 'pick', id: 'ch2' }); await until(() => t.last('side-1', 'out'), 'the sidebar to slide out');
+    assert.ok(t.shows('side-1'), 'it still slides'); t.fromSide({ type: late });
+    await until(() => !t.shows('side-1'), `its window to go, after ${late}`);
+    await sleep(50); await t.slide(); assert.ok(t.rows().length, 'and it comes again');
+  });
+});
+test('pinned it takes no more room than it shows: what is beside it can be clicked right at its edge', () => plugin({ storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'letters'], sides: { u1: { group: 'app', range: 'all', pinned: true } } } } }, async t => {
+  const wide = () => t.medeo.opened.get('side-1')?.bounds.width; await until(() => t.shows('side-1') && t.side(), 'the sidebar'); assert.equal(wide(), 280);
+  t.fromSide({ type: 'enter' }); t.fromSide({ type: 'pin', on: false }); await until(() => wide() === 304, 'room for its shadow, over the windows'); t.fromSide({ type: 'pin', on: true }); await until(() => wide() === 280, 'none again');
+}));
 test('gone before it came: it finds out by itself that the pointer is not there', () => plugin({}, async t => {
   t.medeo.pointer = { ...t.medeo.pointer, x: 900 }; t.medeo.edge();
   await until(() => t.shows('side-1'), 'the sidebar'); await until(() => !t.shows('side-1'), 'the sidebar to go');
