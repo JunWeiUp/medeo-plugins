@@ -41,8 +41,9 @@ export interface Ports {
 }
 export function settings(ports: Ports) {
   const { kept, tr } = ports, windows = () => ports.system() === 'windows', read = (keys: string) => chordName(keys, windows(), tr('key.space'));
-  const whoHas = (r: Refused): string => r.error === 'shortcut_conflict' && r.by ? r.by : tr(r.error === 'not_supported' ? 'by.not_supported' : `by.${SYSTEM_USES.includes(r.by ?? '') ? r.by : 'other'}`);
+  const whoHas = (r: Refused): string => r.error === 'shortcut_conflict' ? r.by ?? tr('by.program') : tr(r.error === 'not_supported' ? 'by.not_supported' : `by.${SYSTEM_USES.includes(r.by ?? '') ? r.by : 'other'}`);
   const refused = (id: string) => { const r = ports.keys.refused().find(r => r.id === id); return r ? { by: whoHas(r) } : {}; };
+  const no = (what: 'find' | 'numbers', id: string) => { const { by } = refused(id); return by ? { [what]: by } : {}; };
   const places = () => ws.active(kept.shared.workspaces).flatMap(w => [{ workspace: w.id, container: null, name: w.name }, ...w.containers.map(c => ({ workspace: w.id, container: c.id, name: c.name }))]);
 
   // ---------------------------------------------------------------- who uses these keys already
@@ -87,6 +88,7 @@ export function settings(ports: Ports) {
           return { id, keys: read(other ? all.findElse : now[id]), ...(here.keys[id] && (id === 'find' || here.takeover) ? { changed: true as const } : {}), ...(other ? { instead: read(all.find), ...(ports.keys.lost()!.by === 'input_source' ? {} : { instead_by: whoHas(ports.keys.lost()!) }) } : {}), ...refused(id) };
         }),
         find: holding(here, system, 'find'), numbers: holding(here, system, 'numbers'), workspaces: holding(here, system, 'workspaces'), holds: { find: FIND_CHOICES[system], numbers: NUMBER_CHOICES[system], workspaces: SPACE_CHOICES[system] },
+        no: { ...no('find', 'hold'), ...no('numbers', 'numbers') },
         switchers: here.switchers.map(s => ({ id: s.id, name: s.name, workspace: s.workspace, container: s.container, only: spots.find(p => p.workspace === s.workspace && p.container === s.container)?.name ?? '', keys: read(s.keys), ...refused(`custom-${s.id}`) })),
         places: spots, name: nameFree(), ...(spots.length && !ours(SWITCHER_KEYS, '') ? { suggest: { keys: SWITCHER_KEYS, name: read(SWITCHER_KEYS) } } : {}), others: ports.keys.others(),
       } } : {}),

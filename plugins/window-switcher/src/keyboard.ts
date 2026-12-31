@@ -6,7 +6,7 @@ import type { Here, HoldKey, System, Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
 import { HOLDS, HOLD_NUMBERS_MS, KEYS } from './defaults.ts';
 import type { PanelKind } from './messages.ts';
-import type { KeyEvent, KeyState, KeyWatch, Native, Refused } from './native.ts';
+import { code, type KeyEvent, type KeyState, type KeyWatch, type Native, type Refused } from './native.ts';
 
 export const NOBODY: KeyWatch = { chords: [], holds: [], pause_in: [] };
 /** What can be chosen for the numbers, by the keys Medeo can tell apart: it knows no left Control. */
@@ -53,6 +53,10 @@ export function watchFor({ here, system, workspaces, pause, pinned, feel, findEl
 /** Medeo gave them back because we were too slow to answer, or the system turned them off: they are asked for again by ourselves, each
  * time a little later. After that only the user does. */
 const AGAIN_MS = [1000, 5000, 20_000], CALM_MS = 5 * 60_000;
+/** Another plugin has the keys, or another Medeo. One that ends is followed at once by the next Medeo; about a plugin nobody says so. */
+const OTHER_MS = 30_000;
+/** `other`: somebody else has them all, by name where that is known. */
+export type Mine = Omit<KeyState, 'reason'> & { reason?: KeyState['reason'] | 'other' };
 /** The page may be gone before it says that new keys were pressed. */
 export const RECORD_MS = 15_000;
 export interface Ports {
@@ -72,7 +76,7 @@ export interface Ports {
   failed(error: unknown): void;
 }
 export function keyboard(ports: Ports) {
-  let on = false, watch = NOBODY, sent = JSON.stringify(NOBODY), state: KeyState = { state: 'off' }, refused: Refused[] = [], others: string[] = [], lost: Refused | undefined, session: 'panel' | 'numbers' | undefined, work: Promise<unknown> = Promise.resolve(), again = false, tries: number[] = [], aside: (() => void) | undefined;
+  let on = false, watch = NOBODY, sent = JSON.stringify(NOBODY), state: Mine = { state: 'off' }, refused: Refused[] = [], others: string[] = [], lost: Refused | undefined, session: 'panel' | 'numbers' | undefined, work: Promise<unknown> = Promise.resolve(), again = false, tries: number[] = [], aside: (() => void) | undefined;
   /** Tells Medeo what is wanted, when that is something else than before. Not in the middle of somebody's typing. */
   function apply(): Promise<void> {
     const job = work.then(async () => {
@@ -80,7 +84,10 @@ export function keyboard(ports: Ports) {
       const next = on && !aside ? watchFor({ ...ports.wish(), findElse: !!lost }) : NOBODY, text = JSON.stringify(next);
       if (text === sent) return;
       sent = text; watch = next;
-      const answer = await ports.native.keys(watch), find = answer.refused.find(r => r.id === 'find');
+      const answer = await ports.native.keys(watch).catch(error => { if (/resource_busy/.test(code(error))) return undefined; throw error; });
+      if (!answer) return taken();
+      const find = answer.refused.find(r => r.id === 'find');
+      if (next.chords.length && answer.state === 'off' && !answer.reason) { refused = answer.refused; return taken(answer.refused.find(r => r.by)?.by); }
       state = { state: answer.state, ...(answer.reason ? { reason: answer.reason } : {}), ...(answer.application ? { application: answer.application } : {}), ...(answer.application_id ? { application_id: answer.application_id } : {}) };
       refused = answer.refused; others = answer.others ?? [];
       ports.changed();
@@ -88,6 +95,10 @@ export function keyboard(ports: Ports) {
     }).catch(error => { sent = ''; ports.failed(error); });
     work = job.then(() => { if (again && !session) { again = false; void apply(); } });
     return job;
+  }
+  function taken(by?: string): void {
+    state = { state: 'off', reason: 'other', ...(by ? { application: by } : {}) }; ports.changed();
+    ports.after(OTHER_MS, () => { if (on && state.reason === 'other') { sent = ''; void apply(); } });
   }
   function heard(e: KeyEvent): void {
     switch (e.type) {
@@ -111,7 +122,9 @@ export function keyboard(ports: Ports) {
       case 'end': if (session === 'numbers') ports.numbers.end(e.by); else ports.panel.end(e.by); session = undefined; if (again) { again = false; void apply(); } break;
       case 'alone': if (e.id === 'hold') { if (e.on) ports.felt(); break; } ports.numbers.alone(e.on, watch.holds.find(h => h.id === e.id)?.alone_ms); break;
       case 'state': {
-        const { at: _, type: __, ...next } = e; state = next;
+        const { at: _, type: __, ...next } = e, was = state; state = next;
+        // They have come to us by themselves: only asking says which of them.
+        if (next.state === 'on' && was.reason === 'other') { sent = ''; void apply(); }
         if (next.state === 'off') {
           // Off means until they are asked for again.
           session = undefined;

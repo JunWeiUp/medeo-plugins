@@ -34,7 +34,7 @@
   const settings = {
     system, keeps: true, reposition: true, edge: { fullscreen: false, trackpad: false }, apps: [], ignored: [], learned: [],
     keys: {
-      takeover: true, usual: { switch: '⌘Tab', app: '⌘`' }, free: { switch: '⌥Tab', app: '⌥`' }, others: [], name: '',
+      takeover: true, usual: { switch: '⌘Tab', app: '⌘`' }, free: { switch: '⌥Tab', app: '⌥`' }, others: [], no: {}, name: '',
       rows: [{ id: 'switch', keys: '⌘Tab' }, { id: 'app', keys: '⌘`' }, { id: 'find', keys: zh ? '⌃空格' : '⌃Space' }], find: 'Fn', numbers: 'Alt', workspaces: 'Control+Alt', holds: { find: ['Fn', 'LeftAlt', 'RightAlt'], numbers: ['Alt', 'Command'], workspaces: ['Control+Alt'] },
       switchers: [{ id: 's1', name: words.ours, workspace: 'w1', container: 'c2', only: words.only, keys: '⌃⌥Tab' }], places: [{ workspace: 'w1', container: null, name: zh ? '写插件' : 'Plugins' }],
     },

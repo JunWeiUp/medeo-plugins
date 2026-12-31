@@ -26,7 +26,7 @@ export interface RowView {
 export interface GroupView { id: string; kind: Group['kind']; name: string; /** Its numbers, `10–19`. */ span?: string; rows: RowView[] }
 /** What the top of the sidebar says when something is not as usual. `off`: the user left the shortcuts to Contexts, or to the system.
  * `still`: windows are not put back by themselves. */
-export type Chip = { kind: 'off'; contexts: boolean } | { kind: 'paused'; reason: 'secure_input' | 'application' | 'elevated' | 'broken'; name?: string; /** Its window can be gone to. */ window?: true } | { kind: 'still' };
+export type Chip = { kind: 'off'; contexts: boolean } | { kind: 'paused'; reason: 'secure_input' | 'application' | 'elevated' | 'broken' | 'other'; name?: string; /** Its window can be gone to. */ window?: true } | { kind: 'still' };
 export interface SideView {
   /** `denied`: the system does not let Medeo see the windows any more. */
   mode: 'list' | 'denied' | 'starting';
@@ -101,7 +101,7 @@ export interface SettingsView {
     takeover: boolean; usual: Record<'switch' | 'app', string>; free: Record<'switch' | 'app', string>;
     /** `changed`: not the usual one. `instead`: of this one, which somebody else uses. `by`: somebody else has these keys, and who. */
     rows: { id: KeyId; keys: string; changed?: true; instead?: string; /** Unless it is changing the input source. */ instead_by?: string; by?: string }[];
-    find: HoldKey | null; numbers: NumberKey | null; workspaces: string | null; holds: { find: HoldKey[]; numbers: NumberKey[]; workspaces: string[] };
+    find: HoldKey | null; numbers: NumberKey | null; workspaces: string | null; holds: { find: HoldKey[]; numbers: NumberKey[]; workspaces: string[] }; /** Those that cannot be used here, and why. */ no: { find?: string; numbers?: string };
     switchers: { id: string; name: string; workspace: string; container: string | null; only: string; keys: string; by?: string }[];
     /** What a switcher can be limited to; none without a workspace. `suggest`: keys nobody uses yet. */
     places: { workspace: string; container: string | null; name: string }[]; name: string; suggest?: { keys: string; name: string };

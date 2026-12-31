@@ -80,3 +80,8 @@ test('Medeo is told only what is new, and not while somebody is typing', () => p
   t.medeo.keys.end('escape'); await until(() => t.medeo.count('window_management.keys') === asked + 1, 'the news'); assert.equal(t.medeo.watch.holds.find(h => h.id === 'numbers').alone_ms, 0);
 }));
 test('a Medeo without these keys has the sidebar and the search all the same', () => plugin({ able: { arrange: true, apps: true } }, async t => { assert.equal(t.medeo.watch, undefined); await t.slide(); assert.deepEqual([t.rows().length, t.side().chip, t.side().deeds], [12, undefined, []]); }));
+test('another Medeo has the keys: it is said by name, and they come over by themselves when it has quit (plan 7.3, 8)', () => plugin({ keyState: { state: 'off' }, refused: { 'Command+Tab': { error: 'shortcut_conflict', by: 'Medeo (STG)' }, 'Command+`': { error: 'shortcut_conflict', by: 'Medeo (STG)' } } }, async t => {
+  await t.slide(); assert.deepEqual(t.side().chip, { kind: 'paused', reason: 'other', name: 'Medeo (STG)' });
+  const asked = t.medeo.count('window_management.keys'); t.medeo.refused = {}; t.medeo.keys.state({ state: 'on' }); await until(() => t.medeo.count('window_management.keys') === asked + 1 && !t.side().chip, 'them to be ours'); t.medeo.keys.start('switch', 'Tab'); t.medeo.keys.end(); await until(() => front(t) === 'vs2', 'a switch');
+}));
+test('another plugin has them: nobody says which', () => plugin({ fail: { 'window_management.keys': 'resource_busy', keys: 'resource_busy' } }, async t => { await t.slide(); assert.deepEqual(t.side().chip, { kind: 'paused', reason: 'other' }); t.fromSide({ type: 'pick', id: 'ob' }); await until(() => front(t) === 'ob', 'a click works'); }));

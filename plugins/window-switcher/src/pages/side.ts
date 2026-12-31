@@ -115,7 +115,7 @@ function chipOf(v: SideView): HTMLElement {
 function about(from: HTMLElement): void {
   const c = view?.chip;
   if (!c || !toggled(from)) return;
-  const name = c.kind === 'paused' ? c.name ?? '' : '', key = c.kind === 'off' ? (c.contexts ? 'off.contexts' : 'off') : c.kind === 'paused' ? (c.reason === 'secure_input' && !name ? 'secure_input.nobody' : c.reason) : 'still', system = view!.system === 'windows' && tr(`about.${key}.detail.windows`) ? '.windows' : '';
+  const name = c.kind === 'paused' ? c.name ?? '' : '', key = c.kind === 'off' ? (c.contexts ? 'off.contexts' : 'off') : c.kind === 'paused' ? (!name && (c.reason === 'secure_input' || c.reason === 'other') ? `${c.reason}.nobody` : c.reason) : 'still', system = view!.system === 'windows' && tr(`about.${key}.detail.windows`) ? '.windows' : '';
   const act = (text: string, what: 'use' | 'go' | 'unpause' | 'reposition', cls = '') => button(text, `chip-${what}`, () => { shut(); tell({ type: 'chip', what }); }, cls);
   show(el('div', { class: 'menu about', role: 'dialog', label: tr(`chip.${c.kind}`), testid: 'about' }, el('b', {}, tr(`about.${key}`, { app: name })), el('p', {}, tr(`about.${key}.detail${system}`, { app: name })),
     c.kind === 'off' ? act(tr('about.use'), 'use', 'primary') : c.kind === 'still' ? act(tr('about.reposition'), 'reposition', 'primary') : c.reason === 'application' ? act(tr('about.unpause'), 'unpause') : c.reason === 'broken' ? act(tr('about.again'), 'use', 'primary') : c.window ? act(tr('about.go', { app: name }), 'go', 'primary') : undefined), ...under(from));

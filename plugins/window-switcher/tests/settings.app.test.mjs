@@ -87,3 +87,6 @@ test('a Medeo without the newer methods shows only what it can do', () => plugin
 test('an app nobody else knows keeps its name, also when it is not open', () => plugin({ ...here(), windows: [...DESK(), win('my', '我的小工具', '主窗口')] }, async t => {
   await t.slide(); t.fromSide({ type: 'ignore', id: 'my' }); await until(() => !t.row('my'), 'the row to go'); t.medeo.changed(DESK()); await settings(t); await until(() => t.view().ignored.length === 1, 'it to be listed'); assert.deepEqual([t.view().ignored[0].name, t.view().ignored[0].count], ['我的小工具', 0]);
 }));
+test('a key this keyboard cannot tell apart, or somebody has who gives no name, is said where it is chosen', () => plugin({ system: 'windows', ...here(), refused: { RightAlt: { error: 'not_supported' }, 'Control+Shift+Space': { error: 'shortcut_conflict' } } }, async t => {
+  await settings(t); await until(() => row(t, 'find').instead, 'the other key'); assert.deepEqual([t.view().keys.no, row(t, 'find').instead_by], [{ find: '这个键盘认不出它，换一个键' }, '别的程序']);
+}));

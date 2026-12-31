@@ -129,6 +129,7 @@ export function run(context: PluginContext) {
     const { state, reason, application, application_id } = keys.state();
     if (kept.here.keysOff) return { kind: 'off', contexts: contextsThere };
     if (able.keys && state === 'paused') { const why = reason === 'application' || reason === 'elevated' ? reason : 'secure_input'; return { kind: 'paused', reason: why, ...(application ? { name: application } : {}), ...(why === 'secure_input' && desk.now().windows.some(w => w.application_id === application_id) ? { window: true as const } : {}) }; }
+    if (able.keys && reason === 'other') return { kind: 'paused', reason, ...(application ? { name: application } : {}) };
     if (able.keys && state === 'off' && reason && reason !== 'permission') return { kind: 'paused', reason: 'broken' };
     return kept.here.reposition ? undefined : { kind: 'still' };
   }
@@ -213,7 +214,7 @@ export function run(context: PluginContext) {
    * and then another key is offered (plan 3). */
   async function hint(row: Row): Promise<void> {
     const key = kept.here.holds.find === undefined ? HOLDS[system].find : kept.here.holds.find;
-    if (kept.here.told.includes('letters') || !key || !able.keys || keys.state().state !== 'on') return;
+    if (kept.here.told.includes('letters') || !key || !able.keys || keys.state().state !== 'on' || keys.refused().some(r => r.id === 'hold')) return;
     const all = await list('find'), text = all && letters(row, q => find(all.pool, q, meant(all.pool, q, kept.shared.learned, id => !!windows.byId(id)))[0]?.id, initialsOf);
     if (!text) return;
     void set({ told: [...kept.here.told, 'letters'] });

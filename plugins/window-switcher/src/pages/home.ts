@@ -78,6 +78,7 @@ function keyCell(id: string, shown: string, changed = false): HTMLElement[] {
   const on = recording?.id === id;
   return [el('span', { class: on ? 'key rec' : 'key', testid: `key-${id}` }, on ? tr('key.press') : shown || tr('key.none')), on ? small(tr('key.cancel'), `rec-${id}`, () => stop()) : small(tr('key.change'), `rec-${id}`, () => record(id)), ...(changed && !on ? [small(tr('key.default'), `usual-${id}`, () => tell({ type: 'press', id, keys: null }), 'plain')] : [])];
 }
+const unable = (by?: string) => by ? [el('span', { class: 'wrong' }, by)] : [];
 const fault = (id: string) => wrong?.id === id ? [el('span', { class: 'wrong', role: 'alert' }, wrong.text)] : [];
 const pages: Record<Tab, (v: SettingsView) => Node[]> = {
   common(v) {
@@ -97,8 +98,8 @@ const pages: Record<Tab, (v: SettingsView) => Node[]> = {
     const same = k.find && k.numbers && k.find.replace(/^(Left|Right)/, '') === k.numbers, unused: [string, string] = ['', tr('key.unused')];
     return rows(
       ...k.rows.map(r => row(tr(`key.${r.id}`), [...(r.instead ? [r.instead_by ? tr('key.else.other', { taken: r.instead, who: r.instead_by }) : tr('key.else', { taken: r.instead })] : r.id !== 'find' && !k.takeover ? [tr('key.free', { keys: k.usual.switch })] : []), ...(r.by ? [el('span', { class: 'wrong' }, tr('key.taken', { keys: r.keys, who: r.by }))] : []), ...fault(r.id)], ...keyCell(r.id, r.keys, r.changed))),
-      row(tr('key.hold'), [tr(same ? 'key.hold.same' : 'key.hold.detail'), ...(k.find === 'Fn' ? [tr('key.hold.fn')] : [])], pick('hold-find', tr('key.hold'), k.find ?? '', [...k.holds.find.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'find', key: key || null }))),
-      row(tr('key.numbers'), tr('key.numbers.detail'), pick('hold-numbers', tr('key.numbers'), k.numbers ?? '', [...k.holds.numbers.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'numbers', key: key || null }))),
+      row(tr('key.hold'), [tr(same ? 'key.hold.same' : 'key.hold.detail'), ...(k.find === 'Fn' ? [tr('key.hold.fn')] : []), ...unable(k.no.find)], pick('hold-find', tr('key.hold'), k.find ?? '', [...k.holds.find.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'find', key: key || null }))),
+      row(tr('key.numbers'), [tr('key.numbers.detail'), ...unable(k.no.numbers)], pick('hold-numbers', tr('key.numbers'), k.numbers ?? '', [...k.holds.numbers.map((h): [string, string] => [h, held(h, windows)]), unused], key => tell({ type: 'hold', what: 'numbers', key: key || null }))),
       row(tr('key.workspaces'), tr('key.workspaces.detail'), pick('hold-workspaces', tr('key.workspaces'), k.workspaces ?? '', [...k.holds.workspaces.map((h): [string, string] => [h, heldName(h, windows)]), unused], key => tell({ type: 'hold', what: 'workspaces', key: key || null }))),
       k.others.length > 0 && el('p', { class: 'note' }, tr('key.others', { who: k.others.join(', ') })),
       el('h2', {}, tr('switchers.title')),
@@ -156,7 +157,7 @@ function state(v: SettingsView): Node[] {
   if (v.denied) return [el('div', { class: 'state bad', role: 'alert', testid: 'state' }, el('div', {}, el('b', {}, tr('denied.title')), el('p', {}, tr('denied.detail'))), button(tr('denied.allow'), 'allow', allow, 'primary small'))];
   const c = v.chip;
   if (!c || c.kind === 'still') return [];
-  const who = c.kind === 'paused' ? c.name ?? '' : '', key = c.kind === 'off' ? (c.contexts ? 'off.contexts' : 'off') : c.reason === 'secure_input' && !who ? 'secure_input.nobody' : c.reason, system = v.system === 'windows' && tr(`about.${key}.detail.windows`) ? '.windows' : '';
+  const who = c.kind === 'paused' ? c.name ?? '' : '', key = c.kind === 'off' ? (c.contexts ? 'off.contexts' : 'off') : !who && (c.reason === 'secure_input' || c.reason === 'other') ? `${c.reason}.nobody` : c.reason, system = v.system === 'windows' && tr(`about.${key}.detail.windows`) ? '.windows' : '';
   const act = c.kind === 'off' ? ['use', tr('about.use')] as const : c.reason === 'application' ? ['unpause', tr('about.unpause')] as const : c.reason === 'broken' ? ['use', tr('about.again')] as const : undefined;
   return [el('div', { class: 'state', role: 'status', testid: 'state' }, el('div', {}, el('b', {}, tr(`about.${key}`, { app: who })), el('p', {}, tr(`about.${key}.detail${system}`, { app: who }))), act && button(act[1], `state-${act[0]}`, () => tell({ type: 'chip', what: act[0] }), 'small'))];
 }
