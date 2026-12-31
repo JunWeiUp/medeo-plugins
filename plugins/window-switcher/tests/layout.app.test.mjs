@@ -23,6 +23,15 @@ test('three displays are drawn larger, in a wider window, which is as high as th
     t.fromSheet({ type: 'size', height: 5000 }); await until(() => bounds(t).height === 940 - 24 + 64, 'all there is');
   });
 });
+test('displays go while it is open: it is about those that are left, as wide as they need, and on one of them; what was typed into another dialog stays (B24)', async () => {
+  const bounds = t => t.medeo.opened.get('sheet').bounds, three = more => desk({ screens: [LAPTOP, SCREEN('2', 1500), SCREEN('3', 3000)], ...more }), unplug = t => { t.medeo.screens = [LAPTOP]; t.medeo.signal('displays'); }, inside = t => bounds(t).x >= 0 && bounds(t).x + bounds(t).width <= 1500;
+  await plugin(three(), async t => { await open(t); assert.equal(bounds(t).width, 900 + 64); unplug(t); await until(() => t.sheet().shapes.length === 1 && bounds(t).width === 700 + 64, 'the other width'); assert.ok(inside(t)); });
+  await plugin(three({ pointer: { x: 3200, y: 300, modifiers: [] }, storage: saved({}, []) }), async t => {
+    await t.command('save-workspace'); await until(() => t.sheet()?.kind === 'save', 'the dialog'); const there = structuredClone(bounds(t)); assert.ok(there.x >= 3000); const drawn = t.seen.filter(m => m.to === 'sheet').length;
+    t.medeo.pointer = { ...t.medeo.pointer, x: 5 }; t.medeo.signal('displays'); await sleep(100); assert.deepEqual(bounds(t), there, 'its display is still there, wherever the pointer is');
+    unplug(t); await until(() => inside(t), 'it to come along'); assert.equal(t.seen.filter(m => m.to === 'sheet').length, drawn, 'not drawn again, which would take back what was typed');
+  });
+});
 test('agreed to as it is suggested: its windows go there, and nothing is written down; cancelled nothing happens', () => plugin(desk(), async t => {
   await open(t); const before = structuredClone(t.medeo.windows.map(w => w.frame)); t.fromSheet({ type: 'cancel' }); await until(() => !t.shows('sheet'), 'it to go'); await sleep(50); assert.deepEqual(t.medeo.windows.map(w => w.frame), before);
   await open(t); t.fromSheet({ type: 'layout', regions: t.sheet().suggested }); await until(() => frame(t, 'vs1').width === 1000, 'its windows'); assert.deepEqual(own(t), []);

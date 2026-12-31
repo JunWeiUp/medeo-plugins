@@ -9,8 +9,8 @@ export interface Ports {
   open(bounds: WindowFrame): Promise<unknown>;
   close(): Promise<unknown>;
   post(message: ToSheet): void;
-  /** What the display the user looks at has free. */
-  area(): Promise<WindowFrame | undefined>;
+  /** What the display the user looks at has free; or the one this was on, as long as that is there. */
+  area(was?: WindowFrame): Promise<WindowFrame | undefined>;
   failed(error: unknown): void;
 }
 /** `view`: what it shows now. `gone`: it was closed without an answer. */
@@ -34,6 +34,12 @@ export function sheets(ports: Ports) {
       if (there) draw(); else await ports.open(bounds(area)).catch(ports.failed);
     },
     close, draw,
+    /** The displays have changed. The one it is on may be gone, and what it shows may want another width by now. */
+    async moved(): Promise<void> {
+      const mine = turn, area = now && await ports.area(free);
+      if (mine !== turn || !area) return;
+      free = area; await ports.open(bounds(area)).catch(ports.failed);
+    },
     showing: (sheet: Sheet) => now === sheet,
     /** From the page: it has loaded, says how high its card is, or the user does not want it any more. */
     async heard(m: { type: 'hello' } | { type: 'size'; height: number } | { type: 'cancel' }): Promise<void> {

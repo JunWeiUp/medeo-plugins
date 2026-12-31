@@ -48,6 +48,7 @@ export function measure(): void { card.classList.add('free'); const { height } =
 const redraw = steady(draw);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); tell({ type: 'cancel' }); } });
 document.addEventListener('contextmenu', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });
+window.addEventListener('resize', () => plan.resized());
 channel.onMessage<ToSheet | ToAll>(m => {
   if (m?.to === 'all') { if (m.type === 'icons') for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); return; }
   if (m?.to === 'sheet') { view = m.view; redraw(); }

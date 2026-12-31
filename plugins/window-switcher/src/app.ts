@@ -30,7 +30,7 @@ import { launching as launchingOf, type Item as Opening } from './launch.ts';
 import { launchpad } from './launchpad.ts';
 import { canLearn, letters, meant, teach } from './learned.ts';
 import type { Brought, Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
-import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
+import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window, type WindowFrame } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { offers as offersOf } from './offers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
@@ -97,7 +97,7 @@ export function run(context: PluginContext) {
 
   const toast = toaster({
     open: bounds => appWindows.open({ id: 'toast', entry: 'ui/toast.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: false }),
-    hide: () => appWindows.hide('toast'), post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, after, now, failed: warn('toast'),
+    hide: () => appWindows.hide('toast'), post: m => void channel.post(m).catch(() => {}), area, after, now, failed: warn('toast'),
   });
   const switching = switchingOf({ native, tr, say, after, stuck: () => draw(), note: (why, id) => console.info('switch', why, id) });
   const told = (what: string) => kept.here.told.includes(what), tellOnce = (what: string) => void (told(what) || set({ told: [...kept.here.told, what] }));
@@ -125,6 +125,11 @@ export function run(context: PluginContext) {
     const [screens, p] = await Promise.all([desk.screens(), native.pointer()]);
     const off = ({ frame: f }: ManagedScreen) => Math.max(f.x - p.x, p.x - f.x - f.width + 1, 0) + Math.max(f.y - p.y, p.y - f.y - f.height + 1, 0);
     return screens.length ? screens.reduce((best, s) => off(s) < off(best) ? s : best) : undefined;
+  }
+  /** What the display the pointer is on has free. `was`: what the one had that something is on; as long as that is there, it stays on it. */
+  async function area(was?: WindowFrame): Promise<WindowFrame | undefined> {
+    const screens = await desk.screens(), key = was && displays.regionOf(was, screens)?.display;
+    return (displays.keysOf(screens).find(k => k.key === key)?.screen ?? await pointed())?.visible_frame;
   }
   /** The display of the window in use. */
   const displayInUse = (): string | undefined => keyOfScreen(inUse()?.display_id) ?? displays.keysOf(desk.now().screens).find(k => k.screen.primary)?.key ?? displays.keysOf(desk.now().screens)[0]?.key;
@@ -371,7 +376,7 @@ export function run(context: PluginContext) {
   }
   const corner = launchpad({
     open: bounds => appWindows.open({ id: 'launch', entry: 'ui/launch.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: false }),
-    close: () => appWindows.close('launch'), post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, failed: warn('launch panel'),
+    close: () => appWindows.close('launch'), post: m => void channel.post(m).catch(() => {}), area, failed: warn('launch panel'),
   });
   const launch = launchingOf({
     now, after, pause, read: () => desk.windows(), changed: () => desk.windowsChanged(), keep: () => keep, windows: () => windows, book: books, hiding: () => hiding, shown: () => kept.now.workspace, course: switching.course, repositions: () => kept.here.reposition,
@@ -393,7 +398,6 @@ export function run(context: PluginContext) {
     if (want && m.what === 'get') await download(want.app);
     if (want && m.what === 'choose') await choosing.open(want.app, app => launch.use(m.id, app));
   }
-  const area = async () => (await pointed())?.visible_frame;
   const sheet = sheets({
     open: bounds => appWindows.open({ id: 'sheet', entry: 'ui/sheet.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: true }),
     close: () => appWindows.close('sheet'), post: m => void channel.post(m).catch(() => {}), area, failed: warn('sheet'),
@@ -543,7 +547,7 @@ export function run(context: PluginContext) {
     return all.length && from ? { from, workspaces: all.map(w => ({ name: w.name, icon: w.icon, groups: w.containers.length })) } : undefined;
   }
   const home = homeOf({
-    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, state: () => !kept.here.on ? 'off' : started ? 'on' : 'waiting', brought, granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
+    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area, state: () => !kept.here.on ? 'off' : started ? 'on' : 'waiting', brought, granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
     open: (bounds, quiet) => appWindows.open({ id: 'home', entry: 'ui/home.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, resizable: false, ...(quiet ? { panel: true, transparent: true, movable: false, hide_on_blur: false, focusable: false } : {}) }),
     close: () => appWindows.close('home').catch(() => {}),
     async begin(ours) { const { keysOff: _, ...rest } = kept.here; contextsThere = !ours; await kept.put('here', { ...rest, on: true, takeover: true, ...(ours ? {} : { keysOff: { asked: false } }), told: [...new Set([...rest.told, 'intro'])] }); },
@@ -660,7 +664,7 @@ export function run(context: PluginContext) {
   signal('windows', async () => { desk.windowsChanged(); lookSoon(LOOK_MS); await refresh(); });
   let rest: (() => void) | undefined;
   signal('displays', async () => {
-    desk.screensChanged(); await side.displays(); keep.seen(desk.now().screens); void layouting.refresh().catch(warn('layout'));
+    desk.screensChanged(); await side.displays(); keep.seen(desk.now().screens); void layouting.refresh().catch(warn('layout')).then(() => Promise.all([sheet.moved(), corner.moved()]));
     // The sidebars follow at once, the windows only when nobody plugs and unplugs any more.
     rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { const { screens } = desk.now(); desk.windowsChanged(); if (!launch.active()) spaces.tellMoved(done.moved, { set: displays.current(kept.displays, screens)?.name || setName(screens) }); } })().catch(warn('displays')));
   });

@@ -13,7 +13,7 @@ interface Ports { tr(key: string, values?: Record<string, string | number>): str
 
 export function layout({ tr, locale, tint, title, tell, measure, card }: Ports) {
   /** `away`: the layout of another computer that is looked at. */
-  let view: LayoutView | undefined, regions: Regions = {}, about = '', naming = false, away: string | undefined;
+  let view: LayoutView | undefined, regions: Regions = {}, about = '', naming = false, away: string | undefined, width = 0;
   const looked = (): { device: string; set: OtherSet } | undefined => view?.others?.flatMap(({ device, sets }) => sets.map(set => ({ device, set }))).find(o => o.set.id === away);
   const boxes = () => view!.boxes, nameOf = (id: string) => boxes().find(b => b.id === id)?.name ?? '', mark = (id: string) => tint(boxes().findIndex(b => b.id === id));
   const words = (r: Regions[string]) => { const side = sideOf(r.area); return side === 'all' ? tr('area.all') : `${tr(`area.${side}`)} ${shareOf(r.area)}`; };
@@ -21,7 +21,8 @@ export function layout({ tr, locale, tint, title, tell, measure, card }: Ports) 
   // ---------------------------------------------------------------- the displays
   let stage: HTMLElement;
   function drawn(): HTMLElement {
-    const other = looked()?.set, shapes = other?.shapes ?? view!.shapes, wide = shapes.reduce((n, s) => n + s.width, 0), k = Math.min((Math.min(shapes.length > 2 ? WIDER : WIDE, card.clientWidth - BESIDE) - GAP * (shapes.length - 1)) / wide, HIGH / Math.max(...shapes.map(s => s.height))), places = other?.regions ?? regions, hidden = behind(boxes(), places);
+    width = card.clientWidth;
+    const other = looked()?.set, shapes = other?.shapes ?? view!.shapes, wide = shapes.reduce((n, s) => n + s.width, 0), k = Math.min((Math.min(shapes.length > 2 ? WIDER : WIDE, width - BESIDE) - GAP * (shapes.length - 1)) / wide, HIGH / Math.max(...shapes.map(s => s.height))), places = other?.regions ?? regions, hidden = behind(boxes(), places);
     stage = el('div', { class: other ? 'stage only' : 'stage', testid: 'layout' }, ...shapes.map(s => displayOf(s, k, places, hidden, !!other)));
     return stage;
   }
@@ -113,6 +114,8 @@ export function layout({ tr, locale, tint, title, tell, measure, card }: Ports) 
       if (now !== about) { about = now; regions = v.regions; naming = false; away = undefined; }
       view = v; paint();
     },
+    /** The window may have become wider or narrower: the displays are drawn to fit. What the user is in the middle of ends with drawing all of it. */
+    resized(): void { if (about && !naming && card.clientWidth !== width && !document.body.classList.contains('dragging')) paint(); },
     /** Another dialog is shown: the next time it begins anew. */
     forget(): void { about = ''; },
   };

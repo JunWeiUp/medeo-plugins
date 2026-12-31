@@ -9,8 +9,8 @@ export interface Ports {
   open(bounds: WindowFrame): Promise<unknown>;
   close(): Promise<unknown>;
   post(message: ToLaunch): void;
-  /** What the display the user looks at has free. */
-  area(): Promise<WindowFrame | undefined>;
+  /** What the display the user looks at has free; or the one this was on, as long as that is there. */
+  area(was?: WindowFrame): Promise<WindowFrame | undefined>;
   failed(error: unknown): void;
 }
 export function launchpad(ports: Ports) {
@@ -27,6 +27,12 @@ export function launchpad(ports: Ports) {
       if (mine !== turn && !view) return;
       if (!area) { open = false; return; }
       await ports.open(bounds(area)).catch(error => { open = false; ports.failed(error); });
+    },
+    /** The displays have changed, and the one it is on may be gone: what is left to do has to stay in reach. */
+    async moved(): Promise<void> {
+      const next = open && area ? await ports.area(area) : undefined;
+      if (!next || !open) return;
+      area = next; await ports.open(bounds(area)).catch(ports.failed);
     },
     async heard(m: { type: 'hello' } | { type: 'size'; height: number }): Promise<void> {
       if (m.type === 'hello') { there = true; told = ''; post(); return; }
