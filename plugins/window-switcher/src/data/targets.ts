@@ -43,7 +43,7 @@ export const itemsOf = (container: WindowContainer, files: Files): Item[] => [
 export function openerOf(container: Pick<WindowContainer, 'rules' | 'windows'>, item: Pick<Item, 'kind' | 'target'>, book: Book, forKind: (category: string) => string | undefined): string | undefined {
   const own = item.kind === 'address' ? /^(obsidian|vscode|slack):/.exec(item.target)?.[1] : undefined, what = item.kind === 'address' ? 'url' as const : item.kind;
   if (own) return own;
-  const all = [...container.rules.flatMap(r => r.app ?? []), ...container.windows.map(w => w.app), ...container.rules.flatMap(r => r.category ? forKind(r.category) ?? [] : [])].map(id => book.instead(id) ?? id);
+  const all = [...container.rules.flatMap(r => r.app ?? []), ...container.windows.map(w => w.app), ...container.rules.flatMap(r => r.category ? forKind(r.category) ?? [] : [])].flatMap(id => { const kind = book.kindOnly(id); return kind ? forKind(kind) ?? [] : book.instead(id) ?? id; });
   return all.find(id => book.app(id)?.opens?.includes(what));
 }
 

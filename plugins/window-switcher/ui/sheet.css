@@ -41,3 +41,10 @@ h3 { margin: 0; padding: 0 var(--space-s5); font: 600 var(--small); color: var(-
 .divider { position: absolute; z-index: 2; width: 11px; margin-left: -5.5px; cursor: col-resize; } .divider.across { width: auto; height: 11px; margin: -5.5px 0 0; cursor: row-resize; }
 .divider::after { content: ''; position: absolute; left: 4.5px; top: 0; bottom: 0; width: 2px; background: var(--color-surface-on-surface-variant); } .divider.across::after { left: 0; right: 0; top: 4.5px; bottom: auto; width: auto; height: 2px; } .divider:is(:hover, :focus-visible)::after { background: var(--accent); } .divider:focus-visible { outline: none; }
 .dragging, .dragging * { cursor: grabbing; } .ghost { position: fixed; z-index: 5; padding: var(--space-s1) var(--space-s2); border: 1px solid var(--edge); border-radius: var(--shape-radius-6); background: var(--tint); font: 600 var(--small); pointer-events: none; }
+
+/* ---- which app is used in place of another */
+.choose .body { gap: var(--space-s3); } .choose .body > input { width: 100%; }
+.offers { height: 268px; margin: 0 calc(-1 * var(--space-s2)); overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--color-surface-outline) transparent; }
+.offers .label { padding: var(--space-s2) var(--space-s2) var(--space-s1); font: 600 var(--small); color: var(--sub); } .offers > .note { padding: var(--space-s5) var(--space-s2); text-align: center; }
+.offer { display: flex; align-items: center; gap: var(--space-s2); height: 36px; padding: 0 var(--space-s2); border-radius: var(--shape-radius-8); } .offer:hover { background: var(--medeo-hover); } .offer[aria-selected=true] { background: var(--accent); color: var(--color-schemes-on-primary); }
+.ic { flex: none; width: 22px; height: 22px; border-radius: var(--shape-radius-4); } .ic img { display: block; width: 100%; height: 100%; } .ic.none { display: grid; place-items: center; background: var(--medeo-hover); color: var(--sub); font: 600 11px/1 var(--font-family-plain); }

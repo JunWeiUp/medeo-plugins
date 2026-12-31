@@ -17,6 +17,7 @@ import * as ws from './data/workspaces.ts';
 import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, TOAST_ACTION_MS, WITHOUT_FN } from './defaults.ts';
 import { INSTALLED, desk as deskOf } from './desk.ts';
 import { chordName, holdName } from './data/chords.ts';
+import { choosing as choosingOf } from './choosing.ts';
 import { editor as editorOf } from './editor.ts';
 import { find, initialsOf, typed } from './find.ts';
 import { home as homeOf } from './home.ts';
@@ -31,6 +32,7 @@ import { canLearn, letters, meant, teach } from './learned.ts';
 import type { Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
 import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
+import { offers as offersOf } from './offers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
 import { bareOf, isIgnored, roleOf, rowsOf, type Row, type Sources } from './rows.ts';
 import { saving as savingOf } from './saving.ts';
@@ -69,12 +71,13 @@ export function run(context: PluginContext) {
 
   // -------------------------------------------------------------- what there is
   const disk = storeOf(storage), kept = keeping({ store: disk, after, failed: warn('write') }), desk = deskOf(native, () => able, now, pause);
-  let catalog: Catalog = PACKAGED, book: Book = bookOf([], catalog), bookFor = kept.shared.apps;
-  const books = (): Book => { if (bookFor !== kept.shared.apps) { bookFor = kept.shared.apps; book = bookOf(bookFor, catalog, system); } return book; }, usage = usageOf(now);
+  let catalog: Catalog = PACKAGED, book: { is: Book; apps: unknown; catalog: Catalog; system: System } | undefined;
+  const books = (): Book => { const { apps } = kept.shared; if (book?.apps !== apps || book.catalog !== catalog || book.system !== system) book = { is: bookOf(apps, catalog, system), apps, catalog, system }; return book.is; }, usage = usageOf(now);
   let windows!: Recognizer;
+  const seenLast = (app: string) => windows.all().reduce((last, b) => b.app === app ? Math.max(last, b.seen) : last, 0);
   const installed = appsOf({
     list: native.installed, launch: (id, activate) => native.launch(id, activate, able.catalog), open: native.open, state: native.launched, book: books, system: () => system, now, pause, failed: warn('applications'), changed: () => { draw(); void icons().catch(warn('icons')); },
-    used: app => windows.all().reduce((last, b) => b.app === app ? Math.max(last, b.seen) : last, 0),
+    used: seenLast,
   });
   /** The workspace that is shown, as it was when it was shown (R14); only its names are those of now. Asked for all the time, so it is kept. */
   const shown = (): Workspace | undefined => {
@@ -140,6 +143,9 @@ export function run(context: PluginContext) {
   /** Opens what a grey row stands for. Its window goes to its place by itself, as whenever an app comes again. */
   async function openWant(want: Want): Promise<void> {
     side.chosen(); panel.close(); switching.moved(); tried.delete(want.id);
+    await installed.load();
+    // Nobody knows which app that is here: the user says so once, and then that one is opened.
+    if (want.app && installed.find(want.app).state === 'strange') { await choosing.open(want.app, app => app ? openWant({ ...want, app }) : draw()); return; }
     const name = wantRow(want).name, error = want.app ? await installed.run(want.app) : 'application_missing';
     if (error === 'application_missing' && books().get(want.app)) return download(want.app);
     if (error) { warn('open')(new Error(error)); say({ text: tr('open.failed', { app: name }) }); }
@@ -379,12 +385,17 @@ export function run(context: PluginContext) {
     if (m.type === 'later') return launch.later();
     const want = await launch.press(m.id, m.what, m.window);
     if (want && m.what === 'get') await download(want.app);
+    if (want && m.what === 'choose') await choosing.open(want.app, app => launch.use(m.id, app));
   }
   const area = async () => (await pointed())?.visible_frame;
   const sheet = sheets({
     open: bounds => appWindows.open({ id: 'sheet', entry: 'ui/sheet.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: true }),
     close: () => appWindows.close('sheet'), post: m => void channel.post(m).catch(() => {}), area, failed: warn('sheet'),
   });
+  const allRows = () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; };
+  const more = (ids: string[]) => { if (ids.some(id => !desk.icons.has(id))) void icons(ids).catch(warn('icons')); };
+  const offers = offersOf({ book: books, locale: () => texts.locale(), installed, all: allRows, used: seenLast });
+  const choosing = choosingOf({ book: books, system: () => system, locale: () => texts.locale(), sheets: sheet, offers, shared: () => kept.shared, change, icons: more, failed: warn('choose') });
   const layouting = layoutsOf({
     keep: () => keep, windows: () => windows, read: () => desk.windows(), screens: () => desk.screens(), spaces: () => kept.shared.workspaces, displays: () => kept.displays, put: next => kept.put('displays', next).catch(failedToSave), sheets: sheet, nameOf: setName, now,
     agreed: id => kept.here.laid.includes(id) ? Promise.resolve() : set({ laid: [...kept.here.laid, id] }),
@@ -488,6 +499,8 @@ export function run(context: PluginContext) {
     if (m.type === 'save') await saving.save(m.name, m.names);
     else if (m.type === 'layout') await layouting.confirm(m.regions);
     else if (m.type === 'set-name') await layouting.rename(m.name);
+    else if (m.type === 'seek') await choosing.seek(m.text);
+    else if (m.type === 'use') await choosing.use(m.app);
   }
   async function chipAsked(what: 'use' | 'go' | 'unpause' | 'reposition'): Promise<void> {
     const { application_id, application } = keys.state();
@@ -532,11 +545,10 @@ export function run(context: PluginContext) {
       if (display) await side.slide(display, 'first');
     },
   });
-  const allRows = () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; };
   const editing = editorOf({
     kept, system: () => system, book: books, locale: () => texts.locale(), tr, say, post: m => void channel.post(m).catch(() => {}), windows: () => windows, list: () => desk.now().windows, all: allRows, assigned, installed, spaces, trash, views: () => spaceViews(false).filter(v => ws.find(kept.shared.workspaces, v.id)), change,
     put: (name, next) => kept.put(name, next).catch(failedToSave), refused: id => settings.refused(id), changed: () => draw(), failed: warn('editor'),
-    icons: ids => { if (ids.some(id => !desk.icons.has(id))) void icons(ids).catch(warn('icons')); },
+    icons: more, offers, choose: app => void choosing.open(app, () => draw()).catch(warn('choose')),
   });
   const settings = settingsOf({
     spaces: () => editing.view(), edit: spaces.edit, kept, keys, system: () => system, able: () => able, book: books, locale: () => texts.locale(), tr, icons: () => desk.icons, known: id => !!windows.byId(id), chip: chipNow, denied: () => desk.now().state === 'denied', trackpad: () => pad, synced: () => syncing.on() ? syncing.state() : undefined, say, post: m => void channel.post(m).catch(() => {}), change, set,
@@ -560,7 +572,7 @@ export function run(context: PluginContext) {
     if (info?.platform) system = info.platform === 'win32' ? 'windows' : 'mac';
     const values = await config.all().catch(() => ({} as Record<string, unknown>)); hiding = values.hide === 'minimize' || values.hide === 'off' ? values.hide : 'auto';
     const table = able.catalog ? newer(await downloaded().catch(() => undefined)) : undefined;
-    if (table) { catalog = table; book = bookOf(kept.shared.apps, catalog); }
+    if (table) catalog = table;
     const screens = await desk.screens().catch(() => []), before = await disk.load();
     const device: Device = before.device ? { ...before.device, seen: now(), ...(info?.device_name ? { name: info.device_name } : {}) } : newDevice(info?.device_name ?? tr('device.name'), system, now(), freshId());
     const all = await disk.migrate({ now: now(), system, screens, catalog, name: n => tr('workspace.default', { n }), displays: (n, there) => there ? setName(there) : countName(n) }, device, async () => able.sync ? oldRecords() : []);

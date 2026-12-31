@@ -126,7 +126,7 @@ export function spacesPage({ tr, locale, tell, paint, hold, drawing, keys, fault
     const parts: (Node | false | undefined)[] = [
       field(tr('form.name'), nameField('box-name', tr('save.group'), b.name, name => put({ what: 'name', text: name })), drawer(b.id, shape(b.icon))),
       drawings === b.id && field('', drawingsOf(b.icon, b.name, icon => put({ what: 'icon', icon }))),
-      field(tr('box.takes'), ...b.takes.map(t => tag('take', t.key, key => put({ what: 'drop', key }), t.icon !== '' && iconOf(t.icon), t.name, t.kind && el('em', {}, tr('box.kind')), t.window ? el('em', {}, t.title || tr('box.window')) : t.title !== undefined && quote(t.title))),
+      field(tr('box.takes'), ...b.takes.map(t => tag('take', t.key, key => put({ what: 'drop', key }), t.icon !== '' && iconOf(t.icon), t.name, t.kind && el('em', {}, tr('box.kind')), t.window ? el('em', {}, t.title || tr('box.window')) : t.title !== undefined && quote(t.title), t.here !== undefined && el('em', { class: 'here' }, t.here), t.choose && small(tr('key.change'), `choose-${t.key}`, () => put({ what: 'choose', key: t.key }), 'other'))),
         adds('app', tr('box.add_app'), { kind: 'app', text: '' }, 'box-seek'), adds('title', tr('box.add_title'), { kind: 'title', app: first, text: '' }, 'box-title', !running.length)),
     ];
     if (a?.kind === 'app') {

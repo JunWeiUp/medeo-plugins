@@ -2,6 +2,7 @@
 // Pages get what there is to show, not how: the words on buttons they have themselves.
 import type { Regions, Shape } from './data/layout.ts';
 import type { Grouping, HoldKey, Overflow, Priority, Range, System, Target } from './data/types.ts';
+import type { Offer } from './offers.ts';
 import type { State } from './rows.ts';
 import type { Gone } from './trash.ts';
 import type { Group } from './sidebar.ts';
@@ -101,13 +102,17 @@ export type FromPanel = { from: 'panel'; n: number } & (
 /** Where the groups of a workspace are on these displays (WF-6). `first`: it is launched when that is agreed to. `set`: what this set of displays is
  * called. `now`: where its windows are, as something to start from. A group without a place in `regions` has none. */
 export interface LayoutView { kind: 'layout'; space: string; name: string; first?: true; boxes: { id: string; name: string; priority: Priority }[]; shapes: Shape[]; regions: Regions; suggested: Regions; set: string; now?: Regions }
+/** Which app is used here in place of `app` (figure 12 of the additions): first those of the same kind, which is called `of`. `now`: the one so far. */
+export interface ChooseView { kind: 'choose'; app: string; system: System; query: string; of?: string; same: Offer[]; others: Offer[]; now?: string }
 /** The dialog (src/sheet.ts): what is on screen is saved as a workspace (WF-3). `left`: apps that were only open for a moment. */
-export type SheetView = { kind: 'save'; name: string; groups: { name: string; where: string; apps: string }[]; left: string[] } | LayoutView;
+export type SheetView = { kind: 'save'; name: string; groups: { name: string; where: string; apps: string }[]; left: string[] } | LayoutView | ChooseView;
 export type ToSheet = { to: 'sheet'; type: 'draw'; view: SheetView };
 export type FromSheet = { from: 'sheet' } & (
   | { type: 'hello' } | { type: 'size'; height: number } | { type: 'cancel' }
   | { type: 'save'; name: string; names: string[] }
-  | { type: 'layout'; regions: Regions } | { type: 'set-name'; name: string });
+  | { type: 'layout'; regions: Regions } | { type: 'set-name'; name: string }
+  /** Apps by a few letters; the one that is used from now on, empty: none is. */
+  | { type: 'seek'; text: string } | { type: 'use'; app: string });
 
 /** How far one window of a workspace is that is launched (table 7-3). `gone`: its app did not open it again, and another one does as well. */
 export type Stage = 'waiting' | 'opening' | 'expecting' | 'done' | 'gone' | 'unsure' | 'late' | 'failed' | 'absent' | 'strange' | 'elevated' | 'skipped' | 'stopped';
@@ -135,7 +140,7 @@ export type KeyId = 'switch' | 'app' | 'find';
 export interface BoxView {
   id: string; name: string; icon: string; span?: string; priority: Priority; capacity: number | null; overflow: Overflow;
   /** What it takes: an app, a kind of app, only windows with these words in the title, or a certain window. */
-  takes: { key: string; icon: string; name: string; kind?: true; title?: string; window?: true }[];
+  takes: { key: string; icon: string; name: string; kind?: true; title?: string; window?: true; /** What is used here in its place, where there is none for this system; `choose`: that can be changed. */ here?: string; choose?: true }[];
   /** What is opened when the workspace is launched, and with which app; and for which of these it has one. */
   opens: { key: string; kind: 'file' | 'folder' | 'address'; name: string; with?: string }[]; can: ('file' | 'folder' | 'address')[];
 }
@@ -151,7 +156,7 @@ export type SpaceChange =
   | { what: 'name'; text: string } | { what: 'icon'; icon: string } | { what: 'move'; before: string | null } | { what: 'remove' }
   /** Of a workspace: whether launching it opens what is not open; one more group. */
   | { what: 'open'; on: boolean } | { what: 'add' }
-  | { what: 'take'; app?: string; kind?: string; title?: string } | { what: 'drop'; key: string } | { what: 'priority'; priority: Priority } | { what: 'limit'; capacity: number | null; overflow: Overflow }
+  | { what: 'take'; app?: string; kind?: string; title?: string } | { what: 'drop'; key: string } | { what: 'choose'; key: string } | { what: 'priority'; priority: Priority } | { what: 'limit'; capacity: number | null; overflow: Overflow }
   | { what: 'attach'; target: Target } | { what: 'address'; url: string } | { what: 'detach'; key: string };
 /** What is held for the numbers, in one word for both of a pair. */
 export type NumberKey = 'Alt' | 'Control' | 'Command';
@@ -188,7 +193,7 @@ export type ToHome = { to: 'home' } & (
   | { type: 'pressed'; id: string; keys: string; name: string; error?: string }
   | { type: 'preview'; text: string; app: string | null; windows: string[] }
   /** This group was added; these apps were found. */
-  | { type: 'added'; id: string } | { type: 'sought'; text: string; apps: { id: string; name: string; icon: string }[] });
+  | { type: 'added'; id: string } | { type: 'sought'; text: string; apps: Offer[] });
 export type FromHome = { from: 'home' } & (
   | { type: 'hello' } | { type: 'later' }
   /** The user has clicked: the page itself has told Medeo to keep us running, which only a click can. */

@@ -58,7 +58,7 @@ export function desk(native: Native, able: () => Able, now: () => number, pause:
       }
       const own = [...new Set(ids)].filter(id => id.startsWith(INSTALLED) && !icons.has(id)).map(id => id.slice(INSTALLED.length));
       // Medeo draws them a few at a time, and says how many it is still at.
-      for (let tries = 0, left = own.slice(0, 24); left.length && tries < 20; tries++) {
+      for (let at = 0; at < own.length; at += 24) for (let tries = 0, left = own.slice(at, at + 24); left.length && tries < 20; tries++) {
         const { icons: got, pending } = await native.appIcons(left);
         for (const [id, url] of Object.entries(got)) { const key = INSTALLED + id; if (url) { news[key] = url; icons.set(key, url); } }
         left = left.filter(id => !(id in got));

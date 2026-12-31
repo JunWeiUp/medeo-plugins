@@ -2,6 +2,7 @@
 // com.tencent.xinWeChat on a Mac and Weixin.exe on Windows. The list is data (`data/apps.json`): what each app is for, where to get it,
 // how its titles are made, and which of its windows are none to work in. Medeo may have a newer one; what the user added counts first.
 import packaged from '../../data/apps.json' with { type: 'json' };
+import { KINDS } from '../defaults.ts';
 import { digest, fold, isObject, tidy } from '../text.ts';
 import type { AppSetting, Priority, System } from './types.ts';
 
@@ -11,6 +12,8 @@ export interface CatalogApp {
   id: string;
   /** As the user sees it, by language; `also`: what else it is called. */
   names: Record<string, string>; also?: string[];
+  /** What it is called on that system, where that is another name: the Finder is File Explorer on Windows. */
+  on?: Partial<Record<System, Record<string, string>>>;
   category?: string;
   /** Bundle ids; the file of a program (`Weixin.exe`), or the family name of a packaged app (`MSTeams_8wekyb3d8bbwe`). */
   mac: string[]; windows: string[];
@@ -93,6 +96,10 @@ export interface Book {
   traits(applicationId: string): Traits;
   /** What the user has chosen to use in the place of this app on this computer; empty: nothing. Undefined where nobody has said so. */
   instead(id: string): string | undefined;
+  /** There is none of it for this system, but any app of this kind does as well: a browser is a browser (WF-6). */
+  kindOnly(id: string): string | undefined;
+  /** On this computer a window of `app` is meant where another one says `id`. */
+  means(id: string, app: string): boolean;
 }
 /** Its language, then the one it is a variety of, then English. */
 export const inLocale = (names: Record<string, string>, locale: string): string => names[locale] ?? names[locale.split('-')[0]] ?? names.en ?? Object.values(names)[0] ?? '';
@@ -119,9 +126,11 @@ export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PA
     for (const key of keys) { const known = byKey.get(`mac:${listed(key)}`) ?? byKey.get(`windows:${listed(key)}`); if (known) return known; }
     return (name && byName.get(fold(name))) || ownId(name || ids[0] || keys[0] || '');
   };
+  const others = new Map(settings.flatMap(s => { const other = s.instead?.[here]; return other === undefined ? [] : [[s.id, other] as const]; }));
+  const kindOnly = (id: string) => { const app = apps.get(id); return app?.category && KINDS.includes(app.category) && !app[here].length && !app.get?.[here] && !others.has(id) ? app.category : undefined; };
   // Asked for every window each time a list is drawn: worked out once for each app.
   const seen = new Map<string, string>(), ranks = new Map(catalog.apps.map((a, i) => [a.id, i]));
-  const label = (id: string, locale: string, name = '') => { const app = apps.get(id); return app ? inLocale(app.names, locale) || name : name || id; };
+  const label = (id: string, locale: string, name = '') => { const app = apps.get(id); return app ? inLocale(app.on?.[here] ?? app.names, locale) || name : name || id; };
   return {
     of,
     ofWindow({ application, application_id }) {
@@ -147,7 +156,8 @@ export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PA
       return special.get(this.ofWindow(window))?.find(s => (s.class === undefined || (s.class === '*' ? !!kind : s.class === kind)) && (s.title === undefined || fold(s.title) === title))?.treat;
     },
     traits: applicationId => traits.get(identify(applicationId).key) ?? {},
-    instead: id => settings.find(s => s.id === id)?.instead?.[here],
+    instead: id => others.get(id), kindOnly,
+    means: (id, app) => { if (id === app || others.get(id) === app) return true; const kind = kindOnly(id); return !!kind && kind === apps.get(app)?.category; },
   };
 }
 export const BUILT_IN = book();

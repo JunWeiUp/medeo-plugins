@@ -32,7 +32,7 @@ export interface Sight {
 export function wants(workspace: Pick<Workspace, 'id' | 'containers'>, { windows, placed, bindings, of, book, forKind, ignored }: Sight): Want[] {
   const out: Want[] = [], real = windows.filter(w => w.role !== 'dialog'), openApps = new Set(real.map(w => book.ofWindow(w))), kindsOpen = new Set([...openApps].map(a => book.category(a))), live = new Set(windows.flatMap(w => of(w.id)?.id ?? []));
   const owner = new Map(workspace.containers.flatMap(c => c.windows.map(w => [w.id, c.id] as const))), here = new Map(bindings.map(b => [b.id, b])), boxes = new Set(workspace.containers.map(c => c.id));
-  const app = (id: string) => { const other = book.instead(id); return other ?? id; };
+  const app = (id: string) => book.instead(id) ?? id, kindOf = (r: { app?: string; category?: string }) => r.app ? book.kindOnly(r.app) : r.category;
   // A window that has come but is not known yet may be any of those that are missing: the user is not told that it is not there.
   const nameless = new Map<string, number>();
   for (const w of real) if (!of(w.id)) nameless.set(book.ofWindow(w), (nameless.get(book.ofWindow(w)) ?? 0) + 1);
@@ -47,12 +47,13 @@ export function wants(workspace: Pick<Workspace, 'id' | 'containers'>, { windows
     add({ id: `want:${b.id}`, container: box, app: b.app, binding: b.id, title: b.title });
   }
   // One another computer knows: here it is some window of its app, however many of them there are over there.
-  const any = (container: string, id: string, title = '') => { const own = app(id); if (own && !openApps.has(own) && !wanted.has(own)) add({ id: `want:${container}:${own}`, container, app: own, title }); };
+  const any = (container: string, id: string, title = '') => { const own = app(id); if (own && !book.kindOnly(own) && !openApps.has(own) && !wanted.has(own)) add({ id: `want:${container}:${own}`, container, app: own, title }); };
   for (const c of workspace.containers) {
     for (const w of c.windows) if (!here.has(w.id)) any(c.id, w.app, w.label);
     for (const r of c.rules) if (r.app) any(c.id, r.app);
   }
-  for (const c of workspace.containers) for (const { category: kind } of c.rules) {
+  // A kind of app, or an app there is none of here where any of its kind will do.
+  for (const c of workspace.containers) for (const kind of [...c.windows.filter(w => !here.has(w.id)), ...c.rules].map(kindOf)) {
     if (!kind || kindsOpen.has(kind) || wanted.has(`kind:${kind}`)) continue;
     add({ id: `want:${c.id}:kind:${kind}`, container: c.id, app: forKind(kind) ?? '', kind, title: '' });
   }

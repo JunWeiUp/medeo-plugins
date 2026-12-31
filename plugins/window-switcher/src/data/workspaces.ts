@@ -10,7 +10,7 @@ import { STASH, type AssignmentRule, type By, type LogicalWindow, type Overflow,
 type Known = Pick<DesktopWindow, 'id' | 'title' | 'application' | 'application_id'>;
 /** The rule fits. With both an app or a kind of app and a title, both have to. */
 export function takes(rule: AssignmentRule, { app, title }: { app: string; title: string }, book: Book): boolean {
-  return (rule.app ? rule.app === app || book.instead(rule.app) === app : !!rule.category && rule.category === book.category(app)) && (!rule.title || fold(title).includes(fold(rule.title)));
+  return (rule.app ? book.means(rule.app, app) : !!rule.category && rule.category === book.category(app)) && (!rule.title || fold(title).includes(fold(rule.title)));
 }
 /** A longer title says more than a shorter one or none, the app itself more than its kind. */
 const weight = (rule: AssignmentRule) => fold(rule.title ?? '').length * 2 + (rule.app ? 1 : 0);
@@ -50,7 +50,7 @@ export function assign(windows: readonly Known[], workspace: Pick<Workspace, 'id
   // A window another device knows as one of a container: here it can only be the one window of its app that is left.
   const elsewhere = containers.flatMap(c => c.windows.filter(w => !here.has(w.id)).map(w => ({ app: w.app, container: c.id })));
   for (const w of strange) {
-    const app = book.ofWindow(w), means = elsewhere.filter(e => e.app === app);
+    const app = book.ofWindow(w), means = elsewhere.filter(e => book.means(e.app, app));
     if (means.length === 1 && strange.filter(o => book.ofWindow(o) === app).length === 1) { out.set(w.id, { container: means[0].container, by: 'learned' }); continue; }
     const c = byRule(w, workspace, book);
     out.set(w.id, c ? { container: c.id, by: 'rule' } : { container: null });

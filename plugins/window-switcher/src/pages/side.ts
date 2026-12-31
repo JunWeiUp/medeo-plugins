@@ -124,7 +124,7 @@ function spaceMenu(id: string, x: number, y: number): void { const w = view?.wor
 function rowMenu(id: string, x: number, y: number): void {
   const row = view?.groups.flatMap(g => g.rows).find(r => r.id === id);
   if (!view || !row) return;
-  if (wanted(row)) return show(menuOf(row.name, row.get ? { id: 'get', text: tr('side.get'), run: () => tell({ type: 'get', id }) } : { id: 'open', text: tr('menu.open'), run: () => tell({ type: 'pick', id }) }), x, y, id);
+  if (wanted(row)) return show(menuOf(row.name, row.get ? { id: 'get', text: tr('side.get'), run: () => tell({ type: 'get', id }) } : { id: 'open', text: tr(row.state === 'strange' ? 'launch.do.choose' : 'menu.open'), run: () => tell({ type: 'pick', id }) }), x, y, id);
   const deed = (d: Deed, text: string): Item[] => view!.deeds.includes(d) ? [{ id: d, text, off: !can(d, row), run: () => tell({ type: 'do', id, deed: d }) }] : [], back = (text: string): Item[] => [{ id: 'back', text, run: () => tell({ type: 'pick', id }) }];
   const parts = [...deed('close', tr('menu.close')), ...(row.state === 'minimized' ? back(tr('menu.restore')) : deed('minimize', tr('menu.minimize'))), ...(row.state === 'hidden' ? back(tr('menu.unhide')) : deed('hide', tr(`menu.hide.${view.system}`))), ...deed('quit', tr('menu.quit'))];
   const aside: Item[] = !view.aside ? [] : row.stash ? [{ id: 'unstash', text: tr('menu.unstash'), run: () => tell({ type: 'pick', id }) }] : [{ id: 'stash', text: tr('menu.stash'), off: !!row.stays, run: () => tell({ type: 'assign', id, container: STASH }) }];

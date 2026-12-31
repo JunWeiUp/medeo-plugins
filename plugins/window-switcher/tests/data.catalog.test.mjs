@@ -68,3 +68,11 @@ test('a shortcut as it is pressed, as Medeo takes it, and as it is read', () => 
   assert.deepEqual([tidyChord('Alt+Control+1'), isChord('Shift+1'), isChord('Control+?'), isChord('A')], ['Control+Alt+1', false, false, false]);
   assert.deepEqual([chordName('Control+Alt+Shift+Command+1', false), chordName('Command+Control+1', true), chordName('Control+Space', false, '空格'), chordName('Command+`', false)], ['⌃⌥⇧⌘1', 'Ctrl+Win+1', '⌃空格', '⌘`']);
 });
+test('what stands for an app on the other system: the one the user has chosen; for browsers and terminals any of them; else only the app itself (B28, B30)', () => {
+  const mac = book(), pc = book([{ id: 'xcode', show: true, move: true, pauseKeys: false, instead: { windows: 'vscode' } }, { id: 'notes', show: true, move: true, pauseKeys: false, instead: { windows: '' } }], undefined, 'windows');
+  assert.deepEqual([mac.kindOnly('safari'), pc.kindOnly('safari'), pc.kindOnly('iterm'), pc.kindOnly('chrome'), pc.kindOnly('xcode'), pc.kindOnly('mail')], [undefined, 'browse', 'terminal', undefined, undefined, undefined]);
+  assert.deepEqual([pc.means('safari', 'edge'), pc.means('safari', 'terminal'), pc.means('xcode', 'vscode'), pc.means('xcode', 'obsidian'), pc.means('notes', ''), mac.means('safari', 'chrome'), mac.means('xcode', 'vscode'), mac.means('xcode', 'xcode')], [true, false, true, false, true, false, false, true]);
+  // One the user has chosen something for is not any browser any more.
+  const own = book([{ id: 'safari', show: true, move: true, pauseKeys: false, instead: { windows: 'firefox' } }], undefined, 'windows'); assert.deepEqual([own.kindOnly('safari'), own.means('safari', 'edge'), own.means('safari', 'firefox')], [undefined, false, true]);
+});
+test('one app with another name on each system', () => { const mac = book(), pc = book([], undefined, 'windows'); assert.deepEqual([mac.label('files', 'zh-CN'), pc.label('files', 'zh-CN'), pc.label('files', 'zh-TW'), pc.label('files', 'fr'), pc.label('chrome', 'zh-CN')], ['访达', '文件资源管理器', '檔案總管', 'File Explorer', 'Chrome']); });
