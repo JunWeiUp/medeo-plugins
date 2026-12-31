@@ -28,6 +28,8 @@ export function fakeMedeo(options = {}) {
   /** Windows were changed: Medeo says so, once. */
   let ringing = false;
   m.changed = windows => { if (windows) m.windows = windows; m.revision++; if (!ringing) { ringing = true; queueMicrotask(() => { ringing = false; signal('windows'); }); } };
+  /** The display most of a window is on. */
+  const displayOf = f => { const on = ({ frame: s }) => Math.max(0, Math.min(f.x + f.width, s.x + s.width) - Math.max(f.x, s.x)) * Math.max(0, Math.min(f.y + f.height, s.y + s.height) - Math.max(f.y, s.y)); return m.screens.reduce((best, s) => on(s) > on(best) ? s : best).id; };
   const edit = (id, more) => m.changed(m.windows.map(w => w.id === id ? { ...w, ...more } : w));
   /** The user, or Medeo, goes to a window. */
   m.front = id => { const w = one(id); if (w) m.changed([{ ...w, focused: true, minimized: false, hidden: false, parked: false, space: 'here' }, ...m.windows.filter(o => o !== w).map(o => ({ ...o, focused: false, ...(o.application_id === w.application_id && !o.parked ? { hidden: false } : {}) }))]); };
@@ -79,7 +81,7 @@ export function fakeMedeo(options = {}) {
       wrong('activate', id); m.front(id); return { focused: true };
     }),
     'window_management.edges': settle(args => { m.edges = args; return { watching: args.edges, trackpad: args.trackpad ? 'on' : 'off' }; }), 'window_management.edge_events': () => m.queue.edges.splice(0),
-    'window_management.set_frames': settle(({ items }) => rows(items.map(i => i.id), id => { wrong('set_frames', id); if (!one(id)) throw new Error('resource_missing'); const { id: _, ...frame } = items.find(i => i.id === id); frame.width = Math.max(frame.width, m.smallest); edit(id, { frame }); return { frame, resized: true }; })),
+    'window_management.set_frames': settle(({ items }) => rows(items.map(i => i.id), id => { wrong('set_frames', id); if (!one(id)) throw new Error('resource_missing'); const { id: _, ...frame } = items.find(i => i.id === id); frame.width = Math.max(frame.width, m.smallest); edit(id, { frame, display_id: displayOf(frame) }); return { frame, resized: true }; })),
     'window_management.hide': settle(({ ids }) => rows(ids, id => { wrong('hide', id); const w = one(id); if (!w) throw new Error('resource_missing'); if (w.parked) return { by: null }; edit(id, { parked: true, hidden: true, focused: false }); return { by: 'application' }; })),
     'window_management.show': settle(({ ids }) => rows(ids ?? m.windows.filter(w => w.parked).map(w => w.id), id => { const w = one(id); if (!w) throw new Error('resource_missing'); if (!w.parked) return { by: null, frame: w.frame }; edit(id, { parked: false, hidden: false }); return { by: 'application', frame: w.frame }; })),
     'window_management.act': settle(({ action, ids, application_ids }) => {

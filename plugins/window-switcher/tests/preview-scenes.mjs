@@ -27,6 +27,8 @@ export const SCENES = {
   save: { medeo: s => ({ storage: saved(pinned(), []), windows: ARRANGED(s) }), then: async ({ fake, win, W, H }) => { await wait(600); fake.changed([...fake.windows, ZSH({ win, W, H })]); } },
   /** WF-6 and figure 13: where the groups are, on one display and on two. */
   layout: { medeo: s => ({ storage: saved({ ...pinned({ group: 'use' }), laid: ['w1'] }, undefined, 'w1'), windows: ARRANGED(s) }), then: async ({ fake }) => { await wait(400); fake.layout?.(); } },
+  /** WF-5: of two displays one is unplugged. */
+  unplug: { medeo: s => ({ storage: saved({ ...pinned({ group: 'use' }), laid: ['w1'] }, undefined, 'w1'), windows: ARRANGED(s).map(w => w.application === 'Google Chrome' ? { ...w, display_id: '2', frame: { x: s.W, y: 50, width: s.W, height: s.H - 70 } } : w) }), then: async ({ fake }) => { await wait(1200); fake.plug?.(false); } },
   flat: { medeo: { storage: saved(pinned({ group: 'none' }), []) } },
   states: { medeo: { storage: saved(pinned(), []) }, then: async ({ fake }) => { await wait(300); fake.edit('cl', { minimized: true }); fake.edit('ob', { hidden: true }); fake.edit('fd', { reason: 'not_answering' }); fake.edit('zs', { reason: 'elevated', limits: ['move', 'hide', 'close', 'minimize'] }); } },
   denied: { medeo: { trusted: false, storage: saved({ ...pinned(), told: ['intro', 'first'] }, []) } },

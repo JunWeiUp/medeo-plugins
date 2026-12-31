@@ -1,7 +1,7 @@
 // The keeper against a pretended desktop: windows that move, hide, refuse, quit and come back with other ids.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BOTH, DEV, F, L, LAP, LEFT, R, RIGHT, WEB, WIDE, at, box, near, rule, space, two, world } from './world.mjs';
+import { BOTH, DEV, F, L, LAP, LEFT, R, RIGHT, WEB, WIDE, at, box, near, rule, screen, space, two, world } from './world.mjs';
 
 test('a workspace: its windows in their places, everything else hidden; the next one the other way round', async () => {
   const w = await two();
@@ -157,6 +157,27 @@ test('another set of displays: each has its own places; the same one again moves
   await w.keeper.undo(w.windows);
   assert.deepEqual(w.of('Docs').frame, there, 'moves that happen by themselves can be undone as well');
 });
+test('two displays unplugged and plugged in again: both times the windows go to their places for these displays, and each time can be taken back (SM18)', async () => {
+  const LEFTMOST = screen('left', -1920, 1920, 1080), all = [LEFTMOST, LAP, WIDE], w = await two({ screens: all, spaces: [space('w1', WEB, DEV, box('mail', rule('Maily')))] });
+  const see = () => ['Docs', 'x.ts', 'inbox'].map(t => ({ ...w.of(t).frame }));
+  await w.region('web', at('left', 0, 0, 1, 1)); await w.region('dev', at('wide', ...LEFT)); await w.region('mail', at('lap', 0, 0, 1, 1)); await w.go('w1');
+  const there = see(); assert.deepEqual(there.map(f => f.x), [-1920, 1500, 0]);
+  w.screens = [LAP]; w.of('Docs').frame = F(20); w.of('x.ts').frame = F(40); const thrown = see();
+  assert.equal((await w.keeper.displays(w.windows)).moved, 3); const small = see(); for (const f of small) assert.ok(f.x >= 0 && f.x + f.width <= 1500, JSON.stringify(small));
+  w.screens = all; assert.equal((await w.keeper.displays(w.windows)).moved, 3); assert.deepEqual(see(), there, 'where they were');
+  await w.keeper.undo(w.windows); assert.deepEqual(see(), small); await w.keeper.undo(w.windows); assert.deepEqual(see(), thrown);
+});
+test('the same displays again after others, as after waking up: what the system has left on another one goes back, and what the user has moved by a little stays', async () => {
+  const w = await two({ screens: [LAP, WIDE], spaces: BOTH }); await w.region('web', at('wide', 0, 0, 1, 1)); await w.go('w1'); const there = w.of('Docs').frame, mine = { ...R, x: 700 };
+  w.of('x.ts').frame = mine; w.keeper.seen([LAP, WIDE]); assert.equal(await w.keeper.displays(w.windows), undefined, 'nothing was different');
+  w.keeper.seen([LAP]); w.of('Docs').frame = F(400); assert.equal((await w.keeper.displays(w.windows)).moved, 1); assert.deepEqual([w.of('Docs').frame, w.of('x.ts').frame], [there, mine]);
+  assert.equal(await w.keeper.displays(w.windows), undefined, 'and once is enough');
+});
+test('after the computer was started the windows of one app after the other go to their places, and are all taken back at once (R12)', async () => {
+  const w = await two({ spaces: BOTH }); await w.go('w1'); await w.wait(1500); w.windows = []; await w.start(); w.moves.length = 0;
+  const docs = w.open('Webby', 'Docs', { frame: F(5) }); await w.wait(2000); const code = w.open('Devy', 'x.ts', { frame: F(9) }); await w.wait(2000);
+  assert.deepEqual([docs.frame, code.frame, w.moves], [L, R, [1, 2]]); await w.keeper.undo(w.windows); assert.deepEqual([docs.frame, code.frame], [F(5), F(9)]);
+});
 test('auto-reposition is off: nothing moves, also when a workspace is shown; an app the user keeps for himself is neither moved nor hidden (R16)', async () => {
   const w = await two({ screens: [LAP, WIDE] });
   w.left.add('Notey'); await w.go('w1');
@@ -180,6 +201,8 @@ test('an app that puts its window back to where it wants it is told once more, a
   assert.deepEqual(docs.frame, L);
   docs.frame = F(77); await w.wait(5000);
   assert.deepEqual(docs.frame, F(77), 'now it is the user');
+  await w.go('w1'); assert.deepEqual(docs.frame, L); await w.keeper.undo(w.windows); await w.wait(5000); assert.deepEqual(docs.frame, F(77), 'nor when it was taken back at once');
+  await w.go('w1'); await w.keeper.restore(w.windows); const was = { ...docs.frame }; assert.ok(!near(was, L)); await w.wait(5000); assert.deepEqual(docs.frame, was);
 });
 test('a small window over everything else is neither hidden nor moved, nor gone to', async () => {
   const w = await two({ spaces: [space('w1', box('web', { app: 'chrome' })), space('w2', DEV)] }), chrome = { application_id: 'com.google.Chrome' };

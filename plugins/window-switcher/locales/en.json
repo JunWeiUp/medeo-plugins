@@ -269,6 +269,8 @@
   "menu.quit": "Quit App",
   "menu.restore": "Restore",
   "menu.unhide": "Show App Again",
+  "moved.displays": "Arranged for “{set}”: {n} windows moved",
+  "moved.displays.one": "Arranged for “{set}”: {n} window moved",
   "moved.pause": "Pause Auto-reposition",
   "moved.toast": "{n} windows repositioned",
   "moved.toast.one": "{n} window repositioned",

@@ -39,8 +39,9 @@ export const nameOf = (row: Pick<Row, 'name' | 'title'>) => [row.name, row.title
 export function spaces(ports: Ports) {
   const { kept, switching, tr } = ports, ids = () => kept.shared.workspaces;
   const undoing = (also?: () => Promise<unknown>) => ({ id: 'undo', label: tr('moved.undo'), run: async () => { await also?.(); await undo(); } });
-  /** Windows were moved: how many, and how to have it back (R12). By themselves, unless `undo`: what else the user takes back with it. */
-  function tellMoved(moved: number, by?: { undo(): Promise<unknown> }): void { if (moved) ports.say({ text: tr('moved.toast', { n: moved }), actions: by ? [undoing(by.undo)] : [undoing(), { id: 'pause', label: tr('moved.pause'), run: () => kept.set({ reposition: false }) }] }); }
+  /** Windows were moved: how many, and how to have it back (R12). By themselves, unless `undo`: what else the user takes back with it. `set`: for
+   * these displays, which have only just come (WF-5). */
+  function tellMoved(moved: number, { undo: also, set }: { undo?(): Promise<unknown>; set?: string } = {}): void { if (moved) ports.say({ text: set === undefined ? tr('moved.toast', { n: moved }) : tr('moved.displays', { n: moved, set }), actions: also ? [undoing(also)] : [undoing(), { id: 'pause', label: tr('moved.pause'), run: () => kept.set({ reposition: false }) }] }); }
   async function undo(): Promise<void> {
     const { windows: list } = await ports.read(), { focus } = await ports.keep().undo(list);
     ports.changed();

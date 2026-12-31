@@ -269,6 +269,8 @@
   "menu.quit": "結束應用程式",
   "menu.restore": "還原",
   "menu.unhide": "重新顯示應用程式",
+  "moved.displays": "已按「{set}」排好，移動了 {n} 個視窗",
+  "moved.displays.one": "已按「{set}」排好，移動了 {n} 個視窗",
   "moved.pause": "暫停自動歸位",
   "moved.toast": "移動了 {n} 個視窗",
   "moved.toast.one": "移動了 {n} 個視窗",

@@ -53,18 +53,21 @@ export interface Ports {
   /** Writes down what is known of the windows. Nothing moves before that is done: it says where they were. */
   flush(): Promise<void>;
 }
-/** Everything one step did. */
-interface Step { moved: Move[]; hid: string[]; shown: string[]; was: Workspace | undefined; focus?: string }
+/** Everything one step did. `came`: when these windows had come back by themselves. */
+interface Step { moved: Move[]; hid: string[]; shown: string[]; was: Workspace | undefined; focus?: string; came?: number }
 /** What there is to tell about it. `shown`: windows that were out of sight and are back. */
 export interface Done { focus?: string; moved: number; hid: number; shown?: number; suggested: boolean; stubborn: string[] }
 const STEPS = 10;
 /** Whoever drags a window has let it go by then. A window that is in view this long was brought back by the user: before that it may
  * be Medeo that ends and shows all of them. */
 const DRAG_MS = 500, BACK_MS = 5000;
+/** After the computer was started windows come back one after the other: what is put into place within this time is one step (R12). */
+const TOGETHER_MS = 10_000;
 
 export function keeper(ports: Ports) {
   const known = ports.windows, history: Step[] = [], seen = new Map<string, number>();
-  let shape = '', on = false, work: Promise<unknown> = Promise.resolve(), joint: Step | undefined, began: number | undefined;
+  /** `other`: another set of displays was there in between, and the system may have moved windows to them. */
+  let shape = '', other = false, on = false, work: Promise<unknown> = Promise.resolve(), joint: Step | undefined, began: number | undefined;
   /** One thing after the other: a look at the windows must not see half of a switch. */
   const alone = <T>(job: () => Promise<T>): Promise<T> => { const next = work.then(job); work = next.catch(() => {}); return next; };
   /** Steps that belong together are undone together: a window goes back to where it was before the first one. */
@@ -77,6 +80,8 @@ export function keeper(ports: Ports) {
   const took = (step: Step) => {
     if (!step.moved.length && !step.hid.length && !step.shown.length) return;
     if (joint) { merge(joint, step); if (history.at(-1) === joint) return; step = joint; }
+    const last = history.at(-1);
+    if (step.came && last?.came && step.came - last.came < TOGETHER_MS && last.was?.id === step.was?.id) { merge(last, step); last.came = step.came; return; }
     history.push(step); if (history.length > STEPS) history.shift();
   };
   /** Which windows are out of sight by us, for the next time Medeo starts. */
@@ -138,14 +143,17 @@ export function keeper(ports: Ports) {
   const mayMove = (w: Window) => !asleep(w) && !w.fullscreen && w.role !== 'dialog' && !ports.leave(w) && !ports.aside(w) && !w.limits?.includes('move') && !known.unsure.has(w.id);
   const loose = (w: Window) => ports.traits(w).loose;
   const shapeOf = (screens: ManagedScreen[]) => JSON.stringify(displays.keysOf(screens).map(({ key, screen: { frame: f } }) => [key, f.x, f.y, f.width, f.height]));
-  /** The windows of the workspace that is shown, to where they belong now. */
-  async function straighten(windows: readonly Window[], workspace: Workspace, screens: ManagedScreen[], which: (w: Window) => boolean): Promise<Done> {
-    const { goal, suggested } = areas(screens, workspace), placed = ports.assigned(windows, workspace), mine = new Set(workspace.containers.map(c => c.id));
-    const { moved, stubborn } = await arrange(windows, moves(windows.filter(w => which(w) && mayMove(w) && mine.has(placed.get(w.id)?.container ?? '')), w => goal(w, placed.get(w.id)!.container!), loose), screens, false);
-    took({ moved, hid: [], shown: [], was: workspace });
-    return { moved: moved.length, hid: 0, suggested: moved.length > 0 && suggested.length > 0, stubborn };
+  /** The windows of the workspace that is shown, to where they belong now. `came`: only these, which have come back; `strayed`: only those that are
+   * on another display than they belong on. */
+  async function straighten(windows: readonly Window[], workspace: Workspace, screens: ManagedScreen[], { came, strayed }: { came?: readonly Window[]; strayed?: boolean } = {}): Promise<Done> {
+    const { goal, suggested } = areas(screens, workspace), placed = ports.assigned(windows, workspace), mine = new Set(workspace.containers.map(c => c.id)), on = (f: WindowFrame) => displays.regionOf(f, screens)?.display;
+    const off = moves((came ?? windows).filter(w => mayMove(w) && mine.has(placed.get(w.id)?.container ?? '')), w => goal(w, placed.get(w.id)!.container!), loose);
+    const { moved, stubborn } = await arrange(windows, strayed ? off.filter(m => on(m.from) !== on(m.to)) : off, screens, false);
+    took({ moved, hid: [], shown: [], was: workspace, ...(came ? { came: ports.now() } : {}) });
+    // With those that were put into place just before: all of them are undone at once.
+    return { moved: moved.length && came && !joint ? history.at(-1)!.moved.length : moved.length, hid: 0, suggested: moved.length > 0 && suggested.length > 0, stubborn };
   }
-  /** Apps that go back to a place of their own right after they were moved are told once more. */
+  /** Apps that go back to a place of their own right after they were moved are told once more, unless that was taken back. */
   const twice = new Map<string, { to: WindowFrame; due: number }>();
   async function insist(windows: readonly Window[]): Promise<void> {
     const now = ports.now(), list: Move[] = [];
@@ -216,7 +224,7 @@ export function keeper(ports: Ports) {
       else if (workspace && ports.repositions() && ready.length) {
         const placed = ports.assigned(windows, workspace), own = new Set(workspace.containers.map(c => c.id)), mine = ready.filter(w => own.has(placed.get(w.id)?.container ?? ''));
         known.settle(mine);
-        done = await straighten(windows, workspace, await ports.screens(), w => mine.includes(w));
+        done = await straighten(windows, workspace, await ports.screens(), { came: mine });
       }
       const waiting = windows.filter(arriving);
       if (waiting.length) ports.later(waiting.some(w => now - known.live(w.id)!.since < SETTLE) ? SETTLE + 50 : LATE);
@@ -272,15 +280,18 @@ export function keeper(ports: Ports) {
     join: (): { done(): boolean } => { const step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() }; joint = step; return { done: () => { if (joint === step) joint = undefined; return history.at(-1) === step; } }; },
     /** It is the one that is shown from now on, though none of its windows is open: they come one after the other. */
     enter: (workspace: Workspace, windows: readonly Window[]) => alone(async () => { await known.look(windows); shape = shapeOf(await ports.screens()); await ports.setWorkspace(workspace); known.settle(windows); }),
-    /** The displays changed, or the computer woke up. Undefined where nothing had to be done. */
+    /** These are the displays just now, though maybe not for long. */
+    seen(screens: ManagedScreen[]): void { if (screens.length && shapeOf(screens) !== shape) other = true; },
+    /** The displays changed. Where it is the same set again, as after the computer woke up, only what the system has left on another display goes
+     * back: whatever else is not in its place was moved by the user. Undefined where nothing had to be done. */
     displays: (windows: readonly Window[]) => alone(async (): Promise<Done | undefined> => {
-      const screens = await ports.screens(), now = shapeOf(screens), workspace = ports.workspace();
-      if (!on || now === shape || !screens.length) return undefined;
+      const screens = await ports.screens(), now = shapeOf(screens), strayed = now === shape, workspace = ports.workspace();
+      if (!on || (strayed && !other) || !screens.length) return undefined;
       for (let n = 0; n < 20 && ports.dragging(); n++) await ports.pause(DRAG_MS);
-      shape = now;
+      shape = now; other = false;
       if (!workspace || !ports.repositions()) return undefined;
       await known.look(windows);
-      const done = await straighten(windows, workspace, screens, () => true);
+      const done = await straighten(windows, workspace, screens, { strayed });
       return done.moved ? done : undefined;
     }),
     /** A sidebar was pinned, or a place was changed: the windows of the workspace that is shown, to where they belong. */
@@ -288,13 +299,14 @@ export function keeper(ports: Ports) {
       const workspace = ports.workspace();
       if (!on || !workspace) return undefined;
       await known.look(windows);
-      return straighten(windows, workspace, await ports.screens(), () => true);
+      return straighten(windows, workspace, await ports.screens());
     }),
     /** Takes back the last step as a whole. A window that was moved since is the user's. */
     undo: (windows: readonly Window[]) => alone(async (): Promise<{ focus?: string }> => {
       const step = history.pop();
       joint = undefined;
       if (!step) return {};
+      for (const { id } of step.moved) twice.delete(id);
       const here = new Map(windows.map(w => [w.id, w]));
       const { moved } = await put(step.moved.filter(m => here.has(m.id) && displays.close(here.get(m.id)!.frame, m.to)).map(m => ({ id: m.id, from: m.to, to: m.from })), []);
       for (const { id, to } of moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
@@ -311,6 +323,7 @@ export function keeper(ports: Ports) {
       await known.look(windows);
       const screens = await ports.screens(), step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() };
       const list = windows.flatMap(w => { const before = known.of(w.id)?.before, area = before && visible(before, screens); return before && area ? [{ id: w.id, from: w.frame, to: displays.regionOf(before, screens) ? before : displays.inside(before, area) }] : []; });
+      twice.clear();
       const { moved } = await put(list, []);
       step.moved = moved;
       for (const { id } of moved) known.edit(known.of(id)!, { before: undefined, at: undefined });

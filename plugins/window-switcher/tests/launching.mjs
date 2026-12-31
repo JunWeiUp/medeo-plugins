@@ -9,3 +9,7 @@ export const row = (t, name) => t.launch()?.rows.find(r => r.name === name), gro
 export const shown = t => until(() => t.side()?.launch && t.side().workspaces[0].count === 5, 'the workspaces');
 export const launch = async (t, id = 'w1') => { t.fromSide({ type: 'workspace', id }); await until(() => t.launch(), 'the panel'); };
 export const left = t => until(() => t.launch()?.over, 'what is left'), ends = (t, line = '窗口已排好') => until(() => !t.shows('launch') && t.toastText() === line, 'the end');
+/** WeChat is left where it is; the workspace has it and Medeo. */
+export const STAYS = [{ id: 'wechat', show: true, move: false, pauseKeys: false, names: {}, builtin: true }], TALK = { Medeo: ['秋日短片 · 分镜'], 微信: ['产品群'] };
+/** Its windows that were moved or hidden. */
+export const touched = (medeo, app) => ['set_frames', 'hide'].flatMap(n => medeo.args(`window_management.${n}`)).flatMap(a => a.ids ?? a.items.map(i => i.id)).filter(id => id.endsWith(`-${app}`));

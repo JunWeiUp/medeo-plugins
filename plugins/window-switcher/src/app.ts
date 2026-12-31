@@ -593,9 +593,9 @@ export function run(context: PluginContext) {
   signal('windows', async () => { desk.windowsChanged(); lookSoon(LOOK_MS); await refresh(); });
   let rest: (() => void) | undefined;
   signal('displays', async () => {
-    desk.screensChanged(); await side.displays(); void layouting.refresh().catch(warn('layout'));
+    desk.screensChanged(); await side.displays(); keep.seen(desk.now().screens); void layouting.refresh().catch(warn('layout'));
     // The sidebars follow at once, the windows only when nobody plugs and unplugs any more.
-    rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); spaces.tellMoved(done.moved); } })().catch(warn('displays')));
+    rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { const { screens } = desk.now(); desk.windowsChanged(); if (!launch.active()) spaces.tellMoved(done.moved, { set: displays.current(kept.displays, screens)?.name || setName(screens) }); } })().catch(warn('displays')));
   });
   /** A window itself was dragged onto a group of the sidebar (B20). An area is named by the number of the sidebar and the group. */
   async function dragged({ kind, window, area }: DropEvent): Promise<void> {

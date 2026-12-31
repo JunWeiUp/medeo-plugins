@@ -34,6 +34,8 @@ function drawDesk() {
   }
 }
 fake.on(e => { if (e.channel === 'windows') drawDesk(); });
+/** The second display is unplugged, and the system puts its windows on the first; or it is there again. */
+fake.plug = on => { fake.screens = on ? screens : screens.slice(0, 1); for (const s of screens) line.get(s.id).style.display = fake.screens.includes(s) ? '' : 'none'; fake.changed(fake.windows.map(w => fake.screens.some(s => s.id === w.display_id) ? w : { ...w, display_id: '1', frame: { ...w.frame, x: Math.max(0, w.frame.x - W) } })); fake.signal('displays'); };
 
 // The plugin's windows: a frame each, shown and hidden as Medeo would.
 const bar = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:absolute;display:none;align-items:center;justify-content:center;height:28px;z-index:5;border-radius:10px 10px 0 0;background:light-dark(#ececec,#2b2b2b);font-weight:600' }));
