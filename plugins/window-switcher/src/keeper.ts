@@ -199,7 +199,9 @@ export function keeper(ports: Ports) {
     const free = windows.filter(w => w.parked && (ports.aside(w) || (ports.leave(w) && !stashed(w))));
     if (!free.length) return;
     for (const w of free) { const b = known.of(w.id); if (b?.stash !== undefined) known.edit(b, { stash: undefined }, true); }
-    await back(windows, free.map(w => w.id));
+    const rows = await bringBack(windows, free.map(w => w.id));
+    // Its app does not answer just now: it is asked again, as nobody else will.
+    if (rows.some(r => r.error && r.error !== 'resource_missing')) ports.later(BACK_MS);
   }
   /** After a restart: those that were out of sight are so again, as soon as they are known for certain. Not the one the user is in. */
   const coming = new Set<string>();

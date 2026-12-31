@@ -193,6 +193,8 @@ test('what the user does not want on the lists, or not have hidden, comes back i
   const w = await two(); await w.go('w1'); assert.deepEqual(w.hid(), ['inbox', 'todo', 'x.ts']); w.left.add('Notey'); await w.wait(500); assert.deepEqual(w.hid(), ['inbox', 'x.ts']);
   const mail = w.of('inbox'); w.recog.edit(w.recog.of(mail.id), { stash: w.clock }, true); w.left.add('Maily'); await w.wait(500); assert.deepEqual(w.hid(), ['inbox', 'x.ts'], 'not what the user has put aside'); w.ignored.add('Maily'); await w.wait(500); assert.deepEqual([w.hid(), w.recog.of(mail.id).stash], [['x.ts'], undefined]);
   await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), ['x.ts']);
+  // Its app does not answer just then: it is tried again.
+  w.refuse = { Devy: 'application_busy' }; w.timers.length = 0; w.left.add('Devy'); await w.look(); assert.deepEqual([w.hid(), w.timers.includes(5000)], [['x.ts'], true]); w.refuse = {}; await w.look(); assert.deepEqual(w.hid(), []);
 });
 test('turned off in the middle of a switch: what is under way hides and moves nothing more; and a launch does not bring back a workspace that was left meanwhile (R17)', async () => {
   const w = await two(), all = w.windows.length, going = w.keeper.show(w.spaces[0], w.windows, 'auto'), later = w.keeper.straighten(w.windows), off = w.keeper.release(), last = w.keeper.away([w.of('todo').id], w.windows);

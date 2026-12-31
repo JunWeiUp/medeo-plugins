@@ -43,7 +43,8 @@ export function toaster(ports: Ports) {
       stop(); said = next; const mine = ++n;
       const free = await ports.area();
       if (mine !== n) return;
-      if (!free) { said = undefined; return; }
+      // What was there before goes all the same: nobody else would take it away now.
+      if (!free) { away(); return; }
       area = free;
       // The page is made out of the way, and draws only once it has said how large it will be.
       if (there) send(); else await ports.open(boundsOf(free, { width: MARGIN * 4, height: MARGIN * 3 })).then(() => { visible = true; }, error => { said = undefined; ports.failed(error); });

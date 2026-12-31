@@ -63,6 +63,9 @@ test('no display, or no room for another window: nothing is shown, and the next 
   delete w.area; w.refuse = true; await w.toast.say({ text: 'two' }); assert.deepEqual([w.failed, w.toast.showing()], [['window_limit'], undefined]);
   w.refuse = false; await w.toast.say({ text: 'three' }); await w.settle(); assert.equal(w.last().type, 'in');
 });
+test('one that cannot be shown takes the one before away with it: nobody else would', async () => {
+  const w = world(); void w.toast.say({ text: 'one' }); await w.settle(); assert.ok(w.visible); w.area = null; await w.toast.say({ text: 'two' }); await w.wait(FADE); assert.deepEqual([w.visible, w.toast.showing()], [false, undefined]);
+});
 test('a long text is no wider than the display', () => assert.deepEqual(boundsOf({ x: -500, y: 0, width: 400, height: 300 }, { width: 900, height: 120 }), { x: -500, y: 300 - 120 - ABOVE + MARGIN, width: 400, height: 120 }));
 
 test('texts: values, another word for one, and parts that stand out', () => {
