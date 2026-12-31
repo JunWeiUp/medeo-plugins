@@ -133,8 +133,11 @@ export type ToAll = { to: 'all'; type: 'icons'; icons: Record<string, string> };
 
 // ---------------------------------------------------------------- the window of Window Management: what it is, and its settings
 export type Tab = 'spaces' | 'common' | 'keys' | 'apps' | 'ignore' | 'learn';
-/** `intro`: before it is on. `contexts`: the user says whose shortcuts count. `grant`: the system has to let Medeo see windows first. */
-export type HomeStep = 'intro' | 'contexts' | 'grant' | 'settings';
+/** `intro`: before it is on. `device`: the same on another computer of somebody who has workspaces already (WF-6). `contexts`: the user says whose
+ * shortcuts count. `grant`: the system has to let Medeo see windows first. */
+export type HomeStep = 'intro' | 'device' | 'contexts' | 'grant' | 'settings';
+/** What came along with the account: from which computer, and how many groups each has. */
+export interface Brought { from: string; workspaces: { name: string; icon: string; groups: number }[] }
 export type KeyId = 'switch' | 'app' | 'find';
 /** A group of a workspace, as it is edited (figure 9 of the additions). */
 export interface BoxView {
@@ -187,7 +190,7 @@ export interface SettingsView {
   keeps: boolean;
 }
 export type ToHome = { to: 'home' } & (
-  | { type: 'step'; step: Exclude<HomeStep, 'settings'>; system: System; keeps: boolean; /** It came by itself: over the windows, without a title bar and without the keyboard (R8). */ quiet?: true; /** Contexts was asked to quit, or did not. */ contexts?: 'quitting' | 'stuck' }
+  | { type: 'step'; step: Exclude<HomeStep, 'settings'>; system: System; keeps: boolean; /** It came by itself: over the windows, without a title bar and without the keyboard (R8). */ quiet?: true; /** Contexts was asked to quit, or did not. */ contexts?: 'quitting' | 'stuck'; brought?: Brought }
   | { type: 'settings'; view: SettingsView; tab?: Tab }
   /** What became of keys that were pressed: they can be used, or why not. */
   | { type: 'pressed'; id: string; keys: string; name: string; error?: string }

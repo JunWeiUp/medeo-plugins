@@ -8,6 +8,7 @@ import { texts } from '../i18n.ts';
 import type { FromHome, HomeStep, SettingsView, Tab, ToAll, ToHome } from '../messages.ts';
 import { actions, app, field, input, name, pick, row, rows, small, toggle } from './controls.ts';
 import { button, el, icons, send, steady } from './dom.ts';
+import { face } from './shapes.ts';
 import { spacesPage } from './spaces.ts';
 
 const root = document.getElementById('home')!, t = texts(), tr = t.tr, TABS: Tab[] = ['spaces', 'common', 'keys', 'apps', 'ignore', 'learn'];
@@ -41,6 +42,13 @@ const steps: Record<Exclude<HomeStep, 'settings'>, (m: NonNullable<typeof now>) 
     ...(m.quiet ? [heading(tr('plugin.name'))] : []), el('p', {}, tr('intro.what')),
     el('dl', { class: 'facts' }, ...(['reads', 'not', 'local', 'changes'] as const).flatMap(k => [el('dt', {}, tr(`intro.${k}`)), el('dd', {}, tr(`intro.${k}.detail${k === 'changes' ? `.${m.system}` : ''}`))])),
     actions(off(name(button(tr('intro.on'), 'on', turnOn, 'primary'), 'on')), button(tr('intro.later'), 'later', () => tell({ type: 'later' }))), ...said(),
+  ],
+  // Everything is there but this computer (WF-6): what it does was read on the other one, so one line says it here.
+  device: m => [
+    ...(m.quiet ? [heading(tr('plugin.name'))] : []), el('p', {}, tr('device.found', { device: m.brought!.from, n: m.brought!.workspaces.length })),
+    el('div', { class: 'brought', testid: 'brought' }, ...m.brought!.workspaces.map((w, i) => el('div', {}, face(w, i), el('b', { class: 't' }, w.name), el('span', { class: 'note' }, tr('device.groups', { n: w.groups }))))),
+    el('p', {}, tr('device.untouched')), el('p', { class: 'note' }, tr(`device.what.${m.system}`)),
+    actions(off(name(button(tr('device.on'), 'on', turnOn, 'primary'), 'on')), button(tr('intro.later'), 'later', () => tell({ type: 'later' }))), ...said(),
   ],
   contexts: m => [
     heading(tr('contexts.title')), el('p', {}, tr('contexts.which')),

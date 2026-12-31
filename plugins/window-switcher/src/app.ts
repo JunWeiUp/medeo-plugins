@@ -29,7 +29,7 @@ import { layouts as layoutsOf } from './layouts.ts';
 import { launching as launchingOf, type Item as Opening } from './launch.ts';
 import { launchpad } from './launchpad.ts';
 import { canLearn, letters, meant, teach } from './learned.ts';
-import type { Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
+import type { Brought, Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
 import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { offers as offersOf } from './offers.ts';
@@ -42,7 +42,7 @@ import { sidebars, type Why } from './side.ts';
 import { follow, followApps, groupsOf, inRange, keyOf, lasting, moved, numbersOf, type Group } from './sidebar.ts';
 import { nameOf, spaces as spacesOf } from './spaces.ts';
 import { switching as switchingOf } from './switching.ts';
-import { freshId, printed } from './text.ts';
+import { freshId, isObject, printed } from './text.ts';
 import { toaster, type Said } from './toast.ts';
 import { shown as shownTitle } from './data/titles.ts';
 import { groupViews, panelView } from './views.ts';
@@ -51,7 +51,7 @@ import { wants, type Want } from './wants.ts';
 
 /** Windows that changed are looked at so much later, and what is known of them is written down later still, but before their order is
  * (`LATER_MS` in src/keeping.ts), which means nothing without it. */
-const LOOK_MS = 300, KEEP_MS = 2000, SYNC_MS = 2000, SWEEP_MS = 6 * 3600_000;
+const LOOK_MS = 300, KEEP_MS = 2000, SYNC_MS = 2000, SWEEP_MS = 6 * 3600_000, SYNCED_MS = 3000;
 /** How often to ask whether somebody has signed in: Medeo does not tell a plugin that asked before anybody was. */
 const SIGNED_OUT_MS = 30_000;
 /** As many icons as fit into one message. */
@@ -531,8 +531,13 @@ export function run(context: PluginContext) {
     await set({ keysOff: { asked: true } });
     say({ text: tr('contexts.gone'), actions: [{ id: 'use', label: tr('contexts.use'), run: useKeys }, { id: 'not-yet', label: tr('contexts.not_yet'), run: () => {} }] });
   }, 'contexts');
+  /** Workspaces that came with the account, where it was never on (WF-6). They are from the computer that was used last. */
+  function brought(): Brought | undefined {
+    const all = kept.here.on === undefined ? ws.active(kept.shared.workspaces) : [], from = [...syncing.devices()].sort((a, b) => b.device.seen - a.device.seen)[0]?.device.name;
+    return all.length && from ? { from, workspaces: all.map(w => ({ name: w.name, icon: w.icon, groups: w.containers.length })) } : undefined;
+  }
   const home = homeOf({
-    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, state: () => !kept.here.on ? 'off' : started ? 'on' : 'waiting', granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
+    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area: async () => (await pointed())?.visible_frame, state: () => !kept.here.on ? 'off' : started ? 'on' : 'waiting', brought, granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
     open: (bounds, quiet) => appWindows.open({ id: 'home', entry: 'ui/home.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, resizable: false, ...(quiet ? { panel: true, transparent: true, movable: false, hide_on_blur: false, focusable: false } : {}) }),
     close: () => appWindows.close('home').catch(() => {}),
     async begin(ours) { const { keysOff: _, ...rest } = kept.here; contextsThere = !ours; await kept.put('here', { ...rest, on: true, takeover: true, ...(ours ? {} : { keysOff: { asked: false } }), told: [...new Set([...rest.told, 'intro'])] }); },
@@ -604,6 +609,8 @@ export function run(context: PluginContext) {
   async function byItself(): Promise<void> {
     if (stopped || asked || started) return;
     const had = await disk.old().catch(() => false);
+    if (kept.here.on === undefined && !had) await synced();
+    if (stopped || asked || started) return;
     if (kept.here.on === undefined && !had) { await home.introduce(); return; }
     await set({ on: true }); await wake();
     if (kept.here.takeover === undefined && !kept.here.told.includes('intro')) { void set({ told: [...kept.here.told, 'intro'] }); await home.introduce(); }
@@ -615,6 +622,8 @@ export function run(context: PluginContext) {
     if (on) void icons().catch(warn('icons'));
     if (able.keys) await keys.turn(on);
   }
+  /** What the account has is here, or nobody knows how long that will take. */
+  const synced = async (): Promise<void> => { await ready; syncSoon(0); await pause(20); await Promise.race([rounds, pause(SYNCED_MS)]); };
   /** The platform is ours only once activate has returned: it starts shortly after. */
   const ready = (async () => {
     for (let attempt = 0; attempt < 20 && !stopped; attempt++) {
@@ -631,7 +640,8 @@ export function run(context: PluginContext) {
   /** Before it is on, everything leads to what it is. */
   const whenOn = (job: () => unknown) => () => started ? job() : home.show();
   command('window-switcher.open', whenOn(() => panel.start('find')));
-  command('window-switcher.settings', () => home.show());
+  // Medeo asks for it when somebody signs in whose account has workspaces: they have to be here first.
+  command('window-switcher.settings', async args => { if (isObject(args) && args.open === 'new_device') await synced(); await home.show(); });
   command('window-switcher.save-workspace', whenOn(() => saving.start()));
   command('window-switcher.sync', whenOn(() => home.show('common')));
   const signal = (name: string, job: () => unknown) => on(events.onSignal(name as 'windows', async () => { if (started) await job(); }));
