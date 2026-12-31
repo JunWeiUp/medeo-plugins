@@ -67,6 +67,12 @@ export function assign(windows: readonly Known[], workspace: Pick<Workspace, 'id
 // ---------------------------------------------------------------- workspaces
 export const active = (all: readonly Workspace[]): Workspace[] => byOrder(all.filter(w => w.trashed === undefined));
 export const find = (all: readonly Workspace[], id: string | null | undefined): Workspace | undefined => id ? all.find(w => w.id === id && w.trashed === undefined) : undefined;
+/** A workspace as it was when it was shown, but with the names and drawings it has now: those change nothing about the windows (R14). */
+export function named(then: Workspace, now: Workspace | undefined): Workspace {
+  if (!now || now === then) return then;
+  const containers = then.containers.map(c => { const n = now.containers.find(o => o.id === c.id); return !n || (n.name === c.name && n.icon === c.icon) ? c : { ...c, name: n.name, icon: n.icon }; });
+  return { ...then, name: now.name, icon: now.icon, containers };
+}
 const edit = (all: Workspace[], id: string, make: (w: Workspace) => Workspace): Workspace[] => all.map(w => w.id === id ? make(w) : w);
 /** Between these two; `undefined`: at that end. */
 export const between = (before: number | undefined, after: number | undefined): number => before === undefined ? (after === undefined ? 1 : after - 1) : after === undefined ? before + 1 : (before + after) / 2;

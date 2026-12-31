@@ -444,6 +444,7 @@
   "toast.undo": "Undo",
   "trash.days": "{n} days left to restore it",
   "trash.days.one": "{n} day left to restore it",
+  "trash.elsewhere": "“{name}” was deleted on another computer",
   "trash.full": "There can be {n} workspaces. Delete one before restoring this one",
   "trash.groups": "{n} groups",
   "trash.groups.one": "{n} group",

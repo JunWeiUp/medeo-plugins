@@ -21,8 +21,10 @@ export interface Ports {
   show(ids?: string[]): Promise<Hidden[]>;
   hide(ids: string[], method: 'auto' | 'minimize'): Promise<Hidden[]>;
   windows: Recognizer;
-  /** The workspace that is shown, as it was then: what another device changes counts from the next time on (R14). */
+  /** The workspace that is shown, as it was then: what another device changes counts from the next time on (R14). `renew`: this is such a time, as
+   * windows are about to go back to their places; the same one as it is now. */
   workspace(): Workspace | undefined;
+  renew(): Promise<Workspace | undefined>;
   /** Another one is shown, or none. */
   setWorkspace(workspace: Workspace | undefined): Promise<void>;
   assigned(windows: readonly Window[], workspace: Workspace): ReadonlyMap<string, Assigned>;
@@ -220,9 +222,9 @@ export function keeper(ports: Ports) {
       // Whoever is moving a window just now has let it go in a moment.
       if (workspace && ports.repositions() && ready.length && ports.dragging()) ports.later(DRAG_MS);
       else if (workspace && ports.repositions() && ready.length) {
-        const placed = ports.assigned(windows, workspace), own = new Set(workspace.containers.map(c => c.id)), mine = ready.filter(w => own.has(placed.get(w.id)?.container ?? ''));
+        const space = await ports.renew() ?? workspace, placed = ports.assigned(windows, space), own = new Set(space.containers.map(c => c.id)), mine = ready.filter(w => own.has(placed.get(w.id)?.container ?? ''));
         known.settle(mine);
-        done = await straighten(windows, workspace, await ports.screens(), { came: mine });
+        done = await straighten(windows, space, await ports.screens(), { came: mine });
       }
       const waiting = windows.filter(arriving);
       if (waiting.length) ports.later(waiting.some(w => now - known.live(w.id)!.since < SETTLE) ? SETTLE + 50 : LATE);
@@ -289,7 +291,7 @@ export function keeper(ports: Ports) {
       shape = now; other = false;
       if (!workspace || !ports.repositions()) return undefined;
       await known.look(windows);
-      const done = await straighten(windows, workspace, screens, { strayed });
+      const done = await straighten(windows, await ports.renew() ?? workspace, screens, { strayed });
       return done.moved ? done : undefined;
     }),
     /** A sidebar was pinned, or a place was changed: the windows of the workspace that is shown, to where they belong. */

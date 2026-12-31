@@ -444,6 +444,7 @@
   "toast.undo": "復原",
   "trash.days": "還能復原 {n} 天",
   "trash.days.one": "還能復原 {n} 天",
+  "trash.elsewhere": "「{name}」已在另一台電腦上刪除",
   "trash.full": "最多 {n} 個工作區，先刪除一個再復原",
   "trash.groups": "{n} 組",
   "trash.groups.one": "{n} 組",

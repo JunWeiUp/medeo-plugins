@@ -6,7 +6,7 @@ import { apps as appsOf } from './apps.ts';
 import { recognizer, type Recognizer } from './data/bindings.ts';
 import { PACKAGED, book as bookOf, newer, setApp, settingOf, type Book, type Catalog } from './data/catalog.ts';
 import * as displays from './data/displays.ts';
-import { LIMITS } from './data/parse.ts';
+import { LIMITS, byOrder } from './data/parse.ts';
 import { COLLECTION } from './data/records.ts';
 import { newDevice, store as storeOf } from './data/store.ts';
 import { syncer } from './data/syncer.ts';
@@ -76,8 +76,14 @@ export function run(context: PluginContext) {
     list: native.installed, launch: (id, activate) => native.launch(id, activate, able.catalog), open: native.open, state: native.launched, book: books, system: () => system, now, pause, failed: warn('applications'), changed: () => { draw(); void icons().catch(warn('icons')); },
     used: app => windows.all().reduce((last, b) => b.app === app ? Math.max(last, b.seen) : last, 0),
   });
-  /** The workspace that is shown, as it was when it was shown (R14). */
-  const shown = (): Workspace | undefined => kept.now.workspace ? kept.now.definition ?? ws.find(kept.shared.workspaces, kept.now.workspace) : undefined;
+  /** The workspace that is shown, as it was when it was shown (R14); only its names are those of now. Asked for all the time, so it is kept. */
+  const shown = (): Workspace | undefined => {
+    const { workspace: id, definition: then } = kept.now, now = id ? ws.find(kept.shared.workspaces, id) : undefined;
+    if (!id || !then) return now;
+    if (inView?.then !== then || inView.now !== now) inView = { then, now, is: ws.named(then, now) };
+    return inView.is;
+  };
+  let inView: { then: Workspace; now: Workspace | undefined; is: Workspace } | undefined;
   /** Where windows belong while none is shown: in the one that was last, else in the first. */
   const used = (): Workspace | undefined => shown() ?? ws.find(kept.shared.workspaces, kept.now.last) ?? ws.active(kept.shared.workspaces)[0];
   const assigned = (list: readonly Window[], workspace: Pick<Workspace, 'id' | 'containers'>) => ws.assign(list, workspace, { book: books(), binding: id => windows.of(id), unsure: windows.unsure });
@@ -160,9 +166,9 @@ export function run(context: PluginContext) {
   let fresh: string | undefined, freshStop = () => {};
   const markFresh = (id: string | undefined) => { freshStop(); fresh = id; if (id) freshStop = after(TOAST_ACTION_MS, () => { fresh = undefined; draw(); }); draw(); };
   const deeds = (): Deed[] => able.act ? ['close', 'minimize', 'hide', 'quit'] : [];
-  /** `count`: with the windows each has, open or not. */
+  /** `count`: with the windows each has, open or not. One that was deleted on another device stays among them as long as it is in use here (add. 11.6). */
   function spaceViews(count: boolean): SpaceView[] {
-    const all = ws.active(kept.shared.workspaces), own = able.keys ? spaceKeys(kept.here, system, all) : new Map<string, string>(), here = count ? rows() : [];
+    const there = ws.active(kept.shared.workspaces), mine = shown(), all = mine && !there.some(w => w.id === mine.id) ? byOrder([...there, mine]) : there, own = able.keys ? spaceKeys(kept.here, system, there) : new Map<string, string>(), here = count ? rows() : [];
     return all.map(s => {
       const boxes = new Set(s.containers.map(c => c.id)), placed = count ? assigned(desk.now().windows, s) : undefined;
       return { id: s.id, name: s.name, icon: s.icon, ...(own.has(s.id) ? { keys: chordName(own.get(s.id)!, system === 'windows') } : {}), ...(placed ? { count: here.filter(r => boxes.has(placed.get(r.id)?.container ?? '')).length + wantsOf(s).length } : {}) };
@@ -308,7 +314,7 @@ export function run(context: PluginContext) {
   const flush = () => disk.saveBindings(windows.stored());
   const spaces = spacesOf({
     kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, fresh: markFresh, tr, say, change, told, tell: tellOnce,
-    leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn, launching: () => launch, items: toOpen,
+    leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn, launching: () => launch, items: toOpen, lost: id => trash.lost(id),
     preview(space, then) { if (kept.here.laid.includes(space.id) || kept.displays.configurations.some(c => space.id in c.layouts)) return false; void layouting.open(space.id, then).catch(warn('layout')); return true; },
   });
 
@@ -528,7 +534,7 @@ export function run(context: PluginContext) {
   });
   const allRows = () => { const every = { ...sources(), settings: kept.shared.apps.map(a => a.show ? a : { ...a, show: true }), ignore: [] }; return { rows: rowsOf(every), bare: bareOf(every) }; };
   const editing = editorOf({
-    kept, system: () => system, book: books, locale: () => texts.locale(), tr, say, post: m => void channel.post(m).catch(() => {}), windows: () => windows, list: () => desk.now().windows, all: allRows, assigned, installed, spaces, trash, views: () => spaceViews(false), change,
+    kept, system: () => system, book: books, locale: () => texts.locale(), tr, say, post: m => void channel.post(m).catch(() => {}), windows: () => windows, list: () => desk.now().windows, all: allRows, assigned, installed, spaces, trash, views: () => spaceViews(false).filter(v => ws.find(kept.shared.workspaces, v.id)), change,
     put: (name, next) => kept.put(name, next).catch(failedToSave), refused: id => settings.refused(id), changed: () => draw(), failed: warn('editor'),
     icons: ids => { if (ids.some(id => !desk.icons.has(id))) void icons(ids).catch(warn('icons')); },
   });
@@ -559,9 +565,13 @@ export function run(context: PluginContext) {
     const device: Device = before.device ? { ...before.device, seen: now(), ...(info?.device_name ? { name: info.device_name } : {}) } : newDevice(info?.device_name ?? tr('device.name'), system, now(), freshId());
     const all = await disk.migrate({ now: now(), system, screens, catalog, name: n => tr('workspace.default', { n }), displays: (n, there) => there ? setName(there) : countName(n) }, device, async () => able.sync ? oldRecords() : []);
     kept.setDevice(device); kept.fill(all);
-    windows = recognizer({ now, id: () => freshId(), system, book: books, print: (text, salt) => printed(salt, text), workspace: () => used()?.id ?? null, rule: w => { const space = used(); return space ? ws.byRule(w, space, books())?.id ?? null : null; }, exists: id => kept.shared.workspaces.some(s => s.containers.some(c => c.id === id)), later: ms => lookSoon(ms), changed: s => keepSoon(s ? 0 : KEEP_MS) }, all.bindings);
+    // How it is now is how it was shown: from here on what another device changes waits (R14).
+    const space = kept.now.definition ? undefined : ws.find(kept.shared.workspaces, kept.now.workspace);
+    if (space) kept.drift('now', { definition: space });
+    windows = recognizer({ now, id: () => freshId(), system, book: books, print: (text, salt) => printed(salt, text), workspace: () => used()?.id ?? null, rule: w => { const space = used(); return space ? ws.byRule(w, space, books())?.id ?? null : null; }, exists: id => [...kept.shared.workspaces, ...(kept.now.definition ? [kept.now.definition] : [])].some(s => s.containers.some(c => c.id === id)), later: ms => lookSoon(ms), changed: s => keepSoon(s ? 0 : KEEP_MS) }, all.bindings);
     keep = keeperOf({
-      now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: w => showing(ws.find(kept.shared.workspaces, w?.id)), assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), laid: id => kept.here.laid.includes(id), hidden: () => kept.now.hidden ?? [], setHidden: ids => kept.drift('now', { hidden: ids }), hiding: () => hiding, dragging: () => desk.dragging(), pause, nameOf: setName, reserve: () => side.pinned(),
+      now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: w => showing(ws.find(kept.shared.workspaces, w?.id)),
+      async renew() { const now = ws.find(kept.shared.workspaces, kept.now.workspace); if (now && now !== kept.now.definition) await setNow({ ...kept.now, definition: now }); return now; }, assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), laid: id => kept.here.laid.includes(id), hidden: () => kept.now.hidden ?? [], setHidden: ids => kept.drift('now', { hidden: ids }), hiding: () => hiding, dragging: () => desk.dragging(), pause, nameOf: setName, reserve: () => side.pinned(),
       repositions: () => kept.here.reposition, leave, aside: w => roleOf(w, books()) === 'ignore' || isIgnored(books().ofWindow(w), w.title, kept.shared.apps, kept.shared.ignore), traits: w => books().traits(w.application_id), later: ms => lookSoon(ms), flush,
     });
     await keep.load(able.arrange); sweepSoon(ASKED_MS);

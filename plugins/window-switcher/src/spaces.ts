@@ -29,6 +29,8 @@ export interface Ports {
   items(space: Workspace, again: boolean): Promise<Item[]>;
   /** It was never laid out on this computer: that is shown first, and `then` it goes on (WF-6). False: it was. */
   preview(space: Workspace, then: () => void): boolean;
+  /** The one that is in use here was deleted on another device: this is the next time it is asked for, and it goes. */
+  lost(id: string): Promise<void>;
   /** This row was put into its group just now, or that was taken back. */
   fresh(id: string | undefined): void;
   now(): number;
@@ -76,7 +78,7 @@ export function spaces(ports: Ports) {
    * The one that is shown, once more, is the same. Going to and fro, what the user has closed today stays closed (add. 8.2). */
   async function launch(id: string, again = kept.now.workspace === id): Promise<void> {
     const space = ws.find(ids(), id), keep = ports.keep();
-    if (!space) return;
+    if (!space) return kept.now.workspace === id ? ports.lost(id) : undefined;
     if (!keep.on()) return show(id);
     ports.leave();
     if (ports.preview(space, () => void launch(id, again).catch(ports.failed('launch')))) return;
@@ -107,10 +109,11 @@ export function spaces(ports: Ports) {
     ports.say({ text: tr('restored.toast'), actions: [{ id: 'undo', label: tr('toast.undo'), run: () => undo() }] });
     await ports.refresh();
   }
-  /** A workspace is changed here: that counts at once, unlike what another device does (R14). */
-  async function edit(id: string, make: (all: Workspace[]) => Workspace[]): Promise<void> {
+  /** A workspace is changed here: that counts at once, unlike what another device does (R14). `only`: that and nothing else, where the user does not
+   * look at the workspace as a whole; what another device has changed still waits. */
+  async function edit(id: string, make: (all: Workspace[]) => Workspace[], only = false): Promise<void> {
     await ports.change(shared => ({ workspaces: make(shared.workspaces) }));
-    const next = ws.find(ids(), id);
+    const then = kept.now.definition, next = only && then ? make([then])[0] : ws.find(ids(), id);
     if (next && kept.now.workspace === id) await kept.put('now', { ...kept.now, definition: next });
     ports.draw();
   }
@@ -155,13 +158,13 @@ export function spaces(ports: Ports) {
     ports.look(0);
     windows.place(w, space.id, { container, by: 'hand', at: ports.now() });
     ports.fresh(container === null ? undefined : row.id);
-    await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, b.qualifier ? container : null));
+    await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, b.qualifier ? container : null), true);
     const list = (await ports.read()).windows, keep = ports.keep(), next = kept.now.definition ?? space;
     const done = box && keep.on() ? await keep.bring(box.id, [w.id], list, next).catch(ports.failed('bring')) : undefined;
     if (done) ports.changed();
     ports.say({
       text: !box ? tr('assigned.none', { window: nameOf(row) }) : what ? tr('assigned.that', { what, app: row.name, name: box.name }) : tr('assigned.toast', { window: nameOf(row), name: box.name }),
-      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner)); if (done?.moved) await undo(); if (row.stash) { await setAside(w, true); await ports.refresh(); } } }],
+      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner), true); if (done?.moved) await undo(); if (row.stash) { await setAside(w, true); await ports.refresh(); } } }],
     });
     ports.draw();
   }
