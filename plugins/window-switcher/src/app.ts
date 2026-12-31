@@ -319,7 +319,7 @@ export function run(context: PluginContext) {
   const leave = (w: Window) => { const app = books().ofWindow(w), s = settingOf(kept.shared.apps, app); return !s.move || !s.show || !!books().traits(w.application_id).leave; };
   const flush = () => disk.saveBindings(windows.stored());
   const spaces = spacesOf({
-    kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, fresh: markFresh, tr, say, change, told, tell: tellOnce,
+    kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, fresh: markFresh, tr, say, change, told, tell: tellOnce, started: () => started,
     leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn, launching: () => launch, items: toOpen, lost: id => trash.lost(id),
     preview(space, then) { if (kept.here.laid.includes(space.id) || kept.displays.configurations.some(c => space.id in c.layouts)) return false; void layouting.open(space.id, then).catch(warn('layout')); return true; },
   });
@@ -568,7 +568,12 @@ export function run(context: PluginContext) {
     if (started) await (m.type === 'space' || m.type === 'edit' || m.type === 'restore' || m.type === 'purge' || m.type === 'seek' || (m.type === 'preview' && m.into) ? editing : settings).heard(m);
   }
   /** Hidden windows come back, the keys are the system's again, and nothing is watched any more (B32, R17). */
-  async function turnOff(): Promise<void> { panel.close(); if (keep.on()) await keep.release().catch(warn('off')); await set({ on: false }); await turn(false); await home.off(); }
+  async function turnOff(): Promise<void> {
+    // What is under way ends first: it would hide and move windows that are back already.
+    started = false; switching.moved(); launch.end(); panel.close(); toast.away(); void sheet.close();
+    await Promise.all([set({ on: false }), keep.on() ? keep.release().catch(warn('off')) : undefined]);
+    await turn(false); await home.off();
+  }
 
   // -------------------------------------------------------------- from start to end
   async function load(): Promise<void> {
@@ -617,6 +622,7 @@ export function run(context: PluginContext) {
   }
   async function turn(on: boolean): Promise<void> {
     started = on;
+    if (on && !keep.on()) await keep.load(able.arrange);
     if (on) { await Promise.all([desk.windows(), desk.apps().catch(() => [])]); if (desk.now().state === 'ready') seeing(); lookSoon(0); }
     await side.turn(on);
     if (on) void icons().catch(warn('icons'));

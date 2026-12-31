@@ -117,7 +117,9 @@ test('Medeo was started again: the workspace is still the one, its windows are p
   await w.start(); await w.wait(3000);
   assert.deepEqual(w.hid(), ['todo', 'x.ts'], 'somebody is in this one'); await w.wait(6000); assert.equal(w.disk.hidden.length, 2);
   // Turned off, everything is there; on again it is as it was.
-  await w.keeper.release(); assert.deepEqual(w.hid(), []); await w.look(); await w.wait(1500); assert.deepEqual(w.hid(), ['todo', 'x.ts']);
+  await w.keeper.release(); assert.deepEqual(w.hid(), []); await w.wait(1500); assert.deepEqual(w.hid(), []); await w.keeper.load(true); await w.wait(1500); assert.deepEqual(w.hid(), ['todo', 'x.ts']);
+  // One that could not be brought back when the workspace was left is there after a restart: nobody has asked for it to be hidden.
+  w.refuse = { Notey: 'application_busy' }; await w.keeper.showAll(w.windows); w.refuse = {}; assert.deepEqual([w.hid(), w.current()], [['todo'], null]); await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), []); await w.go('w1');
   // Without hiding nothing is.
   w.hiding = 'off'; await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), []);
 });
@@ -191,6 +193,13 @@ test('what the user does not want on the lists, or not have hidden, comes back i
   const w = await two(); await w.go('w1'); assert.deepEqual(w.hid(), ['inbox', 'todo', 'x.ts']); w.left.add('Notey'); await w.wait(500); assert.deepEqual(w.hid(), ['inbox', 'x.ts']);
   const mail = w.of('inbox'); w.recog.edit(w.recog.of(mail.id), { stash: w.clock }, true); w.left.add('Maily'); await w.wait(500); assert.deepEqual(w.hid(), ['inbox', 'x.ts'], 'not what the user has put aside'); w.ignored.add('Maily'); await w.wait(500); assert.deepEqual([w.hid(), w.recog.of(mail.id).stash], [['x.ts'], undefined]);
   await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), ['x.ts']);
+});
+test('turned off in the middle of a switch: what is under way hides and moves nothing more; and a launch does not bring back a workspace that was left meanwhile (R17)', async () => {
+  const w = await two(), all = w.windows.length, going = w.keeper.show(w.spaces[0], w.windows, 'auto'), later = w.keeper.straighten(w.windows), off = w.keeper.release(), last = w.keeper.away([w.of('todo').id], w.windows);
+  await Promise.all([going, later, off, last]); assert.deepEqual([w.hid(), w.windows.length], [[], all]); const moved = w.moved(); await w.go('w1'); assert.deepEqual([w.hid(), w.moved()], [[], moved]);
+  await w.keeper.load(true); await w.go('w1'); assert.deepEqual(w.hid(), ['inbox', 'todo', 'x.ts']);
+  const here = () => w.current() === 'w1', gone = w.keeper.showAll(w.windows), late = w.keeper.show(w.spaces[0], w.windows, 'auto', { only: new Set(w.windows.map(o => o.id)), wanted: here }), aside = w.keeper.away([w.of('todo').id], w.windows, 'auto', { wanted: here });
+  await gone; assert.deepEqual([await late, await aside, w.hid(), w.current()], [undefined, [], [], null]);
 });
 test('a pinned sidebar: the windows of the workspace make room the next time they are put into place, the others never (B5)', async () => {
   const w = await two(); await w.go('w1'); const mail = w.of('inbox').frame;

@@ -22,7 +22,7 @@ export function sheets(ports: Ports) {
     return { x: Math.round(f.x + (f.width - w) / 2 - ROOM), y: Math.round(f.y + Math.max(12, (f.height - h) * 0.38) - ROOM), width: Math.round(w + 2 * ROOM), height: Math.round(h + 2 * ROOM) };
   };
   function draw(): void { const view = now?.view(); if (there && view) ports.post({ to: 'sheet', type: 'draw', view }); }
-  async function close(): Promise<void> { turn++; now = undefined; there = false; await ports.close().catch(ports.failed); }
+  async function close(): Promise<void> { turn++; if (!now) return; now = undefined; there = false; await ports.close().catch(ports.failed); }
   return {
     async open(sheet: Sheet): Promise<void> {
       const mine = ++turn, had = now;

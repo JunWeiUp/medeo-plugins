@@ -100,6 +100,7 @@ export function keeper(ports: Ports) {
   const inParts = async <I, O>(items: readonly I[], run: (part: I[]) => Promise<O[]>): Promise<O[]> => { const rows: O[] = []; for (let at = 0; at < items.length; at += 64) rows.push(...await run(items.slice(at, at + 64))); return rows; };
   /** Moves windows and says which did not become as small as asked. Those stay in view. */
   async function put(list: readonly Move[], screens: ManagedScreen[]): Promise<{ moved: Move[]; stubborn: string[] }> {
+    if (!on) return { moved: [], stubborn: [] };
     const moved: Move[] = [], stubborn: string[] = [], again: Move[] = [], ask = (part: Move[]) => ports.place(part.map(m => ({ id: m.id, ...m.to })));
     for (const row of await inParts(list, ask)) {
       const move = list.find(m => m.id === row.id);
@@ -172,7 +173,7 @@ export function keeper(ports: Ports) {
   const back = async (windows: readonly { id: string }[], ids: readonly string[]) => (await bringBack(windows, ids)).filter(r => r.by).map(r => r.id);
   async function hide(windows: readonly Window[], ids: readonly string[], method: 'auto' | 'minimize'): Promise<string[]> {
     const hid: string[] = [];
-    try { for (const part of batches(windows, ids)) for (const row of await ports.hide(part, method)) if (row.by) hid.push(row.id); } finally { note(windows, hid, []); }
+    try { for (const part of batches(windows, ids)) for (const row of on ? await ports.hide(part, method) : []) if (row.by) hid.push(row.id); } finally { note(windows, hid, []); }
     return hid;
   }
   /** Those the user has set aside stay there, whatever else comes back. */
@@ -220,7 +221,8 @@ export function keeper(ports: Ports) {
     observe: (windows: readonly Window[]) => alone(async (): Promise<Done | undefined> => {
       await known.look(windows);
       if (!on) return undefined;
-      if (began === undefined) { began = ports.now(); for (const id of ports.hidden()) coming.add(id); }
+      // Without a workspace all of them are to be seen, but for what the user has set aside.
+      if (began === undefined) { began = ports.now(); for (const id of ports.hidden()) if (ports.workspace() || known.byId(id)?.stash !== undefined) coming.add(id); }
       await again(windows); returned(windows); await freed(windows);
       await insist(windows);
       const now = ports.now(), workspace = ports.workspace(), arriving = (w: Window) => { const one = known.live(w.id)!; return one.how === 'back' && !one.done && now - one.first <= LATE; };
@@ -239,8 +241,9 @@ export function keeper(ports: Ports) {
     }),
     /** To the front with a workspace. Undefined where none of its windows is open. `focus`: this one gets the keyboard, else one of
      * the main container (B21). `keep`: this one stays in view although it belongs elsewhere. `only`: what has come since is on its way to its
-     * place, and is left alone. `wanted`: nobody has gone on to something else. */
+     * place, and is left alone; then nothing is done where the workspace is not wanted any more. `wanted`: nobody has gone on to something else. */
     show: (workspace: Workspace, windows: readonly Window[], hiding: Hiding, { focus, keep, only, wanted = () => true }: { focus?: string; keep?: string; only?: ReadonlySet<string>; wanted?: () => boolean } = {}) => alone(async (): Promise<Done | undefined> => {
+      if (only && !wanted()) return undefined;
       await known.look(windows);
       const screens = await ports.screens(), was = ports.workspace(), main = new Set(workspace.containers.filter(c => c.priority === 'main').map(c => c.id));
       shape = shapeOf(screens);
@@ -345,10 +348,10 @@ export function keeper(ports: Ports) {
       await ports.setWorkspace(undefined);
     }),
     /** It is turned off: every hidden window is back, those that were set aside too. The workspace stays the one for when it is on
-     * again, and so does what was hidden (B32). */
-    release: () => alone(async () => { if (on) await ports.show(); began = undefined; seen.clear(); coming.clear(); }),
+     * again, and so does what was hidden (B32). Whatever is under way hides and moves nothing from now on, until `load`. */
+    release(): Promise<void> { const had = on; on = false; return alone(async () => { if (had) await ports.show(); began = undefined; seen.clear(); coming.clear(); twice.clear(); }); },
     /** Hidden or brought back by themselves, such as a window that is set aside (B26). */
-    away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto', undo = false) => alone(async () => { const hid = await hide(windows, ids, hiding); if (undo) took({ moved: [], hid, shown: [], was: ports.workspace() }); return hid; }),
+    away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto', { undo = false, wanted = () => true }: { undo?: boolean; wanted?: () => boolean } = {}) => alone(async () => { const hid = wanted() ? await hide(windows, ids, hiding) : []; if (undo) took({ moved: [], hid, shown: [], was: ports.workspace() }); return hid; }),
     back: (ids: readonly string[], windows: readonly Window[]) => alone(() => back(windows, ids)),
     regions: (screens: ManagedScreen[], workspace: Workspace) => regionsFor(screens, workspace),
     /** A place for a container on the displays there are now; its windows go there at once. What was only suggested for the others

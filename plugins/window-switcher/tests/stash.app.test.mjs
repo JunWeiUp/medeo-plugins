@@ -28,6 +28,10 @@ test('a row is dragged out of the stash into a group, and back again by undo; a 
 test('opened from the Dock it is taken back, and what was minimized before as well (add. 10.4)', () => plugin({ storage: saved(PINNED, []) }, async t => {
   await until(() => t.side(), 'the sidebar'); t.medeo.edit('ob', { minimized: true }); away(t, 'wx'); away(t, 'ob'); await until(() => stash(t).length === 2, 'both'); t.medeo.front('wx'); await until(() => stash(t).join() === 'ob', 'the first'); t.medeo.front('ob'); await until(() => !stash(t).length, 'the second');
 }));
+test('put aside the moment it was opened, before anybody has looked at it: it is in the stash, and there is one record of it', () => plugin({ storage: saved(USE, [WRITING, VIDEO], null) }, async t => {
+  await until(() => t.side(), 'the sidebar'); await sleep(700); const id = t.medeo.born('Slack', '产品群'); await until(() => t.row(id), 'its row'); away(t, id); await sleep(900); assert.deepEqual([parked(t, id), stash(t)], [true, [id]]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].flatMap(n => t.kept(`wm.windows.${n}`) ?? []).filter(b => b.osWindow === id).map(b => b.stash !== undefined), [true]);
+}));
 test('one that cannot be hidden stays, and that is said', () => plugin({ storage: saved(PINNED, []), fail: { 'hide:fd': 'window_fullscreen' } }, async t => {
   await until(() => t.side(), 'the sidebar'); away(t, 'fd'); await until(() => t.toastText() === '没能把「访达 下载」藏起来', 'the line'); await sleep(30); assert.deepEqual([stash(t), parked(t, 'fd')], [[], false]);
 }));

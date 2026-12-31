@@ -34,6 +34,8 @@ export interface Ports {
   /** This row was put into its group just now, or that was taken back. */
   fresh(id: string | undefined): void;
   now(): number;
+  /** Window Management was not turned off meanwhile. */
+  started(): boolean;
   failed(what: string): (error: unknown) => void;
 }
 export const nameOf = (row: Pick<Row, 'name' | 'title'>) => [row.name, row.title].filter(Boolean).join(' ');
@@ -58,7 +60,7 @@ export function spaces(ports: Ports) {
     // Where its windows are counts, and the user may have moved one just now.
     ports.changed();
     const { state, windows: list } = await ports.read(), space = ws.find(ids(), id);
-    if (state !== 'ready' || !space) return;
+    if (state !== 'ready' || !space || !ports.started()) return;
     try {
       const done = keep.on() ? await keep.show(space, list, ports.hiding(), { ...(focus ? { focus } : {}), wanted: () => switching.course() === turn }) : undefined;
       const go = done ? [done.focus!] : ws.forward([...list], space.containers, ports.assigned(list, space));
@@ -87,10 +89,12 @@ export function spaces(ports: Ports) {
     if (state !== 'ready') return;
     const items = await ports.items(space, again), boxes = new Set(space.containers.map(c => c.id)), placed = ports.assigned(list, space), open = list.some(w => boxes.has(placed.get(w.id)?.container ?? ''));
     if (!items.length) return show(id);
+    if (!ports.started()) return;
     const job = keep.join();
     // What is there comes to the front at once; the rest follows.
     if (open) await show(id, undefined, true); else switching.moved();
-    await ports.launching().start(space, items, (await ports.read()).windows, open, job);
+    const { windows: then } = await ports.read();
+    if (ports.started()) await ports.launching().start(space, items, then, open, job);
   }
   /** No workspace: every window that was hidden is back where it was. */
   async function all(): Promise<void> {

@@ -95,6 +95,8 @@ interface Live {
 export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
   let all = prune(start, ports.now()), begun = false, counts = new Map<string, number>();
   const live = new Map<string, Live>(), unsure = new Set<string>(), arriving = new Map<string, number>(), prints = new Map<string, string>(), stems = new Map<string, string>();
+  /** Windows somebody did something to before they were looked at, such as one put aside as soon as it was there: they have a binding already. */
+  const early = new Map<string, string>();
   /** When the last window of an app came while it ran, or when all this began: until then it was not about to quit. */
   const opened = new Map<string, number>();
   let since = 0;
@@ -102,7 +104,7 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
    * become one of a kind. Its app may be about to quit. */
   interface Look { id: string; app: string; stem: string; doc: string; qualifier?: WindowBinding['qualifier']; standard: boolean }
   let looked = new Map<string, Look>(), gone: (Look & { at: number })[] = [];
-  const byId = (id: string | undefined) => id === undefined ? undefined : all.find(b => b.id === id), of = (window: string) => byId(live.get(window)?.binding);
+  const byId = (id: string | undefined) => id === undefined ? undefined : all.find(b => b.id === id), of = (window: string) => byId(live.get(window)?.binding ?? early.get(window));
   const seenAs = (w: Window) => `${w.title}\0${w.document_key ?? ''}`, names = (w: Window, app: string) => ports.book().names(app, w.application);
   /** A window to work in; `isStandard`: one for which being the only one of its app says something. */
   const isReal = (w: Window) => w.role !== 'dialog', isStandard = (w: Window) => isReal(w) && !ports.book().traits(w.application_id).exact;
@@ -116,7 +118,7 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
   function create(w: Window): WindowBinding {
     const one = live.get(w.id), b: WindowBinding = { id: ports.id(), app: ports.book().ofWindow(w), title: w.title, osWindow: w.id, seen: ports.now(), places: {}, tells: '' };
     all = [...all, b]; ports.changed(false);
-    if (one) one.binding = b.id;
+    if (one) one.binding = b.id; else early.set(w.id, b.id);
     return b;
   }
   /** Its binding, also for a window that has only just come. What tells it from others is found out the next time the windows are looked at. */
@@ -145,8 +147,9 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
       if (first || (begun && !counts.get(app))) arriving.set(app, Math.max(arriving.get(app) ?? 0, now + ARRIVE));
       if (counts.get(app) && isReal(w)) opened.set(app, now);
       const how = stayed || (!begun && !first) ? 'known' : (arriving.get(app) ?? 0) > now ? 'back' : 'new';
-      live.set(w.id, { app, text, first: now, since: now, how, done: how !== 'back' });
+      live.set(w.id, { app, text, first: now, since: now, how, done: how !== 'back', ...(early.has(w.id) ? { binding: early.get(w.id)! } : {}) });
     }
+    early.clear();
     const here = new Set(windows.map(w => w.id));
     for (const [id, one] of live) {
       if (here.has(id)) continue;

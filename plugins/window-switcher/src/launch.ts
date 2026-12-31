@@ -213,7 +213,7 @@ export function launching(ports: Ports) {
     if (good) ports.draw(view(s, false));
     if (s.cleared && s.from && ports.shown() === s.space.id) {
       const { windows: list } = await ports.read(), w = list.find(w => w.id === s.from), how = ports.hiding();
-      if (w && !w.focused && !ports.mine(w, list) && how !== 'off') { await ports.keep().away([w.id], list, how, true).catch(ports.failed('away')); ports.changed(); }
+      if (w && !w.focused && !ports.mine(w, list) && how !== 'off') { await ports.keep().away([w.id], list, how, { undo: true, wanted: () => ports.shown() === s.space.id }).catch(ports.failed('away')); ports.changed(); }
     }
     const undo = s.job.done();
     if (good) await ports.pause(SEEN_MS);
@@ -233,7 +233,7 @@ export function launching(ports: Ports) {
     if (ports.now() > o.until || ports.shown() === null || how === 'off') { orphans = undefined; return; }
     for (const w of late) o.before.add(w.id);
     const away = late.filter(w => !w.focused).map(w => w.id);
-    if (away.length) { await ports.keep().away(away, list, how).catch(ports.failed('away')); ports.changed(); }
+    if (away.length) { await ports.keep().away(away, list, how, { wanted: () => ports.shown() !== null }).catch(ports.failed('away')); ports.changed(); }
   }
 
   return {
@@ -264,6 +264,8 @@ export function launching(ports: Ports) {
       for (const i of s.items) if (!ENDED.includes(i.stage)) { i.stage = 'stopped'; ports.tried(i.want); }
       await finish(s);
     },
+    /** Window Management is turned off: nothing else is opened, and there is nothing to say. */
+    end(): void { const s = now; now = orphans = undefined; if (s) { s.stopped = true; s.stop(); s.job.done(); } draw(); },
     /** The user does not want to hear of it now: what is left stays in the sidebar, where it can be opened. */
     async later(): Promise<void> { const s = now; if (!s) return; for (const i of s.items) if (!ENDED.includes(i.stage)) { i.stage = 'skipped'; ports.tried(i.want); } await finish(s); },
     /** What the user does about one of them. */
