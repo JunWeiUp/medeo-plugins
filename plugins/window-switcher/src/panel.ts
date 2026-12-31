@@ -27,8 +27,9 @@ export interface Ports {
   open(id: PanelId, entry: string, bounds: WindowFrame, focusable: boolean): Promise<unknown>;
   hide(id: PanelId): Promise<unknown>;
   post(message: ToPanel): void;
-  /** What there is to choose from. `of`: which switcher, or the app that was in use when it opened. */
-  list(kind: PanelKind, of?: { custom?: string; app?: string }): Promise<Listing | undefined>;
+  /** What there is to choose from; undefined: nothing to switch to. `of`: which switcher, or the app that was in use when it opened.
+   * `again`: it is open, and shows even a single one. */
+  list(kind: PanelKind, of?: { custom?: string; app?: string; again?: boolean }): Promise<Listing | undefined>;
   deeds(): Deed[];
   find(pool: readonly Item[], query: string, kind: PanelKind): { items: Item[]; taught?: string };
   view(session: { n: number; kind: PanelKind; list: Listing; items: readonly Item[]; query: string; at: number; taught?: string; field: boolean; holding?: Deed; sure?: PanelView['sure'] }): Omit<PanelView, 'here'>;
@@ -157,7 +158,7 @@ export function panels(ports: Ports) {
       if (deed && chosen && ports.deeds().includes(deed)) { s.down = { key, deed, id: chosen.id, done: false }; return mark(s); }
       type(s, s.query + key);
     }),
-    /** It has been down for half a second: that is no typing. */
+    /** It has been down for half a second, as Medeo measures it: that is no typing (add. 3.1). */
     held: (key: string) => inTurn(async () => {
       const s = now;
       if (!s?.down || s.down.key !== key || s.down.done) return;
@@ -179,7 +180,7 @@ export function panels(ports: Ports) {
     refresh: () => inTurn(async () => {
       const s = now;
       if (!s) return;
-      const list = await ports.list(s.kind, { custom: s.list.custom, app: s.list.app });
+      const list = await ports.list(s.kind, { custom: s.list.custom, app: s.list.app, again: true });
       if (now !== s || !list) return;
       const chosen = s.items[s.at]?.id, next = new Map(list.pool.map(i => [i.id, i])), old = s.list.pool.filter(i => next.has(i.id)).map(i => next.get(i.id)!), known = new Set(old.map(i => i.id));
       s.list = { ...s.list, pool: [...old, ...list.pool.filter(i => !known.has(i.id))] };

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PACKAGED, book, identify, newer, ownId, register, setApp, settingOf } from '../src/data/catalog.ts';
-import { chordOf, isChord, label, tidyChord } from '../src/data/chords.ts';
+import { chordName, chordOf, isChord, tidyChord } from '../src/data/chords.ts';
 import { qualifierOf, sameQualifier, shown, stem, unread } from '../src/data/titles.ts';
 
 const known = book(), win = (application, application_id, title = '', more = {}) => ({ application, application_id, title, ...more });
@@ -66,5 +66,5 @@ test('a shortcut as it is pressed, as Medeo takes it, and as it is read', () => 
   assert.equal(chordOf(press('Digit1', { ctrlKey: true, altKey: true })), 'Control+Alt+1');
   assert.deepEqual([chordOf(press('KeyA')), chordOf(press('KeyA', { shiftKey: true })), chordOf(press('MetaLeft', { metaKey: true })), chordOf(press('Backquote', { metaKey: true }))], [undefined, undefined, undefined, 'Command+`']);
   assert.deepEqual([tidyChord('Alt+Control+1'), isChord('Shift+1'), isChord('Control+?'), isChord('A')], ['Control+Alt+1', false, false, false]);
-  assert.deepEqual([label('Control+Alt+Shift+Command+1', false), label('Command+Control+1', true), label('Control+Space', false, '空格'), label('Command+`', false)], ['⌃⌥⇧⌘1', 'Ctrl+Win+1', '⌃空格', '⌘`']);
+  assert.deepEqual([chordName('Control+Alt+Shift+Command+1', false), chordName('Command+Control+1', true), chordName('Control+Space', false, '空格'), chordName('Command+`', false)], ['⌃⌥⇧⌘1', 'Ctrl+Win+1', '⌃空格', '⌘`']);
 });

@@ -120,7 +120,7 @@ export function recognizer(ports: Ports, start: readonly WindowBinding[]) {
     if (one) one.binding = b.id;
     return b;
   }
-  /** Its binding, also for a window that has only just come. */
+  /** Its binding, also for a window that has only just come. What tells it from others is found out the next time the windows are looked at. */
   const ensure = (w: Window): WindowBinding => of(w.id) ?? create(w);
   const stemOf = (w: Window, app: string): string => {
     const key = `${app}\0${w.title}`, known = stems.get(key);

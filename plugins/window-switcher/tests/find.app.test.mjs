@@ -5,7 +5,7 @@ import { SCREEN, plugin, sleep, until } from './host.mjs';
 import { saved } from './preview-scenes.mjs';
 
 test('the search is on every display, and one of them has the keyboard, with Latin letters; Esc brings everything back (B11, SM32)', () => plugin({ screens: [SCREEN('1'), SCREEN('2', 1500)], pointer: { x: 1800, y: 300, modifiers: [] }, bare: ['日历'] }, async t => {
-  assert.deepEqual(t.medeo.watch.chords, [{ id: 'find', keys: 'Control+Space' }]);
+  assert.deepEqual(t.medeo.watch.chords.find(c => c.id === 'find'), { id: 'find', keys: 'Control+Space' });
   await t.find(); await until(() => t.shows('panel-2') && t.medeo.input === 'latin', 'both panels');
   assert.deepEqual([1, 2].map(n => [t.medeo.opened.get(`panel-${n}`).focusable, t.panel(n).here, t.panel(n).field]), [[false, false, true], [true, true, true]]);
   assert.deepEqual(t.results(), ['vs1', 'vs2', 'ob', 'ch1', 'ch2', 'gpt', 'cl', 'wx', 'fs', 'fd', 'zs', 'md', 'app:com.apple.iCal'], 'everything there is, the last used first, apps without a window last');

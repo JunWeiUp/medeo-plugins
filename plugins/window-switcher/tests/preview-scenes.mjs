@@ -14,5 +14,11 @@ export const SCENES = {
   states: { medeo: { storage: saved(pinned(), []) }, then: async ({ fake }) => { await wait(300); fake.edit('cl', { minimized: true }); fake.edit('ob', { hidden: true }); fake.edit('fd', { reason: 'not_answering' }); fake.edit('zs', { reason: 'elevated', limits: ['move', 'hide', 'close', 'minimize'] }); } },
   denied: { medeo: { trusted: false, storage: saved(pinned(), []) } },
   find: { medeo: { storage: saved(pinned(), []) }, then: async ({ fake }) => { await wait(400); fake.keys.press('find'); } },
+  switch: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.start('switch', 'Tab'); } },
+  app: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.start('app', '`'); } },
+  custom: { medeo: { storage: saved({ switchers: [{ id: 's1', name: '切换器 1', keys: 'Control+Alt+Tab', workspace: 'w1', container: 'look' }] }) }, then: async ({ fake }) => { await wait(300); fake.keys.start('custom-s1', 'Tab'); } },
+  hold: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.start('hold', 'h'); fake.keys.type('yj'); } },
+  numbers: { medeo: { storage: saved({}, []) }, then: async ({ fake }) => { await wait(300); fake.keys.alone('numbers', true); } },
+  paused: { medeo: ({ win }) => ({ storage: saved(pinned(), []), keyState: { state: 'paused', reason: 'secure_input', application: '1Password', application_id: 'com.1password.1password' }, windows: [win('op', '1Password', '1Password — 锁定', { frame: { x: 420, y: 150, width: 560, height: 380 }, focused: true }), win('vs1', 'VS Code', 'app.tsx — medeo', { frame: { x: 330, y: 70, width: 700, height: 460 } }), win('wx', '微信', '产品群')] }) },
   displays: { medeo: { storage: saved({ sides: { u1: { group: 'app', range: 'all', pinned: true }, u2: { group: 'app', range: 'display', pinned: true } } }) } },
 };

@@ -64,8 +64,6 @@ export function numbersOf(groups: readonly Group[]): Map<string, string> {
 }
 /** `1–0`, `10–19`: which numbers a group has. */
 export const spanOf = (index: number): string => index === 0 ? '1–0' : index < 10 ? `${index}0–${index}9` : '';
-/** A number that can still become another one: 1 may be 10 to 19. */
-export const mayGrow = (digits: string, numbers: ReadonlyMap<string, string>): boolean => digits.length === 1 && [...numbers.values()].some(n => n.length === 2 && n.startsWith(digits));
 /** The unread of an app are at its first row, unless a window says of itself how many it has. */
 export function unreadOf(groups: readonly Group[]): Map<string, string> {
   const out = new Map<string, string>(), rows = groups.flatMap(g => g.rows), done = new Set(rows.filter(r => r.unread).map(r => r.icon));

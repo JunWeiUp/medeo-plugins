@@ -2,8 +2,6 @@
 // the addition to the wireframes with that number, "WF" a wireframe, "plan 13" the list in the plan).
 import type { Here, HoldKey, SideSettings, System } from './data/types.ts';
 
-/** Held this long, W, Q, M and H close, quit, minimize and hide; let go sooner they are typed (add. 3.1). Medeo measures it. */
-export const HOLD_ACTION_MS = 500;
 /** The sidebar slides out when ⌥ is held this long with nothing else, and not for a shortcut with ⌥ (add. 2.2). */
 export const HOLD_NUMBERS_MS = 300;
 /** ⌘Tab let go within this time switches without a panel (SM7). */

@@ -31,7 +31,7 @@ export function chordOf(e: Press): string | undefined {
 const SIGNS: Record<Held, string> = { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘' }, WORDS: Record<Held, string> = { Control: 'Ctrl', Command: 'Win', Alt: 'Alt', Shift: 'Shift' };
 const ARROWS: Record<string, string> = { Up: '↑', Down: '↓', Left: '←', Right: '→', Enter: '↩', Backspace: '⌫' };
 /** As the user reads it. `space`: what the long key is called in the user's language. */
-export function label(keys: string, windows: boolean, space = 'Space'): string {
+export function chordName(keys: string, windows: boolean, space = 'Space'): string {
   const list = keys.split('+'), key = list.pop() ?? '', name = key === 'Space' ? space : ARROWS[key] ?? key;
   if (windows) return [...(['Control', 'Command', 'Alt', 'Shift'] as const).filter(h => list.includes(h)).map(h => WORDS[h]), name].filter(Boolean).join('+');
   return (Object.keys(SIGNS) as Held[]).filter(h => list.includes(h)).map(h => SIGNS[h]).join('') + name;

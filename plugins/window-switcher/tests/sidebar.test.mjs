@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { book, setApp } from '../src/data/catalog.ts';
 import { STASH } from '../src/data/types.ts';
 import { bareOf, rowsOf } from '../src/rows.ts';
-import { follow, followApps, groupsOf, inRange, lasting, mayGrow, moved, numbersOf, spanOf, unreadOf } from '../src/sidebar.ts';
+import { follow, followApps, groupsOf, inRange, lasting, moved, numbersOf, spanOf, unreadOf } from '../src/sidebar.ts';
 
 const IDS = { 'VS Code': 'com.microsoft.VSCode', Obsidian: 'md.obsidian', Chrome: 'com.google.Chrome', 微信: 'com.tencent.xinWeChat', Slack: 'com.tinyspeck.slackmacgap', Excel: 'com.microsoft.Excel' }, known = book();
 const win = (id, application, title, more = {}) => ({ id, title, application, application_id: IDS[application] ?? `id.${application}`, application_path: '', bundle_id: '', frame: { x: 0, y: 0, width: 9, height: 9 }, display_id: '1', minimized: false, hidden: false, fullscreen: false, focused: false, role: 'standard', ...more });
@@ -78,7 +78,6 @@ test('without groups: one list, every ten rows are a group of numbers', () => {
 test('numbers (B14, SM9, SM31): 1 to 9 and 0, then 10 to 99; more rows and groups have none', () => {
   const group = (n, count) => ({ kind: 'app', rows: Array.from({ length: count }, (_, i) => ({ id: `${n}.${i}` })) }), numbers = numbersOf([group(0, 2), group(1, 3)]);
   assert.deepEqual([...numbers.values()], ['1', '2', '10', '11', '12']);
-  assert.deepEqual([mayGrow('1', numbers), mayGrow('2', numbers), mayGrow('12', numbers)], [true, false, false]);
   const many = numbersOf(Array.from({ length: 12 }, (_, g) => group(g, 11)));
   assert.deepEqual([many.get('0.9'), many.get('0.10'), many.get('9.9'), many.get('9.10'), many.get('10.0'), many.size], ['0', undefined, '99', undefined, undefined, 100]);
   assert.deepEqual([spanOf(0), spanOf(1), spanOf(9), spanOf(10)], ['1–0', '10–19', '90–99', '']);
