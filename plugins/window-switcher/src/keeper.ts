@@ -193,6 +193,13 @@ export function keeper(ports: Ports) {
     }
     if (gone.length) ports.setHidden(ports.hidden().filter(id => !gone.includes(id)));
   }
+  /** The user does not want to see these on the lists any more, or not have them hidden: they are in view again, or nobody would find them. */
+  async function freed(windows: readonly Window[]): Promise<void> {
+    const free = windows.filter(w => w.parked && (ports.aside(w) || (ports.leave(w) && !stashed(w))));
+    if (!free.length) return;
+    for (const w of free) { const b = known.of(w.id); if (b?.stash !== undefined) known.edit(b, { stash: undefined }, true); }
+    await back(windows, free.map(w => w.id));
+  }
   /** After a restart: those that were out of sight are so again, as soon as they are known for certain. Not the one the user is in. */
   const coming = new Set<string>();
   async function again(windows: readonly Window[]): Promise<void> {
@@ -200,7 +207,7 @@ export function keeper(ports: Ports) {
     if (!coming.size) return;
     if (how === 'off' || ports.now() - began! > LATE) { coming.clear(); return; }
     const ids: string[] = [];
-    for (const w of windows) { const b = known.of(w.id); if (!b || !coming.has(b.id)) continue; coming.delete(b.id); if (!w.focused && !asleep(w) && !w.parked && !w.fullscreen && !ports.leave(w)) ids.push(w.id); }
+    for (const w of windows) { const b = known.of(w.id); if (!b || !coming.has(b.id)) continue; coming.delete(b.id); if (!w.focused && !asleep(w) && !w.parked && !w.fullscreen && !ports.leave(w) && !ports.aside(w)) ids.push(w.id); }
     if (ids.length) await hide(windows, ids, how);
     if (coming.size) ports.later(SETTLE + 50);
   }
@@ -214,7 +221,7 @@ export function keeper(ports: Ports) {
       await known.look(windows);
       if (!on) return undefined;
       if (began === undefined) { began = ports.now(); for (const id of ports.hidden()) coming.add(id); }
-      await again(windows); returned(windows);
+      await again(windows); returned(windows); await freed(windows);
       await insist(windows);
       const now = ports.now(), workspace = ports.workspace(), arriving = (w: Window) => { const one = known.live(w.id)!; return one.how === 'back' && !one.done && now - one.first <= LATE; };
       const ready = windows.filter(w => arriving(w) && now - known.live(w.id)!.since >= SETTLE && !known.unsure.has(w.id));

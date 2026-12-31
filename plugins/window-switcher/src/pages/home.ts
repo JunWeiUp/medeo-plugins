@@ -152,6 +152,8 @@ function open(next: Tab): void { stop(); form = undefined; if (next !== tab) spa
 
 // ---------------------------------------------------------------- drawing
 function paint(): void {
+  // Medeo takes the name of the window from its page.
+  document.title = tr('plugin.name');
   if (composing || dragging) { late = true; return; }
   drawing = true;
   const from = document.activeElement as HTMLElement | null, id = from?.dataset?.f, at = from instanceof HTMLInputElement ? [from.selectionStart, from.selectionEnd] as const : undefined, scroll = root.querySelector('.content')?.scrollTop ?? 0;

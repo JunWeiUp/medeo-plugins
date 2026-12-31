@@ -187,6 +187,11 @@ test('auto-reposition is off: nothing moves, also when a workspace is shown; an 
   await w.quit('Webby'); w.open('Webby', 'Docs'); await w.wait(3000); await w.go('w2'); await w.go('w1');
   assert.deepEqual([w.moved(), w.hid()], [0, ['inbox', 'x.ts']]);
 });
+test('what the user does not want on the lists, or not have hidden, comes back into view: nobody would find it otherwise', async () => {
+  const w = await two(); await w.go('w1'); assert.deepEqual(w.hid(), ['inbox', 'todo', 'x.ts']); w.left.add('Notey'); await w.wait(500); assert.deepEqual(w.hid(), ['inbox', 'x.ts']);
+  const mail = w.of('inbox'); w.recog.edit(w.recog.of(mail.id), { stash: w.clock }, true); w.left.add('Maily'); await w.wait(500); assert.deepEqual(w.hid(), ['inbox', 'x.ts'], 'not what the user has put aside'); w.ignored.add('Maily'); await w.wait(500); assert.deepEqual([w.hid(), w.recog.of(mail.id).stash], [['x.ts'], undefined]);
+  await w.start(); await w.wait(3000); assert.deepEqual(w.hid(), ['x.ts']);
+});
 test('a pinned sidebar: the windows of the workspace make room the next time they are put into place, the others never (B5)', async () => {
   const w = await two(); await w.go('w1'); const mail = w.of('inbox').frame;
   w.reserve = new Map([['lap', 300]]);

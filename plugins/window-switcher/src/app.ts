@@ -665,7 +665,7 @@ export function run(context: PluginContext) {
   signal('sync', () => syncSoon(0));
   on(events.onSignal('permissions', async () => { if (!started) { grantSoon(0); return; } desk.windowsChanged(); await refresh(); }));
   on(texts.onChange(() => void texts.load().then(() => { side.redraw(); panel.redraw(); }).catch(() => {})));
-  on(kept.onChange(name => { if (!started) return; if (name === 'shared' || name === 'displays') syncSoon(SYNC_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
+  on(kept.onChange(name => { if (!started) return; if (name === 'shared' || name === 'displays') syncSoon(SYNC_MS); if (name === 'shared') lookSoon(LOOK_MS); if (able.keys && (name === 'shared' || name === 'here')) keysSoon(0); draw(); }));
   on(channel.onMessage<FromToast | FromSide | FromPanel | FromHome | FromSheet | FromLaunch>(m => {
     const { from } = m ?? {};
     if (from === 'toast') void toast.heard(m as FromToast).catch(warn('toast'));
