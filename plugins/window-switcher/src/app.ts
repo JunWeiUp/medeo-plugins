@@ -356,6 +356,8 @@ export function run(context: PluginContext) {
     if (m.type === 'hello' || m.type === 'size') return corner.heard(m);
     if (m.type === 'stop') return launch.stop();
     if (m.type === 'later') return launch.later();
+    const want = await launch.press(m.id, m.what, m.window);
+    if (want && m.what === 'get') await download(want.app);
   }
   const area = async () => (await pointed())?.visible_frame;
   const sheet = sheets({

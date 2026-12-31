@@ -67,7 +67,8 @@ interface Session {
   cleared: boolean; stopped: boolean; over: boolean; came: Map<string, number>; brought: Set<string>; job: { done(): boolean }; stop(): void;
 }
 const ENDED: readonly Stage[] = ['done', 'gone', 'skipped', 'stopped'], TROUBLE: readonly Stage[] = ['unsure', 'late', 'failed', 'absent', 'strange', 'elevated'];
-const ACTIONS: Partial<Record<Stage, LaunchRow['actions']>> = {};
+/** What there is to do about each, the first of them the likely one (B23). */
+const ACTIONS: Partial<Record<Stage, LaunchRow['actions']>> = { late: ['wait', 'skip'], failed: ['again', 'skip'], absent: ['get', 'skip'], strange: ['choose', 'skip'], elevated: ['skip'] };
 
 export function launching(ports: Ports) {
   let now: Session | undefined;
@@ -84,7 +85,7 @@ export function launching(ports: Ports) {
     const rows = (over ? left : all).flatMap((i): LaunchRow[] => {
       const { get, ...row } = ports.row(i.want), actions = (ACTIONS[i.stage] ?? []).filter(a => (a !== 'get' || get) && (a !== 'wait' || !i.longer)), base = { id: i.want.id, ...row, stage: i.stage, actions };
       // Each window that may be the one is asked about by its own name (add. 14.8).
-      return i.stage === 'unsure' ? i.maybe.map(id => ({ w: windowsNow.find(w => w.id === id), id })).flatMap(({ w, id }) => w ? [{ ...base, ...ports.name(w), window: id, wanted: row.title || row.name, actions: [] }] : []) : [{ ...base, ...(i.longer && i.stage === 'late' ? { actions: [] } : {}) }];
+      return i.stage === 'unsure' ? i.maybe.map(id => ({ w: windowsNow.find(w => w.id === id), id })).flatMap(({ w, id }) => w ? [{ ...base, ...ports.name(w), window: id, wanted: row.title || row.name, actions: ['this' as const] }] : []) : [{ ...base, ...(i.longer && i.stage === 'late' ? { actions: ['again' as const, 'skip' as const] } : {}) }];
     });
     return { name: s.space.name, done: all.filter(i => i.stage === 'done').length, total: all.length, over, left: left.length, rows };
   }
@@ -265,6 +266,30 @@ export function launching(ports: Ports) {
     },
     /** The user does not want to hear of it now: what is left stays in the sidebar, where it can be opened. */
     async later(): Promise<void> { const s = now; if (!s) return; for (const i of s.items) if (!ENDED.includes(i.stage)) { i.stage = 'skipped'; ports.tried(i.want); } await finish(s); },
+    /** What the user does about one of them. */
+    async press(id: string, what: LaunchRow['actions'][number], window?: string): Promise<Want | undefined> {
+      const s = now, i = s?.items.find(i => i.want.id === id);
+      if (!s || !i || ENDED.includes(i.stage)) return undefined;
+      const time = ports.now();
+      if (what === 'skip') { i.stage = 'skipped'; ports.tried(i.want); }
+      else if (what === 'wait') { i.stage = 'expecting'; i.longer = true; i.wait = patience(time, Math.max(5000, (i.since ?? time) + 60_000 - time), 60_000); }
+      else if (what === 'again') { i.stage = 'waiting'; delete i.longer; draw(); void open(s, [i]).then(() => after(s)); return undefined; }
+      else if (what === 'this' && window && i.want.binding) {
+        const { windows: list } = await ports.read(), w = list.find(w => w.id === window);
+        if (!w) return undefined;
+        ports.windows().claim(w, i.want.binding); i.window = window; i.maybe = [];
+        await ports.keep().bring(i.want.container, [window], list, s.space).catch(ports.failed('bring')); ports.changed();
+      } else return i.want;
+      draw(); await tick(); after(s);
+      return undefined;
+    },
+    /** Another app is used for it from now on, or none is (B30). */
+    async use(id: string, app: string | undefined): Promise<void> {
+      const s = now, i = s?.items.find(i => i.want.id === id);
+      if (!s || !i) return;
+      if (app === undefined) { i.stage = 'skipped'; draw(); await tick(); after(s); return; }
+      i.want = { ...i.want, app }; i.stage = 'waiting'; draw(); await open(s, [i]); after(s);
+    },
     draw,
   };
 }

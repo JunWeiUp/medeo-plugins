@@ -13,6 +13,8 @@ function rowOf(r: LaunchRow): HTMLElement {
   const words = r.stage === 'unsure' ? tr('launch.unsure', { title: r.wanted ?? '' }) : r.stage === 'strange' ? tr(`launch.strange.${view!.system ?? 'mac'}`) : tr(`launch.${r.stage}`), trouble = TROUBLE.includes(r.stage);
   const e = el('div', { class: `row ${r.stage}${trouble ? ' trouble' : ''}`, testid: 'launch-row' }, iconOf(r.icon, r.icon ? '' : r.name), el('span', { class: 't' }, el('b', {}, r.name), r.title && ` ${r.title}`), el('span', { class: 'stage' }, words));
   e.title = [[r.name, r.title].filter(Boolean).join(' — '), words].join('\n');
+  // A second click changes nothing: the answer is on its way.
+  if (r.actions.length) e.append(el('span', { class: 'does' }, ...r.actions.map(what => { const b = button(tr(`launch.do.${what}`), `launch-${what}`, () => { b.disabled = true; tell({ type: 'press', id: r.id, what, ...(r.window ? { window: r.window } : {}) }); setTimeout(() => { b.disabled = false; }, 1500); }); return b; })));
   return e;
 }
 function draw(): void {
