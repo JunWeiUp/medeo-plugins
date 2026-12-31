@@ -1,4 +1,4 @@
-// Window Switcher: the windows of every app in a panel at the side of the display, under ⌥Tab
+// Window Management: the windows of every app in a panel at the side of the display, under ⌥Tab
 // (Alt+` on Windows) and in the launcher, on Medeo's `window_management` capability. Medeo observes the windows and
 // brings exactly one of them forward; this plugin decides what is shown, where, and when it goes. Windows go into
 // numbered containers by themselves (src/containers.ts), and Control+1 to 9 (Alt on Windows) switches to them.

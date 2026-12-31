@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Writes down how windows come, change and go on this computer, for the tests of Window Switcher:
+// Writes down how windows come, change and go on this computer, for the tests of Window Management:
 //   node scripts/record-windows.mjs <name> [--channel stg|prd]   → plugins/window-switcher/tests/recordings/<name>.json
 // It loads the recorder (scripts/window-recorder) into a Medeo in developer mode, which asks once whether it may. No title leaves
 // the recorder: it writes `Title 1` for each. Look at the file before you commit it, and describe in `setup` what the test does.

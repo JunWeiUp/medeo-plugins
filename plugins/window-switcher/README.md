@@ -1,4 +1,4 @@
-# Window Switcher
+# Window Management
 
 See the windows of every app at the side of the screen, and switch to exactly the one you want — not just to its app.
 
@@ -48,7 +48,7 @@ A workspace is a group of containers that come to the front together. Without on
 
 ![Workspaces in the list at the side](media/en/workspaces.png)
 
-With a workspace the list has two more places: In no container, and Set aside, for windows you put off for later. A container can also be limited to a number of windows: those used last stay, the others are set aside or stack behind.
+With a workspace the list has two more places: Unassigned, for windows in no container, and Stash, for windows you put off for later. A container can also be limited to a number of windows: those used last stay, the others go to Stash or stack behind.
 
 ### Places
 

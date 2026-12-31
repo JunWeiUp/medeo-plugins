@@ -1,0 +1,146 @@
+{
+ "storage": {
+  "containers": {
+   "version": 1,
+   "containers": [
+    {
+     "id": "88a94db9-5f90-4172-a3d5-02343ba98899",
+     "slot": 1,
+     "name": "查",
+     "rules": [
+      {
+       "app": "Chrome",
+       "ids": [
+        "com.google.Chrome"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "b74f18d4-05ef-41d8-b11a-e8ad2be4bbad",
+     "slot": 2,
+     "name": "写",
+     "rules": [
+      {
+       "app": "Code",
+       "ids": [
+        "com.microsoft.VSCode"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "e028fd8d-be1f-483c-b044-647835b8f1fe",
+     "slot": 3,
+     "name": "Claude",
+     "rules": [
+      {
+       "app": "Claude",
+       "ids": [
+        "com.anthropic.claudefordesktop"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "workspaces": {
+   "version": 2,
+   "workspaces": [
+    {
+     "id": "acbfd592-6cf6-49dc-ad8f-48e808216b15",
+     "name": "写方案",
+     "containers": [
+      "88a94db9-5f90-4172-a3d5-02343ba98899",
+      "b74f18d4-05ef-41d8-b11a-e8ad2be4bbad"
+     ],
+     "hotkey": {
+      "mac": null,
+      "windows": null
+     }
+    }
+   ],
+   "extras": {}
+  },
+  "synced": {
+   "version": 2,
+   "account": "d2eab08c-3f9b-48c5-bfd0-206ae81bf759",
+   "records": {
+    "c-88a94db9-5f90-4172-a3d5-02343ba98899": {
+     "slot": "emhgni9yrs",
+     "name": "12bpxgbf0m0",
+     "rules": "2dnkhfwwcfx"
+    },
+    "c-b74f18d4-05ef-41d8-b11a-e8ad2be4bbad": {
+     "slot": "yfwyujuwr8",
+     "name": "dynukfhi0t",
+     "rules": "i0ug4x8fwb"
+    },
+    "c-e028fd8d-be1f-483c-b044-647835b8f1fe": {
+     "slot": "czc8jzrpb7",
+     "name": "2fcb4ld72l",
+     "rules": "h7y5oz39ft"
+    },
+    "w-acbfd592-6cf6-49dc-ad8f-48e808216b15": {
+     "name": "2579t5mn4m9",
+     "containers": "r2p50zaver"
+    }
+   },
+   "order": [
+    "acbfd592-6cf6-49dc-ad8f-48e808216b15"
+   ]
+  }
+ },
+ "account": {
+  "account": {
+   "mark": "d2eab08c-3f9b-48c5-bfd0-206ae81bf759"
+  },
+  "c-88a94db9-5f90-4172-a3d5-02343ba98899": {
+   "slot": 1,
+   "name": "查",
+   "rules": [
+    {
+     "app": "Chrome",
+     "ids": [
+      "com.google.Chrome"
+     ]
+    }
+   ],
+   "made": 1798702630845
+  },
+  "c-b74f18d4-05ef-41d8-b11a-e8ad2be4bbad": {
+   "slot": 2,
+   "name": "写",
+   "rules": [
+    {
+     "app": "Code",
+     "ids": [
+      "com.microsoft.VSCode"
+     ]
+    }
+   ],
+   "made": 1798702630845
+  },
+  "w-acbfd592-6cf6-49dc-ad8f-48e808216b15": {
+   "name": "写方案",
+   "containers": [
+    "88a94db9-5f90-4172-a3d5-02343ba98899",
+    "b74f18d4-05ef-41d8-b11a-e8ad2be4bbad"
+   ],
+   "order": 0
+  },
+  "c-e028fd8d-be1f-483c-b044-647835b8f1fe": {
+   "slot": 3,
+   "name": "Claude",
+   "rules": [
+    {
+     "app": "Claude",
+     "ids": [
+      "com.anthropic.claudefordesktop"
+     ]
+    }
+   ],
+   "made": 1798702632972
+  }
+ }
+}

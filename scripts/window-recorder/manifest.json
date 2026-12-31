@@ -1,7 +1,7 @@
 {
   "id": "app.medeo.window-recorder",
   "name": "Window Recorder",
-  "description": "For developers: writes down how windows come, change and go, without a single title, for the tests of Window Switcher.",
+  "description": "For developers: writes down how windows come, change and go, without a single title, for the tests of Window Management.",
   "icon": "icon.svg",
   "version": "0.0.1",
   "api_version": 1,

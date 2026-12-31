@@ -1,6 +1,6 @@
 {
   "id": "app.medeo.window-switcher",
-  "name": "Window Switcher",
+  "name": "Window Management",
   "description": "See the windows of every app at the side of the screen, and switch to exactly the one you want: rest the pointer at the edge, hold ⌥Tab (Alt+` on Windows), or search in the launcher.",
   "icon": "icon.svg",
   "version": "0.3.0",
@@ -30,7 +30,7 @@
     },
     {
       "id": "window-switcher.save-workspace",
-      "title": "Save Windows as a Workspace"
+      "title": "Save as Workspace"
     },
     {
       "id": "window-switcher.sync",
