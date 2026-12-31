@@ -5,8 +5,9 @@ import { alike, behind, dividers, drag, shareOf, sideOf, swap, take, type Divide
 import type { LayoutView, OtherSet } from '../messages.ts';
 import { button, el } from './dom.ts';
 
-/** How large all displays together are drawn, and the gap between them. */
-const WIDE = 420, HIGH = 200, GAP = 8;
+/** How large all displays together are drawn, three or more of them wider where the window is (src/layouts.ts), and the gap between them.
+ * `BESIDE`: what else is beside them. */
+const WIDE = 420, WIDER = 620, HIGH = 200, GAP = 8, BESIDE = 260;
 const STEP = 0.02;
 interface Ports { tr(key: string, values?: Record<string, string | number>): string; locale(): string; tint(i: number): string; title(text: string): HTMLElement; tell(m: { type: 'layout'; regions: Regions } | { type: 'set-name'; name: string } | { type: 'cancel' }): void; measure(): void; card: HTMLElement }
 
@@ -20,7 +21,7 @@ export function layout({ tr, locale, tint, title, tell, measure, card }: Ports) 
   // ---------------------------------------------------------------- the displays
   let stage: HTMLElement;
   function drawn(): HTMLElement {
-    const other = looked()?.set, shapes = other?.shapes ?? view!.shapes, wide = shapes.reduce((n, s) => n + s.width, 0), k = Math.min((WIDE - GAP * (shapes.length - 1)) / wide, HIGH / Math.max(...shapes.map(s => s.height))), places = other?.regions ?? regions, hidden = behind(boxes(), places);
+    const other = looked()?.set, shapes = other?.shapes ?? view!.shapes, wide = shapes.reduce((n, s) => n + s.width, 0), k = Math.min((Math.min(shapes.length > 2 ? WIDER : WIDE, card.clientWidth - BESIDE) - GAP * (shapes.length - 1)) / wide, HIGH / Math.max(...shapes.map(s => s.height))), places = other?.regions ?? regions, hidden = behind(boxes(), places);
     stage = el('div', { class: other ? 'stage only' : 'stage', testid: 'layout' }, ...shapes.map(s => displayOf(s, k, places, hidden, !!other)));
     return stage;
   }

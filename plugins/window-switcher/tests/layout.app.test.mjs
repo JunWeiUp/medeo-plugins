@@ -15,6 +15,14 @@ test('it shows what is suggested; what the user changes is where the windows go,
   t.fromSheet({ type: 'layout', regions: HALVES }); await until(() => t.toastText() === '挪了 6 个窗口', 'the line'); assert.deepEqual([frame(t, 'vs1'), frame(t, 'gpt').x, frame(t, 'ch1').x], [{ x: 0, y: 40, width: 750, height: 940 }, 750, 0]); assert.deepEqual(own(t), [['只有笔记本', { w1: { ai: [0, 50, 0, 50, 100], write: [0, 0, 0, 50, 100], look: [0, 0, 0, 50, 100] } }]]);
   assert.ok(!t.shows('sheet')); t.press('undo'); await until(() => frame(t, 'vs1').x !== 0, 'them to go back'); await until(() => !own(t).length, 'the layout as well');
 }));
+test('three displays are drawn larger, in a wider window, which is as high as the page says, up to what the display has (the user, 2026-12-31)', async () => {
+  const bounds = t => t.medeo.opened.get('sheet').bounds;
+  await plugin(desk(), async t => { await open(t); assert.equal(bounds(t).width, 700 + 64); });
+  await plugin(desk({ screens: [LAPTOP, SCREEN('2', 1500), SCREEN('3', 3000)] }), async t => {
+    await open(t); assert.equal(bounds(t).width, 900 + 64); t.fromSheet({ type: 'size', height: 500 }); await until(() => bounds(t).height === 500 + 64, 'its height');
+    t.fromSheet({ type: 'size', height: 5000 }); await until(() => bounds(t).height === 940 - 24 + 64, 'all there is');
+  });
+});
 test('agreed to as it is suggested: its windows go there, and nothing is written down; cancelled nothing happens', () => plugin(desk(), async t => {
   await open(t); const before = structuredClone(t.medeo.windows.map(w => w.frame)); t.fromSheet({ type: 'cancel' }); await until(() => !t.shows('sheet'), 'it to go'); await sleep(50); assert.deepEqual(t.medeo.windows.map(w => w.frame), before);
   await open(t); t.fromSheet({ type: 'layout', regions: t.sheet().suggested }); await until(() => frame(t, 'vs1').width === 1000, 'its windows'); assert.deepEqual(own(t), []);

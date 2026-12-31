@@ -24,7 +24,7 @@ function save(v: View<'save'>): void {
   for (const e of [name, ...names]) e.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); done(); } });
   card.replaceChildren(title(tr('save.title')), el('div', { class: 'body' },
     el('label', { class: 'name' }, el('span', {}, tr('form.name')), name),
-    el('div', { class: 'groups' }, ...v.groups.map((g, i) => el('div', { class: `group ${tint(i)}`, testid: 'save-group' }, names[i], el('span', {}, [g.where, g.apps].filter(Boolean).join(' · '))))),
+    el('div', { class: 'groups' }, ...v.groups.map((g, i) => el('div', { class: `group ${tint(i)}`, testid: 'save-group' }, names[i], g.where && el('span', {}, g.where), el('span', {}, g.apps)))),
     el('p', { class: 'note' }, tr('save.hint') + (v.left.length ? tr('save.left', { apps: v.left.join(t.locale().startsWith('zh') ? '」「' : ', ') }) : '')),
     el('div', { class: 'actions' }, saves, button(tr('form.cancel'), 'cancel', () => tell({ type: 'cancel' })))));
   // It is there with its name, and typing replaces it (R21, SM32).
@@ -42,8 +42,9 @@ function draw(): void {
   (draws[view.kind] as (v: SheetView) => void)(view);
   measure();
 }
-/** The window is as high as the card would like to be. */
-export function measure(): void { const body = card.querySelector('.body'); if (body) tell({ type: 'size', height: Math.ceil(card.getBoundingClientRect().height + body.scrollHeight - body.clientHeight) }); }
+/** The window is as high as the card would like to be, which only shows when nothing holds it back: a list in it gives way to a window that
+ * is too low, and scrolls, and then all seems to fit. */
+export function measure(): void { card.classList.add('free'); const { height } = card.getBoundingClientRect(); card.classList.remove('free'); if (card.firstChild) tell({ type: 'size', height: Math.ceil(height) }); }
 const redraw = steady(draw);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); tell({ type: 'cancel' }); } });
 document.addEventListener('contextmenu', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });

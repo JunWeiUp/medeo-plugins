@@ -38,7 +38,7 @@ export function saving(ports: Ports) {
     kind: 'save', name, groups: drafts.map(d => ({ name: d.name, where: [...(d.display ? [tr(`display.${d.display}`)] : []), ...(d.display && d.side === 'all' ? [] : [tr(`area.${d.side}`)])].join(' '), apps: apps(d) })),
     left: [...new Set(left.map(r => r.name))],
   });
-  const sheet: Sheet = { width: 520, view };
+  const sheet: Sheet = { width: 640, view };
   return {
     async start(): Promise<void> {
       if (ws.active(ports.shared().workspaces).length >= LIMITS.workspaces) { ports.say({ text: tr('save.too_many', { n: LIMITS.workspaces }) }); return; }

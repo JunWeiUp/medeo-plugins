@@ -43,7 +43,8 @@ export function layouts(ports: Ports) {
       set: set?.name || ports.nameOf(screens), ...(now && !alike(now.regions, regions, space.containers) ? { now: now.regions } : {}), ...(away.length ? { others: away } : {}),
     };
   };
-  const sheet: Sheet = { width: 700, view };
+  // Three displays side by side want some room, or half of one is too narrow for a name.
+  const sheet: Sheet = { get width() { return (state?.screens.length ?? 0) > 2 ? 900 : 700; }, view };
   /** What there is on these displays. A group without a place has none in it, unless there is no layout at all. */
   async function look(space: Workspace): Promise<State> {
     const [{ windows: list }, screens] = await Promise.all([ports.read(), ports.screens()]), keep = ports.keep(), { regions } = displays.regionsFor(ports.displays(), screens, space, true), now = await keep.present(space, list), seen = space.containers.some(c => list.some(w => now.parts.has(w.id)) && now.regions[c.id]);

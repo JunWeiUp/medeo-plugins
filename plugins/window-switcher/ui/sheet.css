@@ -9,6 +9,7 @@ html, body { height: 100%; background: transparent; overflow: hidden; user-selec
 b { font-weight: var(--type-label-large-prominent-weight); } p { margin: 0; }
 #sheet { position: absolute; left: 32px; right: 32px; top: 32px; max-height: calc(100% - 64px); display: flex; flex-direction: column; box-sizing: border-box; border-radius: var(--shape-radius-16); background: var(--card); box-shadow: 0 0 0 .5px var(--color-surface-outline), 0 10px 26px light-dark(rgba(0,0,0,.24), rgba(0,0,0,.55)); }
 #sheet > header { flex: none; display: flex; align-items: center; gap: var(--space-s2); min-height: 48px; box-sizing: border-box; padding: 0 var(--space-s5); border-bottom: 1px solid var(--line); font-weight: var(--type-label-large-prominent-weight); }
+#sheet.free { max-height: none; } .free > .body { flex: none; overflow: visible; }
 .body { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--space-s4) var(--space-s5) var(--space-s5); display: grid; gap: var(--space-s4); align-content: start; }
 .actions { display: flex; align-items: center; gap: var(--space-s2); } .space { flex: 1; }
 .note { font: var(--small); color: var(--sub); }
@@ -18,10 +19,11 @@ input { box-sizing: border-box; height: 36px; padding: 0 var(--space-s3); border
 .t1 { --tint: light-dark(#dfe8fb, #1f2c47); --edge: light-dark(#5b7fc7, #7d9ddd); } .t2 { --tint: light-dark(#dcefe1, #1c3526); --edge: light-dark(#3f8a5c, #63ad80); } .t3 { --tint: light-dark(#faead2, #3d2e14); --edge: light-dark(#b57a2a, #d49c4e); }
 .t4 { --tint: light-dark(#ece2fb, #302347); --edge: light-dark(#8a63c9, #ab8be0); } .t5 { --tint: light-dark(#fbe1e6, #43222b); --edge: light-dark(#c05a72, #dd8398); } .t6 { --tint: light-dark(#d8eeef, #17373a); --edge: light-dark(#3a8d93, #5fb1b7); }
 
-/* ---- "Save as Workspace" */
-.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: var(--space-s2); max-height: 300px; overflow: hidden auto; }
-.group { display: grid; gap: 2px; align-content: start; min-height: 72px; box-sizing: border-box; padding: var(--space-s2) var(--space-s3) var(--space-s3); border: 1px solid var(--edge); border-radius: var(--shape-radius-12); background: var(--tint); }
-.group input { height: 26px; margin: 0 -7px; padding: 0 6px; border-color: transparent; border-radius: var(--shape-radius-6); background: none; font-weight: var(--type-label-large-prominent-weight); width: calc(100% + 14px); } .group input:hover { border-color: var(--edge); } .group input:focus { background: var(--card); }
+/* ---- "Save as Workspace". On a display that is too low for all of it only the groups scroll: the name and the buttons stay. */
+.save .body { gap: var(--space-s5); padding-top: var(--space-s5); }
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); grid-auto-rows: max-content; gap: var(--space-s3); overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--color-surface-outline) transparent; } .groups:has(> :last-child:nth-child(4)) { grid-template-columns: repeat(2, 1fr); }
+.group { display: grid; gap: var(--space-s1); align-content: start; min-height: 104px; box-sizing: border-box; padding: var(--space-s3) var(--space-s4) var(--space-s4); border: 1px solid var(--edge); border-radius: var(--shape-radius-12); background: var(--tint); }
+.group input { height: 28px; margin: 0 -9px; padding: 0 8px; border-color: transparent; border-radius: var(--shape-radius-6); background: none; font-weight: var(--type-label-large-prominent-weight); width: calc(100% + 18px); text-overflow: ellipsis; } .group input:hover { border-color: var(--edge); } .group input:focus { background: var(--card); }
 .group span { font: var(--small); color: var(--sub); overflow-wrap: anywhere; }
 
 /* ---- where the groups of a workspace are */
