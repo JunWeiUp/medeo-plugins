@@ -16,8 +16,6 @@ export interface Ports {
   kept: Keeping; windows(): Recognizer; keep(): Keeper; switching: Switching; native: Pick<Native, 'activate'>;
   read(): Promise<Windows>; changed(): void; inUse(): Window | undefined; hiding(): Hiding;
   assigned(list: readonly Window[], workspace: Pick<Workspace, 'id' | 'containers'>): Map<string, Assigned>;
-  /** What "by use" groups by now. */
-  used(): Workspace | undefined;
   tr(key: string, values?: Record<string, string | number>): string;
   say(said: Said): void;
   change(make: (shared: Shared) => Partial<Shared>): Promise<unknown>;
@@ -25,6 +23,8 @@ export interface Ports {
   /** The sidebar and the panel make way. */
   leave(): void;
   draw(): void; refresh(): Promise<void>; look(ms: number): void;
+  /** This row was put into its group just now, or that was taken back. */
+  fresh(id: string | undefined): void;
   now(): number;
   failed(what: string): (error: unknown) => void;
 }
@@ -84,19 +84,24 @@ export function spaces(ports: Ports) {
     if (next && kept.now.workspace === id) await kept.put('now', { ...kept.now, definition: next });
     ports.draw();
   }
-  /** Dragged into another container: it belongs there from now on, before any rule (R3, B20). What tells it from others stays here; only
-   * a window with a project, document or account of its own is one that other devices can know (Q9). */
-  async function assign(row: Row, container: string): Promise<void> {
-    const space = ports.used(), box = space?.containers.find(c => c.id === container);
-    if (!space || !box || !row.window) return;
-    const windows = ports.windows(), w = row.window, b = windows.ensure(w), was = b.places[space.id], before = ids();
+  /** Dragged into another container, or out of all of them (`null`): it belongs there from now on, before any rule (R3, B20). What tells it
+   * from others stays here; only a window with a project, document or account of its own is one that other devices can know (Q9). */
+  async function assign(row: Row, container: string | null): Promise<void> {
+    const space = kept.now.workspace ? kept.now.definition ?? ws.find(ids(), kept.now.workspace) : undefined, box = space?.containers.find(c => c.id === container);
+    if (!space || (container !== null && !box) || !row.window) return;
+    const windows = ports.windows(), w = row.window, b = windows.ensure(w), was = b.places[space.id], owner = space.containers.find(c => c.windows.some(o => o.id === b.id))?.id ?? null, what = b.qualifier?.text;
     // What tells it from others is found out now: its app may quit next.
     ports.look(0);
     windows.place(w, space.id, { container, by: 'hand', at: ports.now() });
+    ports.fresh(container === null ? undefined : row.id);
     await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, b.qualifier ? container : null));
-    const list = (await ports.read()).windows, keep = ports.keep();
-    if (kept.now.workspace === space.id && kept.here.reposition && keep.on()) { await keep.bring(container, [w.id], list, space).catch(ports.failed('bring')); ports.changed(); }
-    ports.say({ text: tr('assigned.toast', { window: nameOf(row), name: box.name }), actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { windows.place(w, space.id, was); await edit(space.id, all => all.map(o => o.id === space.id ? before.find(p => p.id === o.id) ?? o : o)); } }] });
+    const list = (await ports.read()).windows, keep = ports.keep(), next = kept.now.definition ?? space;
+    const done = box && keep.on() ? await keep.bring(box.id, [w.id], list, next).catch(ports.failed('bring')) : undefined;
+    if (done) ports.changed();
+    ports.say({
+      text: !box ? tr('assigned.none', { window: nameOf(row) }) : what ? tr('assigned.that', { what, app: row.name, name: box.name }) : tr('assigned.toast', { window: nameOf(row), name: box.name }),
+      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner)); if (done?.moved) await undo(); } }],
+    });
     ports.draw();
   }
   return { show, all, restore, undo, edit, assign, tellMoved };

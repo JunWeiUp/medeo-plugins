@@ -6,7 +6,7 @@ import type { ManagedScreen, WindowFrame } from '@one2x/medeo-plugin-sdk';
 import { keysOf } from './data/displays.ts';
 import type { SideSettings } from './data/types.ts';
 import { AWAY_MS, FIRST_MS } from './defaults.ts';
-import type { SideId, SideView, ToSide } from './messages.ts';
+import type { SideId, SideView, ToSide, Zone } from './messages.ts';
 
 /** The width of the card, the room for its shadow at the right, and how long it slides. As in ui/side.css. */
 export const WIDTH = 280, SHADOW = 24, SLIDE_MS = 160;
@@ -22,6 +22,8 @@ interface Side {
   /** The page has loaded; the pointer is on it. */
   there: boolean; over: boolean;
   drawn?: string; stop(): void;
+  /** Where its groups are, for windows that are dragged onto them. */
+  zones: Zone[];
 }
 export interface Ports {
   screens(): Promise<ManagedScreen[]>;
@@ -34,8 +36,8 @@ export interface Ports {
   settings(display: string): SideSettings;
   /** A window that fills this display keeps it for itself: nothing comes over it by itself. */
   full(screen: ManagedScreen): boolean;
-  /** Which displays show no sidebar now: there the edge is watched and marked. */
-  edges(closed: string[]): void;
+  /** Which displays show no sidebar now: there the edge is watched and marked. `drops`: where a window can be dropped, on the displays. */
+  edges(closed: string[], drops: ({ id: string } & WindowFrame)[]): void;
   after(ms: number, run: () => void): () => void;
   failed(error: unknown): void;
   /** One went away by itself or was put away. */
@@ -51,9 +53,10 @@ export function sidebars(ports: Ports) {
   const id = (s: Side): SideId => `side-${s.n}`;
   const failed = (error: unknown) => ports.failed(error);
   function watch(): void {
-    const closed = on ? [...all.values()].filter(s => !s.open).map(s => s.screen.id) : [], text = closed.join();
+    const closed = on ? [...all.values()].filter(s => !s.open).map(s => s.screen.id) : [], open = on ? [...all.values()].filter(s => s.open) : [];
+    const drops = open.flatMap(s => { const { x, y } = boundsOf(s.screen); return s.zones.map(z => ({ id: `${s.n}:${z.group}`, x, y: y + z.top, width: WIDTH, height: z.height })); }).slice(0, 64), text = JSON.stringify([closed, drops]);
     if (text === watched) return;
-    watched = text; ports.edges(closed);
+    watched = text; ports.edges(closed, drops);
   }
   /** Draws it if there is anything new. False: there is nothing to show. */
   function draw(s: Side): boolean {
@@ -115,7 +118,7 @@ export function sidebars(ports: Ports) {
         const s = all.get(key);
         if (s) { const moved = JSON.stringify(boundsOf(s.screen)) !== JSON.stringify(boundsOf(screen)); s.screen = screen; if (s.open && moved) void ports.open(id(s), `ui/${id(s)}.html`, boundsOf(screen)).catch(failed); continue; }
         const used = new Set([...all.values()].map(o => o.n)), n = Array.from({ length: MOST }, (_, i) => i + 1).find(n => !used.has(n));
-        if (n) all.set(key, { n, key, screen, open: false, put: false, there: false, over: false, stop: () => {} });
+        if (n) all.set(key, { n, key, screen, open: false, put: false, there: false, over: false, zones: [], stop: () => {} });
       }
       watched = '\0'; settle();
     },
@@ -139,6 +142,10 @@ export function sidebars(ports: Ports) {
     /** Points that pinned ones take, for windows that are put into place. */
     pinned: () => new Map([...all.values()].filter(s => ports.settings(s.key).pinned).map(s => [s.key, WIDTH])),
     displayOf: (n: number) => [...all.values()].find(s => s.n === n)?.key,
+    /** From a page: where its groups are now. */
+    zones(n: number, zones: Zone[]): void { const s = [...all.values()].find(o => o.n === n); if (s) { s.zones = zones; watch(); } },
+    /** A window is dragged over one of the groups, or over none any more. */
+    over(n: number, group: string | null): void { const s = [...all.values()].find(o => o.n === n); if (s?.open) ports.post({ to: id(s), type: 'over', group }); },
     /** From a page: it has loaded, or the pointer came or went. */
     heard(n: number, what: 'hello' | 'enter' | 'leave'): void {
       const s = [...all.values()].find(o => o.n === n);

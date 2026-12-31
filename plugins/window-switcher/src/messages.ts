@@ -18,6 +18,8 @@ export interface RowView {
   number?: string; hit?: true;
   /** The user taught these letters to mean this one. */
   taught?: true;
+  /** It was put into its group a moment ago (WF-3). */
+  fresh?: true;
   /** All windows of a container, by its name: how many. */
   count?: number;
   /** What cannot be done with it. */
@@ -48,7 +50,10 @@ export interface SideView {
 /** `icon`: the name of a drawing, else empty. `count`: how many windows it has, open or not; only where they come first of all. */
 export interface SpaceView { id: string; name: string; icon: string; keys?: string; count?: number }
 export type SideId = `side-${number}`;
-export type ToSide = { to: SideId } & ({ type: 'draw'; view: SideView } | { type: 'in' } | { type: 'out' });
+/** `over`: a window itself is dragged over this group, or over none. */
+export type ToSide = { to: SideId } & ({ type: 'draw'; view: SideView } | { type: 'in' } | { type: 'out' } | { type: 'over'; group: string | null });
+/** Where a group is in the page, from top to bottom: a window can be dropped there. */
+export interface Zone { group: string; top: number; height: number }
 export type Place = { before?: string; after?: string };
 export type FromSide = { from: 'side'; n: number } & (
   | { type: 'hello' }
@@ -58,8 +63,8 @@ export type FromSide = { from: 'side'; n: number } & (
   | { type: 'group'; group: Grouping } | { type: 'range'; range: Range } | { type: 'pin'; on: boolean } | { type: 'away' }
   /** A row, or a whole group, was dragged before or after another. */
   | ({ type: 'move'; id: string } & Place) | ({ type: 'move-group'; id: string } & Place)
-  /** A row was dragged into another container. */
-  | { type: 'assign'; id: string; container: string }
+  /** A row was dragged into another group; `null`: out of all of them. */
+  | { type: 'assign'; id: string; container: string | null } | { type: 'zones'; zones: Zone[] }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
   /** `null`: none of them, and every window is there. `restore`: to where they were before anything was arranged. `get`: to its download page. */
   | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'get'; id: string });

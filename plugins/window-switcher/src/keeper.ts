@@ -298,7 +298,8 @@ export function keeper(ports: Ports) {
       const come = step.hid.filter(id => here.get(id)?.parked), away = step.shown.filter(id => here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
       if (come.length) await back(windows, come);
       if (away.length) await hide(windows, away, 'auto');
-      await ports.setWorkspace(step.was);
+      // What was changed about the one that is shown stays: only which one it is goes back.
+      if (step.was?.id !== ports.workspace()?.id) await ports.setWorkspace(step.was);
       await ports.flush();
       return step.focus && here.has(step.focus) ? { focus: step.focus } : {};
     }),

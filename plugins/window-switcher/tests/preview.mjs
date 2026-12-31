@@ -13,7 +13,7 @@ const plugin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
 const THEME = process.env.MEDEO_THEME ?? path.join(repo, '../medeo-desktop/packages/plugin-ui');
 const bundle = async entry => (await build({ entryPoints: [path.join(plugin, entry)], bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022', logLevel: 'silent', absWorkingDir: plugin, loader: { '.json': 'json' } })).outputFiles[0].contents;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
-const HOST = `<script>globalThis.medeoPlugin = parent.hostOf(window);for (const type of ['pointermove','pointerdown']) addEventListener(type, e => parent.pointer(window, e), true);</script>`;
+const HOST = `<script>globalThis.medeoPlugin = parent.hostOf(window);for (const type of ['pointermove','pointerdown','pointerup']) addEventListener(type, e => parent.pointer(window, e), true);</script>`;
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://x');
   try {

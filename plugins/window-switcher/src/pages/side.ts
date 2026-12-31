@@ -3,7 +3,7 @@
 import { capabilities, channel } from '@one2x/medeo-plugin-sdk';
 import { SWIPE_AWAY } from '../defaults.ts';
 import { texts } from '../i18n.ts';
-import type { Deed, FromSide, GroupView, Place, RowView, SideView, SpaceView, ToAll, ToSide } from '../messages.ts';
+import type { Deed, FromSide, GroupView, Place, RowView, SideView, SpaceView, ToAll, ToSide, Zone } from '../messages.ts';
 import { button, chevron, el, iconOf, icons, send } from './dom.ts';
 import { face } from './shapes.ts';
 
@@ -25,9 +25,10 @@ function rowOf(row: RowView, group: GroupView): HTMLElement {
   // Of what is not open: a click opens it, and there is nothing else to do with it.
   if (wanted(row)) e.dataset.want = '1';
   e.append(iconOf(row.icon, row.icon ? '' : row.name), el('span', { class: 't' }, el('b', {}, row.name), row.title && ` ${row.title}`));
-  if (tail) e.append(el('span', { class: 'tail' }, tail));
+  if (row.fresh) e.classList.add('fresh');
+  if (row.fresh || tail) e.append(el('span', { class: 'tail' }, row.fresh ? tr('side.fresh') : tail));
   if (row.get) e.append(button(tr('side.get'), 'row-get', event => { event.stopPropagation(); tell({ type: 'get', id: row.id }); }, 'get'));
-  if (!tail && row.unread) e.append(el('span', { class: 'unread', label: tr('side.unread', { n: row.unread }) }, row.unread));
+  if (!tail && !row.fresh && row.unread) e.append(el('span', { class: 'unread', label: tr('side.unread', { n: row.unread }) }, row.unread));
   if (can('close', row)) e.append(button(tr('side.close'), 'row-close', event => { event.stopPropagation(); tell({ type: 'do', id: row.id, deed: 'close' }); }, 'shut'));
   const why = row.why ? tr(row.why === 'away' && !row.place ? 'why.away.nowhere' : `why.${row.why}`, { place: row.place ?? '' }) : '';
   e.title = [[row.name, row.title].filter(Boolean).join(' — '), why].filter(Boolean).join('\n');
@@ -72,7 +73,7 @@ function draw(): void {
   const drag = v.group === 'use' && v.groups.some(g => g.kind === 'rest') && !v.missing && !v.first;
   foot.replaceChildren(...(v.missing ? [el('span', { class: 'note' }, tr('side.missing', { n: v.missing })), button(tr('side.all'), 'all', () => tell({ type: 'range', range: 'all' }), 'plain')] : v.first ? [el('span', { class: 'note' }, tr('side.first'))] : drag ? [el('span', { class: 'note' }, tr('side.drag'))] : []), ...(v.save ? [button(tr('side.save'), 'save', () => tell({ type: 'save' }), v.workspaces.length ? 'save' : 'primary save')] : []));
   if (menu?.row && !v.groups.some(g => g.rows.some(r => r.id === menu!.row))) shut();
-  mark();
+  mark(); light(under_); zonesSoon();
 }
 /** The row a menu is about stands out. */
 const mark = () => { for (const r of list.querySelectorAll<HTMLElement>('.row')) r.classList.toggle('about', !!menu?.row && r.dataset.id === menu.row); };
@@ -139,13 +140,31 @@ function about(from: HTMLElement): void {
 }
 
 // ---------------------------------------------------------------- dragging: a row in its group, a group among the others, a row into another container
-interface Drag { el: HTMLElement; x: number; y: number; id?: string; group: string; on: boolean; to?: Place | { container: string }; ghost?: HTMLElement; pointer: number }
+interface Drag { el: HTMLElement; x: number; y: number; id?: string; group: string; on: boolean; to?: Place | { container: string | null }; ghost?: HTMLElement; pointer: number }
 let drag: Drag | undefined, dropped = 0;
 const parts = (selector: string) => [...list.querySelectorAll<HTMLElement>(selector)], line = el('div', { class: 'line' });
-function clean(): void { line.remove(); for (const h of parts('.head.drop')) { h.classList.remove('drop'); const note = h.querySelector('.note')!; note.textContent = h.dataset.note ?? ''; } }
+function clean(): void { line.remove(); light(null); }
+/** What is dragged can be put into this group: its head stands out and says so. */
+function light(group: string | null): void {
+  for (const h of parts('.head.drop')) if (h.dataset.group !== group) { h.classList.remove('drop'); h.querySelector('.note')!.textContent = h.dataset.note ?? ''; }
+  const head = group === null ? undefined : parts('.head.use, .head.rest').find(h => h.dataset.group === group), note = head?.querySelector('.note');
+  if (head && !head.classList.contains('drop')) { head.dataset.note = note!.textContent!; note!.textContent = tr('side.drop'); head.classList.add('drop'); }
+}
+/** The group a window itself is dragged over now: Medeo says so, the page does not hear of it. */
+let under_: string | null = null, told = '', zoning: ReturnType<typeof setTimeout> | undefined;
+/** Where the groups are on screen now, so that a window can be dropped there. */
+function zones(): Zone[] {
+  if (view?.group !== 'use') return [];
+  const area = list.getBoundingClientRect(), heads = parts('.head');
+  return heads.flatMap((h, i) => { const top = Math.max(area.top, h.getBoundingClientRect().top), end = Math.min(area.bottom, heads[i + 1]?.getBoundingClientRect().top ?? area.bottom); return (h.classList.contains('use') || h.classList.contains('rest')) && end - top >= 12 ? [{ group: h.dataset.group!, top: Math.round(top), height: Math.round(end - top) }] : []; });
+}
+function zonesSoon(): void { clearTimeout(zoning); zoning = setTimeout(() => { const all = zones(), text = JSON.stringify(all); if (text !== told) { told = text; tell({ type: 'zones', zones: all }); } }, 120); }
+list.addEventListener('scroll', zonesSoon, { passive: true }); window.addEventListener('resize', zonesSoon);
+/** While a row is dragged there is a place to take it out of its group as well, also when nothing is unassigned. */
+function offer(): void { if (view?.group === 'use' && !parts('.head.rest').length) { const e = el('div', { class: 'head rest offer' }, el('span', { class: 't' }, tr('group.rest')), el('span', { class: 'note' })), after = parts('.head.use').at(-1); e.dataset.group = 'rest'; if (after) (parts('.row').filter(r => r.dataset.group === after.dataset.group).at(-1) ?? after).after(e); } }
 function stop(): void {
   if (!drag) return;
-  clean(); drag.el.classList.remove('dragged'); drag.ghost?.remove(); if (card.hasPointerCapture(drag.pointer)) card.releasePointerCapture(drag.pointer);
+  clean(); for (const e of parts('.offer')) e.remove(); drag.el.classList.remove('dragged'); drag.ghost?.remove(); if (card.hasPointerCapture(drag.pointer)) card.releasePointerCapture(drag.pointer);
   drag = undefined; card.classList.remove('dragging');
   if (later) { view = later; later = undefined; draw(); }
 }
@@ -160,7 +179,7 @@ document.addEventListener('pointermove', e => {
   if (!d.on) {
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 6) return;
     d.on = true; card.setPointerCapture(d.pointer); card.classList.add('dragging'); d.el.classList.add('dragged');
-    d.ghost = el('div', { class: 'ghost' }, d.el.querySelector('.t')!.textContent!); card.append(d.ghost); if (menu) shut();
+    d.ghost = el('div', { class: 'ghost' }, d.el.querySelector('.t')!.textContent!); card.append(d.ghost); if (menu) shut(); if (d.id) offer();
   }
   const all = box(), area = list.getBoundingClientRect(), y = e.clientY, wide = d.ghost!.getBoundingClientRect().width;
   d.ghost!.style.left = `${Math.max(4, Math.min(e.clientX - all.left + 12, all.width - wide - 4))}px`; d.ghost!.style.top = `${y - all.top + 8}px`;
@@ -175,8 +194,8 @@ document.addEventListener('pointermove', e => {
       put(next ? next.offsetTop : rows.at(-1)!.offsetTop + rows.at(-1)!.offsetHeight);
       d.to = next ? { before: next.dataset.id } : { after: rows.at(-1)!.dataset.id };
     } else if (view?.group === 'use') {
-      const under = parts('.head, .row').filter(r => r.getBoundingClientRect().top <= y).at(-1), head = under && parts('.head.use').find(h => h.dataset.group === under.dataset.group);
-      if (head && !own(head)) { const note = head.querySelector('.note')!; head.dataset.note = note.textContent!; note.textContent = tr('side.drop'); head.classList.add('drop'); d.to = { container: head.dataset.group! }; }
+      const under = parts('.head, .row').filter(r => r.getBoundingClientRect().top <= y).at(-1), head = under && parts('.head.use, .head.rest').find(h => h.dataset.group === under.dataset.group);
+      if (head && !own(head)) { light(head.dataset.group!); d.to = { container: head.classList.contains('rest') ? null : head.dataset.group! }; }
     }
   } else {
     const heads = parts('.head.move'), end = (i: number) => heads[i + 1]?.getBoundingClientRect().top ?? (parts('.row').filter(r => r.dataset.group === heads[i].dataset.group).at(-1) ?? heads[i]).getBoundingClientRect().bottom;
@@ -229,8 +248,9 @@ document.documentElement.addEventListener('pointerleave', () => { over = false; 
 channel.onMessage<ToSide | ToAll>(m => {
   if (m?.to === 'all') { if (m.type === 'icons') { for (const [id, src] of Object.entries(m.icons)) icons.set(id, src); if (!drag?.on) draw(); } return; }
   if (m?.to !== me) return;
+  if (m.type === 'over') { under_ = m.group; light(m.group); return; }
   if (m.type === 'draw') { if (drag?.on) later = m.view; else { view = m.view; draw(); } }
-  else { if (m.type === 'out') { stop(); if (menu) { menu.box.remove(); menu = undefined; } over = false; } requestAnimationFrame(() => card.classList.toggle('in', m.type === 'in')); }
+  else { if (m.type === 'in') { told = ''; zonesSoon(); } if (m.type === 'out') { under_ = null; stop(); if (menu) { menu.box.remove(); menu = undefined; } over = false; } requestAnimationFrame(() => card.classList.toggle('in', m.type === 'in')); }
 });
 t.onChange(() => void t.load().then(draw).catch(() => {}));
 void t.load().catch(() => {}).finally(() => tell({ type: 'hello' }));

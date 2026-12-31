@@ -13,7 +13,7 @@ import { syncer } from './data/syncer.ts';
 import { usage as usageOf } from './data/snapshot.ts';
 import { STASH, type Device, type Here, type Now, type SideSettings, type System, type Workspace } from './data/types.ts';
 import * as ws from './data/workspaces.ts';
-import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, WITHOUT_FN } from './defaults.ts';
+import { CONTEXTS_MS, DISPLAYS_REST_MS, DISPLAYS_TOLD_MS, EDGE_LINE, HOLDS, KEYS, NO_FN_MS, NUMBERS_ON_DISPLAY_IN_USE, REST_MS, SIDE, SIDEBAR_WORKS_WHILE_PAUSED, TOAST_ACTION_MS, WITHOUT_FN } from './defaults.ts';
 import { INSTALLED, desk as deskOf } from './desk.ts';
 import { chordName, holdName } from './data/chords.ts';
 import { find, initialsOf, typed } from './find.ts';
@@ -24,7 +24,7 @@ import { keeping } from './keeping.ts';
 import { keyboard as keyboardOf, spaceKeys } from './keyboard.ts';
 import { canLearn, letters, meant, teach } from './learned.ts';
 import type { Chip, Deed, FromHome, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
-import { ableTo, code, downloaded, known, native, oldRecords, type Able, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
+import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
 import { bareOf, isIgnored, roleOf, rowsOf, type Row, type Sources } from './rows.ts';
@@ -149,6 +149,9 @@ export function run(context: PluginContext) {
     const use = space && { containers: space.containers, placed: assigned(desk.now().windows, space), rest: tr('group.rest'), stash: tr('group.stash'), wants: (id: string) => wanted!.filter(w => w.container === id).map(wantRow) };
     return { groups: groupsOf(list, side.group, kept.here.order, use), missing: all.length - list.length, side };
   }
+  /** A row that was put into its group just now is marked as long as that can be taken back. */
+  let fresh: string | undefined, freshStop = () => {};
+  const markFresh = (id: string | undefined) => { freshStop(); fresh = id; if (id) freshStop = after(TOAST_ACTION_MS, () => { fresh = undefined; draw(); }); draw(); };
   const deeds = (): Deed[] => able.act ? ['close', 'minimize', 'hide', 'quit'] : [];
   /** `count`: with the windows each has, open or not. */
   function spaceViews(count: boolean): SpaceView[] {
@@ -164,7 +167,7 @@ export function run(context: PluginContext) {
     if (state === 'starting') return why === 'edge' ? undefined : { ...base, mode: 'starting', workspaces: spaceViews(false), groups: [], missing: 0 };
     const { groups, missing, side } = groupsOn(display, screen.id), held = numbered.on(display), space = spaceOn(), workspaces = spaceViews(!space);
     return {
-      ...base, group: side.group, mode: 'list', workspaces, ...(able.arrange ? { save: true as const } : {}), groups: groupViews(groups, side.group === 'use', held?.numbers, held?.typed), missing,
+      ...base, group: side.group, mode: 'list', workspaces, ...(able.arrange ? { save: true as const } : {}), groups: groupViews(groups, side.group === 'use', held?.numbers, held?.typed, fresh), missing,
       ...(space ? { workspace: space.id, missing_here: wantsOf(space).filter(w => wantRow(w).state === 'missing').length } : workspaces.length ? { launch: true as const } : {}), ...(keep.on() && keep.state(list).restore ? { restore: true as const } : {}), ...(why === 'first' ? { first: true as const } : {}),
     };
   }
@@ -172,7 +175,7 @@ export function run(context: PluginContext) {
     screens: () => desk.screens(), post: m => void channel.post(m).catch(() => {}), pointer: () => native.pointer(), view: sideView, settings: sideOf, after, failed: warn('side'),
     open: (id, entry, bounds) => appWindows.open({ id, entry, title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, panel: true, transparent: true, movable: false, resizable: false, hide_on_blur: false, focusable: false }),
     hide: id => appWindows.hide(id), full: screen => desk.now().windows.some(w => w.fullscreen && w.display_id === screen.id && w.space !== 'elsewhere' && !w.minimized && !w.hidden),
-    edges: closed => { const options: EdgeOptions = able.apps ? { in_fullscreen: kept.here.fullscreen, trackpad: kept.here.trackpad, line: EDGE_LINE ? closed : [] } : {}; void native.edges(side.on() ? ['left'] : [], REST_MS, side.on() ? options : able.apps ? { line: [], trackpad: false } : {}).then(answer => { if (answer.trackpad !== pad) { pad = answer.trackpad; home.update(); } }).catch(warn('edges')); },
+    edges: (closed, drops) => { const options: EdgeOptions = able.apps ? { in_fullscreen: kept.here.fullscreen, trackpad: kept.here.trackpad, line: EDGE_LINE ? closed : [], ...(drops.length ? { drops } : {}) } : {}; void native.edges(side.on() ? ['left'] : [], REST_MS, side.on() ? options : able.apps ? { line: [], trackpad: false } : {}).then(answer => { if (answer.trackpad !== pad) { pad = answer.trackpad; home.update(); } }).catch(warn('edges')); },
   });
   /** Something is not as usual, and the user can see why (table 7-4). */
   function chipNow(): Chip | undefined {
@@ -285,7 +288,7 @@ export function run(context: PluginContext) {
   const leave = (w: Window) => { const app = books().ofWindow(w), s = settingOf(kept.shared.apps, app); return !s.move || !s.show || !!books().traits(w.application_id).leave; };
   const flush = () => disk.saveBindings(windows.stored());
   const spaces = spacesOf({
-    kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, used, tr, say, change, told, tell: tellOnce,
+    kept, windows: () => windows, keep: () => keep, switching, native, read: () => desk.windows(), changed: () => desk.windowsChanged(), inUse, hiding: () => hiding, assigned, fresh: markFresh, tr, say, change, told, tell: tellOnce,
     leave: () => { side.chosen(); panel.close(); }, draw, refresh, look: ms => lookSoon(ms), now, failed: warn,
   });
   const area = async () => (await pointed())?.visible_frame;
@@ -368,6 +371,7 @@ export function run(context: PluginContext) {
       case 'restore': await spaces.restore(); break;
       case 'save': side.chosen(); await saving.start(); break;
       case 'assign': { const row = rowBy(m.id); if (row) await spaces.assign(row, m.container); break; }
+      case 'zones': side.zones(m.n, m.zones); break;
       case 'chip': await chipAsked(m.what); break;
     }
   }
@@ -449,7 +453,7 @@ export function run(context: PluginContext) {
     kept.setDevice(device); kept.fill(all);
     windows = recognizer({ now, id: () => freshId(), system, book: books, print: (text, salt) => printed(salt, text), workspace: () => used()?.id ?? null, rule: w => { const space = used(); return space ? ws.byRule(w, space, books())?.id ?? null : null; }, exists: id => kept.shared.workspaces.some(s => s.containers.some(c => c.id === id)), later: ms => lookSoon(ms), changed: s => keepSoon(s ? 0 : KEEP_MS) }, all.bindings);
     keep = keeperOf({
-      now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: showing, assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), laid: id => kept.here.laid.includes(id), hidden: () => kept.now.hidden ?? [], setHidden: ids => kept.drift('now', { hidden: ids }), hiding: () => hiding, dragging: () => desk.dragging(), pause, nameOf: n => tr('displays.name', { n }), reserve: () => side.pinned(),
+      now, screens: () => desk.screens(), place: native.place, show: native.show, hide: native.hide, windows, workspace: shown, setWorkspace: w => showing(ws.find(kept.shared.workspaces, w?.id)), assigned, displays: () => kept.displays, setDisplays: next => kept.put('displays', next), laid: id => kept.here.laid.includes(id), hidden: () => kept.now.hidden ?? [], setHidden: ids => kept.drift('now', { hidden: ids }), hiding: () => hiding, dragging: () => desk.dragging(), pause, nameOf: n => tr('displays.name', { n }), reserve: () => side.pinned(),
       repositions: () => kept.here.reposition, leave, aside: w => roleOf(w, books()) === 'ignore' || isIgnored(books().ofWindow(w), w.title, kept.shared.apps, kept.shared.ignore), traits: w => books().traits(w.application_id), later: ms => lookSoon(ms), flush,
     });
     await keep.load(able.arrange);
@@ -508,7 +512,15 @@ export function run(context: PluginContext) {
     // The sidebars follow at once, the windows only when nobody plugs and unplugs any more.
     rest?.(); rest = after(DISPLAYS_REST_MS - DISPLAYS_TOLD_MS, () => void (async () => { const { state, windows: list } = await desk.windows(); if (state !== 'ready' || !started) return; const done = await keep.displays(list); if (done) { desk.windowsChanged(); spaces.tellMoved(done.moved); } })().catch(warn('displays')));
   });
-  signal('edges', async () => { for (const e of await native.edgeEvents()) if (e.kind === undefined || e.kind === 'edge' || e.kind === 'trackpad') { const key = keyOfScreen(e.display_id); if (key) { if (!side.isOpen(key)) void desk.apps(true).then(() => draw()).catch(() => {}); await side.slide(key, e.kind === 'trackpad' ? 'trackpad' : 'edge'); } } });
+  /** A window itself was dragged onto a group of the sidebar (B20). An area is named by the number of the sidebar and the group. */
+  async function dragged({ kind, window, area }: DropEvent): Promise<void> {
+    const [n, group] = area?.split(/:(.*)/s) ?? [];
+    if (kind === 'over') { for (const s of side.all()) side.over(s.n, String(s.n) === n ? group : null); return; }
+    side.over(Number(n), null); desk.windowsChanged(); await refresh();
+    const row = rowBy(window);
+    if (row) await spaces.assign(row, group === 'rest' ? null : group);
+  }
+  signal('edges', async () => { for (const e of await native.edgeEvents()) if (e.kind === 'over' || e.kind === 'drop') await dragged(e); else { const key = keyOfScreen(e.display_id); if (key) { if (!side.isOpen(key)) void desk.apps(true).then(() => draw()).catch(() => {}); await side.slide(key, e.kind === 'trackpad' ? 'trackpad' : 'edge'); } } });
   signal('keys', () => keys.pull());
   signal('sync', () => syncSoon(0));
   on(events.onSignal('permissions', async () => { if (!started) { grantSoon(0); return; } desk.windowsChanged(); await refresh(); }));

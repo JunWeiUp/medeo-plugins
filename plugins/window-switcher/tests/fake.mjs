@@ -112,6 +112,8 @@ export function fakeMedeo(options = {}) {
   m.count = name => m.calls.filter(([n]) => n === name).length; m.args = name => m.calls.filter(([n]) => n === name).map(([, a]) => a);
   /** The user goes to the left edge; holds and types keys as Medeo reports them. */
   m.edge = (y = 500, display_id = '1', kind = 'edge') => { m.queue.edges.push({ kind, edge: 'left', display_id, x: 0, y }); signal('edges'); };
+  /** The user drags a window over a group of the sidebar, and lets it go there. */
+  m.over = (window, area) => { m.queue.edges.push({ kind: 'over', window, area }); signal('edges'); }; m.drop = (window, area) => { m.queue.edges.push({ kind: 'drop', window, area }); signal('edges'); };
   let session = 0;
   const say = event => { m.queue.keys.push({ at: performance.now(), ...event }); signal('keys'); };
   m.keys = {

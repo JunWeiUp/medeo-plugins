@@ -18,12 +18,18 @@ style.textContent = `html,body{margin:0;height:100%;overflow:hidden;font:13px -a
 document.head.append(style);
 const desk = document.body.appendChild(document.createElement('div')), line = new Map();
 for (const s of screens) { const e = desk.appendChild(Object.assign(document.createElement('div'), { className: 'screen' })); Object.assign(e.style, { left: `${s.frame.x}px`, top: 0, width: `${s.frame.width}px`, height: `${s.frame.height}px` }); e.innerHTML = '<div class="bar"><b></b><span>文件</span><span>编辑</span><span style="flex:1"></span><span>Medeo</span><span>周三 10:24</span></div><div class="edge"></div><div class="wins"></div>'; line.set(s.id, e); }
+/** A window that is dragged by its title bar, and the group of the sidebar it is over: as the helper of the real Medeo says it. */
+let held;
+const areaAt = (x, y) => fake.edges?.drops?.find(d => x >= d.x && x < d.x + d.width && y >= d.y && y < d.y + d.height)?.id ?? null;
+function drag(x, y) { if (!held) return; const w = fake.windows.find(w => w.id === held.id), s = screens.find(s => x >= s.frame.x && x < s.frame.x + s.frame.width); if (!w) return; fake.edit(w.id, { frame: { ...held.frame, x: held.frame.x + x - held.x, y: held.frame.y + y - held.y }, ...(s ? { display_id: s.id } : {}) }); const area = areaAt(x, y); if (area !== (held.area ?? null)) { held.area = area; fake.over(w.id, area); } }
+function letGo() { if (held?.area) fake.drop(held.id, held.area); held = undefined; }
+addEventListener('pointermove', e => { if (held && !e.buttons) letGo(); else drag(e.clientX, e.clientY); }); addEventListener('pointerup', letGo);
 const cache = new Map(), iconFor = id => cache.get(id) ?? cache.set(id, `data:image/png;base64,${icon(id)}`).get(id);
 function drawDesk() {
   for (const s of screens) {
     const e = line.get(s.id), list = fake.windows.filter(w => w.display_id === s.id && !w.minimized && !w.hidden && !w.parked && w.space !== 'elsewhere').reverse();
     e.querySelector('.bar b').textContent = fake.windows.find(w => w.focused)?.application ?? '访达';
-    e.querySelector('.wins').replaceChildren(...list.map(w => { const box = document.createElement('div'); box.className = w.focused ? 'win f' : 'win'; Object.assign(box.style, { left: `${w.frame.x - s.frame.x}px`, top: `${w.frame.y}px`, width: `${w.frame.width}px`, height: `${w.frame.height}px` }); box.innerHTML = '<div class="h"><img><span></span><em></em></div>'; box.querySelector('img').src = iconFor(w.application_id); box.querySelector('span').textContent = w.application; box.querySelector('em').textContent = w.title; box.onmousedown = () => fake.front(w.id); return box; }));
+    e.querySelector('.wins').replaceChildren(...list.map(w => { const box = document.createElement('div'); box.className = w.focused ? 'win f' : 'win'; Object.assign(box.style, { left: `${w.frame.x - s.frame.x}px`, top: `${w.frame.y}px`, width: `${w.frame.width}px`, height: `${w.frame.height}px` }); box.innerHTML = '<div class="h"><img><span></span><em></em></div>'; box.querySelector('img').src = iconFor(w.application_id); box.querySelector('span').textContent = w.application; box.querySelector('em').textContent = w.title; box.onmousedown = e => { fake.front(w.id); if (e.target.closest('.h')) held = { id: w.id, x: e.clientX, y: e.clientY, frame: { ...w.frame } }; }; return box; }));
     e.querySelector('.edge').style.display = fake.edges?.line?.includes(s.id) ? 'block' : 'none';
   }
 }
@@ -52,7 +58,7 @@ const api = (mine, others) => ({
 });
 const commands = new Map();
 globalThis.hostOf = () => api(toPages, toWorker);
-globalThis.pointer = (from, e) => { const f = [...frames.values()].find(f => f.contentWindow === from), r = f.getBoundingClientRect(); fake.pointer = { ...fake.pointer, x: r.left + e.clientX, y: r.top + e.clientY }; };
+globalThis.pointer = (from, e) => { const f = [...frames.values()].find(f => f.contentWindow === from), r = f.getBoundingClientRect(); fake.pointer = { ...fake.pointer, x: r.left + e.clientX, y: r.top + e.clientY }; if (held) { if (e.buttons && e.type !== 'pointerup') drag(r.left + e.clientX, r.top + e.clientY); else letGo(); } };
 let at = 0;
 addEventListener('pointermove', e => { fake.pointer = { ...fake.pointer, x: e.clientX, y: e.clientY }; const s = screens.find(s => e.clientX >= s.frame.x && e.clientX < s.frame.x + s.frame.width), hit = s && e.clientX - s.frame.x < 4; if (hit && !e.buttons && Date.now() - at > 400) { at = Date.now(); fake.edge(e.clientY, s.id); } });
 globalThis.medeoPlugin = api(toWorker, toPages);

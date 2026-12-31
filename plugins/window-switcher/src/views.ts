@@ -15,12 +15,12 @@ export function rowView(row: Row, more: Partial<RowView> = {}): RowView {
   const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'away' || row.state === 'missing' || row.state === 'absent' || row.state === 'strange' ? row.state : undefined;
   return { id: row.id, name: row.name, title: row.title, icon: row.icon, ...(row.state ? { state: row.state } : {}), ...(why ? { why } : {}), ...(row.place ? { place: row.place.name } : {}), ...(row.get ? { get: true as const } : {}), ...(row.current ? { current: true as const } : {}), ...(no.length ? { no } : {}), ...more };
 }
-/** `numbers`: while ⌥ is held; `typed`: the digits so far. */
-export function groupViews(groups: readonly Group[], byUse: boolean, numbers?: ReadonlyMap<string, string>, typed?: string): GroupView[] {
+/** `numbers`: while ⌥ is held; `typed`: the digits so far. `fresh`: this one was put into its group just now. */
+export function groupViews(groups: readonly Group[], byUse: boolean, numbers?: ReadonlyMap<string, string>, typed?: string, fresh?: string): GroupView[] {
   const unread = unreadOf(groups);
   return groups.map((g, i) => ({
     id: g.id, kind: g.kind, name: g.name, ...(byUse && g.kind === 'use' && spanOf(i) ? { span: spanOf(i) } : {}),
-    rows: g.rows.map(r => { const number = numbers?.get(r.id), count = unread.get(r.id); return rowView(r, { ...(number ? { number } : {}), ...(typed && number === typed ? { hit: true as const } : {}), ...(count ? { unread: count } : {}) }); }),
+    rows: g.rows.map(r => { const number = numbers?.get(r.id), count = unread.get(r.id); return rowView(r, { ...(number ? { number } : {}), ...(typed && number === typed ? { hit: true as const } : {}), ...(count ? { unread: count } : {}), ...(r.id === fresh ? { fresh: true as const } : {}) }); }),
   }));
 }
 export const itemView = (item: Item, taught?: string): RowView => rowView(item, { ...(item.box ? { count: item.box.length } : {}), ...(item.id === taught ? { taught: true as const } : {}) });
