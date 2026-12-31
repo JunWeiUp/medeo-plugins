@@ -38,9 +38,9 @@ async function main([name, ...rest]) {
   const ask = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const recording = await record({ run, stop: () => ask.question('Recording. Do what is to be tested, then press Return. '), system: process.platform === 'win32' ? 'windows' : 'mac' });
-    const { KNOWN } = await import('../plugins/window-switcher/src/apps.ts'), { default: quirks } = await import('../plugins/window-switcher/src/quirks.json', { with: { type: 'json' } });
+    const { COMMON } = await import('./window-recorder/anonymize.ts');
     const file = path.join(repo, 'plugins/window-switcher/tests/recordings', `${name}.json`);
-    await writeFile(file, JSON.stringify(check(recording, [...KNOWN.map(a => a.names[0]), ...quirks.quirks.flatMap(q => q.float ?? [])]), null, 1) + '\n', { flag: 'wx' });
+    await writeFile(file, JSON.stringify(check(recording, COMMON), null, 1) + '\n', { flag: 'wx' });
     console.log(`${recording.events.length} changes → ${path.relative(repo, file)}`);
   } finally { ask.close(); await call(['stop', ID]).catch(() => {}); console.log('Remove "Window Recorder" in the plugin center when you are done.'); }
 }

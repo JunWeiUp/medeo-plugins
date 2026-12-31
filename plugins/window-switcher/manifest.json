@@ -1,7 +1,7 @@
 {
   "id": "app.medeo.window-switcher",
   "name": "Window Management",
-  "description": "See the windows of every app at the side of the screen, and switch to exactly the one you want: rest the pointer at the edge, hold ⌥Tab (Alt+` on Windows), or search in the launcher.",
+  "description": "Every window of every app in a sidebar at the left edge, under ⌘Tab (Alt+Tab on Windows) and by a few letters. Switches to exactly the one you want, and keeps your windows in workspaces.",
   "icon": "icon.svg",
   "version": "0.3.0",
   "api_version": 1,
@@ -15,10 +15,10 @@
   "worker": "worker.js",
   "permissions": [
     "window_management",
-    "global_shortcuts",
     "app_windows",
     "storage",
-    "applications"
+    "applications",
+    "system_info"
   ],
   "activation_events": [
     "onStartup"
@@ -29,51 +29,21 @@
       "title": "Show All Windows"
     },
     {
+      "id": "window-switcher.settings",
+      "title": "Window Management…"
+    },
+    {
       "id": "window-switcher.save-workspace",
       "title": "Save as Workspace"
     },
     {
       "id": "window-switcher.sync",
-      "title": "Same Containers on Every Device"
+      "title": "Same Workspaces on Every Device"
     }
   ],
   "contributes": {
     "configuration": {
       "properties": {
-        "edge": {
-          "type": "boolean",
-          "default": true,
-          "title": "Slide out at the edge of the screen",
-          "description": "Rest the pointer at the side of any display"
-        },
-        "side": {
-          "type": "string",
-          "default": "left",
-          "enum": [
-            "left",
-            "right"
-          ],
-          "title": "Side of the screen"
-        },
-        "shortcut": {
-          "type": "boolean",
-          "default": true,
-          "title": "Switch with ⌥Tab (Alt+` on Windows)",
-          "description": "Hold ⌥ or Alt and press the other key to choose; let go to switch. Shift goes back."
-        },
-        "numbers": {
-          "type": "string",
-          "default": "auto",
-          "enum": [
-            "auto",
-            "control",
-            "alt",
-            "control_alt",
-            "off"
-          ],
-          "title": "Keys for containers",
-          "description": "With a number from 1 to 9 they switch to that container. Only numbers with a container are taken. If another app reacts to the same keys, choose Control + Option (Alt)."
-        },
         "hide": {
           "type": "string",
           "default": "auto",
@@ -83,7 +53,7 @@
             "off"
           ],
           "title": "Other windows when a workspace is shown",
-          "description": "Where Medeo can hide windows. They come back when you click them, and always when Medeo ends."
+          "description": "They come back when you click them, and always when Medeo ends."
         }
       }
     },
@@ -102,21 +72,30 @@
           ]
         },
         {
+          "command": "window-switcher.settings",
+          "subtitle": "The sidebar, shortcuts, apps and learned letters",
+          "keywords": [
+            "window",
+            "settings",
+            "sidebar",
+            "shortcut"
+          ]
+        },
+        {
           "command": "window-switcher.save-workspace",
-          "subtitle": "A container for each app, brought to the front together",
+          "subtitle": "Keep these windows and where they are",
           "keywords": [
             "workspace",
-            "layout",
-            "container"
+            "layout"
           ]
         },
         {
           "command": "window-switcher.sync",
-          "subtitle": "Containers and workspaces go along with your Medeo account",
+          "subtitle": "Workspaces go along with your Medeo account",
           "keywords": [
             "sync",
             "device",
-            "container"
+            "workspace"
           ]
         }
       ]

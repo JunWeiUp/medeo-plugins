@@ -1,0 +1,53 @@
+// What Medeo tells of windows, apps and displays, kept until it says that something has changed: asking again costs nothing then.
+import type { Able, App, ManagedScreen, Native, Window, Windows } from './native.ts';
+
+export const NOBODY: Windows = { state: 'starting', revision: 0, windows: [] };
+/** Badges are read by Medeo for ten seconds after they were asked for. */
+const BADGES_MS = 8000;
+export function desk(native: Native, able: () => Able, now: () => number) {
+  let windows: Promise<Windows> | undefined, apps: Promise<App[]> | undefined, screens: Promise<ManagedScreen[]> | undefined, last: Windows = NOBODY, lastApps: App[] = [], lastScreens: ManagedScreen[] = [], asked = 0;
+  const icons = new Map<string, string>();
+  /** The answer, or the question still under way: two who ask at once get the same. One that failed is asked again. */
+  const once = <T>(job: Promise<T>, forget: () => void): Promise<T> => { job.catch(forget); return job; };
+  return {
+    windows(): Promise<Windows> {
+      if (windows) return windows;
+      const job: Promise<Windows> = windows = once(native.windows(), () => { if (windows === job) windows = undefined; });
+      void job.then(w => { last = w; if (w.state !== 'ready' && windows === job) windows = undefined; }, () => {});
+      return job;
+    },
+    /** `badges`: what the icons in the Dock say is about to be shown. */
+    apps(badges = false): Promise<App[]> {
+      if (!able().apps) return Promise.resolve([]);
+      const due = badges && now() - asked > BADGES_MS;
+      if (apps && !due) return apps;
+      if (badges) asked = now();
+      const job: Promise<App[]> = apps = once(native.apps(badges), () => { if (apps === job) apps = undefined; });
+      void job.then(a => { lastApps = a; }, () => {});
+      return job;
+    },
+    screens(): Promise<ManagedScreen[]> {
+      if (screens) return screens;
+      const job: Promise<ManagedScreen[]> = screens = once(native.screens(), () => { if (screens === job) screens = undefined; });
+      void job.then(s => { lastScreens = s; }, () => {});
+      return job;
+    },
+    /** The last answers, for what cannot wait. */
+    now: (): { windows: Window[]; state: Windows['state']; apps: App[]; screens: ManagedScreen[] } => ({ windows: last.windows, state: last.state, apps: lastApps, screens: lastScreens }),
+    windowsChanged(): void { windows = undefined; apps = undefined; },
+    screensChanged(): void { screens = undefined; },
+    icons: icons as ReadonlyMap<string, string>,
+    /** Fetches the icons of these apps that are not there yet; resolves with the new ones. */
+    async fetchIcons(ids: readonly string[]): Promise<Record<string, string>> {
+      const news: Record<string, string> = {};
+      for (let missing = [...new Set(ids)].filter(id => id && !icons.has(id)); missing.length;) {
+        const got = await native.icons(missing.slice(0, 64));
+        for (const [id, png] of Object.entries(got)) if (png) { news[id] = `data:image/png;base64,${png}`; icons.set(id, news[id]); }
+        if (!Object.keys(got).length) break;
+        missing = missing.filter(id => !(id in got));
+      }
+      return news;
+    },
+  };
+}
+export type Desk = ReturnType<typeof desk>;

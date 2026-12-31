@@ -20,3 +20,19 @@ export function button(text: string, testid: string, run: (event: MouseEvent) =>
 /** Text with the parts that stand out. */
 export const rich = (text: string): (Node | string)[] => pieces(text).map(p => p.strong ? el('b', {}, p.text) : p.text);
 export const send = (message: object): void => { void channel.post(message).catch(() => {}); };
+
+// ---------------------------------------------------------------- what the sidebar and the panel have in common
+/** The texts, icons and rows of a page that lists windows. */
+export const icons = new Map<string, string>();
+export function iconOf(id: string): HTMLElement {
+  const src = icons.get(id), box = el('span', { class: src ? 'ic' : 'ic none' });
+  if (src) { const img = el('img'); img.src = src; img.alt = ''; img.draggable = false; box.append(img); }
+  return box;
+}
+/** Two strokes that say "opens a menu", as One2X draws it. */
+export function chevron(): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', '0 0 10 10'); svg.setAttribute('class', 'chevron'); svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', 'M2.5 4 5 6.5 7.5 4'); svg.append(path);
+  return svg;
+}

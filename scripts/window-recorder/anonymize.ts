@@ -1,7 +1,6 @@
 // Takes out of a list of windows everything that says what somebody was doing, before it is kept anywhere. What stays is what
 // the tests need: which titles are the same, how they are put together, which app it is if it is a common one, and places.
-import { KNOWN, appKey, identify } from '../../plugins/window-switcher/src/apps.ts';
-import quirks from '../../plugins/window-switcher/src/quirks.json' with { type: 'json' };
+import { BUILT_IN, PACKAGED, identify } from '../../plugins/window-switcher/src/data/catalog.ts';
 import { fold } from '../../plugins/window-switcher/src/text.ts';
 
 export interface Seen {
@@ -9,29 +8,34 @@ export interface Seen {
   display_id: string; minimized: boolean; fullscreen: boolean; hidden: boolean; focused: boolean; parked?: boolean; role?: string; document_key?: string; class_name?: string;
 }
 export interface Screen { id: string; uuid: string; name: string; primary: boolean; scale: number; frame: Seen['frame']; visible_frame: Seen['frame'] }
-const common = new Map(KNOWN.flatMap(app => [...app.mac, ...app.windows].map(id => [appKey(id), app] as const)));
 /** Titles that are the same on every computer. */
-const fixed = new Map(quirks.quirks.flatMap(q => 'float' in q && q.float ? q.float.map(title => [fold(title), title] as const) : []));
+const fixed = new Map(PACKAGED.windows.flatMap(w => w.title ? [[fold(w.title), w.title] as const] : []));
+/** Everything this app is called, if it is a common one. */
+const namesOf = (w: Pick<Seen, 'application' | 'application_id'>) => { const app = BUILT_IN.app(BUILT_IN.of({ ids: [w.application_id] })); return app && [...Object.values(app.names), ...app.also ?? []]; };
+/** The names and titles a recording may have in it. */
+export const COMMON = [...PACKAGED.apps.flatMap(a => [...Object.values(a.names), ...a.also ?? []]), ...fixed.values()];
 
 export function anonymizer() {
   const numbers = new Map<string, Map<string, number>>();
   const number = (kind: string, value: string) => { const all = numbers.get(kind) ?? numbers.set(kind, new Map()).get(kind)!; return all.get(value) ?? all.set(value, all.size + 1).get(value)!; };
-  const name = (w: Seen) => { const { system, key } = identify(w.application_id), app = common.get(key), n = app ? 0 : number('app', key); return {
-    application: app ? app.names[0] : `App ${n}`, names: [w.application, ...app?.names ?? []].map(fold),
+  const name = (w: Seen) => { const { system, key } = identify(w.application_id), known = namesOf(w), app = !!known, n = app ? 0 : number('app', key), as = (text: string) => known?.find(name => fold(name) === fold(text)); return {
+    application: known ? as(w.application) ?? known[0] : `App ${n}`,
+    /** A part of a title that is only the name of the app, as everybody has it. */
+    named: (part: string) => as(part) ?? (fold(part) === fold(w.application) ? known?.[0] ?? `App ${n}` : undefined),
     // The number of a program on Windows is made from its folder, which may have the user's name in it.
     application_id: app ? (/!/.test(w.application_id) ? w.application_id : system === 'windows' ? `${key.replace(/\.exe$/, '')}-${String(number('folder', w.application_id)).padStart(8, '0')}` : w.application_id) : system === 'windows' ? `app${n}-00000000` : `com.example.app${n}`,
   }; };
-  function title(text: string, names: string[], shown: string): string {
+  function title(text: string, named: (part: string) => string | undefined): string {
     const same = fixed.get(fold(text));
     if (!text.trim() || same) return same ?? '';
     const [, mark = '', rest] = /^((?:\(\d+\+?\)|\[\d+\+?\]|[●•*])\s*)?(.*)$/su.exec(text)!;
-    return mark.replace(/\d+/, '1') + rest.split(/(\s+[-–—|·]\s+)/).map((part, i) => i % 2 ? part : names.includes(fold(part)) ? shown : `Title ${number('title', part)}`).join('');
+    return mark.replace(/\d+/, '1') + rest.split(/(\s+[-–—|·]\s+)/).map((part, i) => i % 2 ? part : named(part) ?? `Title ${number('title', part)}`).join('');
   }
   return {
     window(w: Seen): Seen {
-      const { application, application_id, names } = name(w);
+      const { application, application_id, named } = name(w);
       return {
-        id: `w${number('window', w.id)}`, title: title(w.title, names, application), application, application_id, frame: w.frame, display_id: w.display_id && `d${number('display', w.display_id)}`,
+        id: `w${number('window', w.id)}`, title: title(w.title, named), application, application_id, frame: w.frame, display_id: w.display_id && `d${number('display', w.display_id)}`,
         minimized: w.minimized, fullscreen: w.fullscreen, hidden: w.hidden, focused: w.focused,
         ...(w.parked === undefined ? {} : { parked: w.parked }), ...(w.role === undefined ? {} : { role: w.role }), ...(w.document_key ? { document_key: `doc${number('document', w.document_key)}` } : {}),
         // A class belongs to a program, not to a person; some have the number of a process in it.

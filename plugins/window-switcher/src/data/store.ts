@@ -61,7 +61,8 @@ export function store(disk: Disk) {
 
   return {
     locked: () => locked, load, saveShared, saveBindings, saveDevice,
-    saveHere: (here: Here) => save('wm.here', here), saveNow: (now: Now) => save('wm.now', now), saveFiles: (files: Files) => save('wm.files', files), saveState: (state: State) => save('wm.state', state),
+    /** Windows that have no lasting key yet keep their place only as long as they are open. */
+    saveHere: (here: Here) => save('wm.here', { ...here, order: Object.fromEntries(Object.entries(here.order).map(([k, list]) => [k, list.filter(id => !id.startsWith('win:'))])) }), saveNow: (now: Now) => save('wm.now', now), saveFiles: (files: Files) => save('wm.files', files), saveState: (state: State) => save('wm.state', state),
     /** Something of 0.3.0 is there. */
     old: async () => legacy.isThere(await legacy.values(key => disk.get(key))),
     /** Brings over what 0.3.0 had, once. `account`: its records there, as far as they can be read. Whatever goes wrong, `wm.state` is
