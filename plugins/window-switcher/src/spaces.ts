@@ -68,6 +68,15 @@ export function spaces(ports: Ports) {
     await ports.keep().showAll(list); ports.changed();
     await ports.refresh();
   }
+  /** Everything back to where it was before anything was arranged (add. 8.4). */
+  async function restore(): Promise<void> {
+    switching.moved(); ports.leave();
+    const { state, windows: list } = await ports.read();
+    if (state !== 'ready') return;
+    await ports.keep().restore(list); ports.changed();
+    ports.say({ text: tr('restored.toast'), actions: [{ id: 'undo', label: tr('toast.undo'), run: () => undo() }] });
+    await ports.refresh();
+  }
   /** A workspace is changed here: that counts at once, unlike what another device does (R14). */
   async function edit(id: string, make: (all: Workspace[]) => Workspace[]): Promise<void> {
     await ports.change(shared => ({ workspaces: make(shared.workspaces) }));
@@ -90,6 +99,6 @@ export function spaces(ports: Ports) {
     ports.say({ text: tr('assigned.toast', { window: nameOf(row), name: box.name }), actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { windows.place(w, space.id, was); await edit(space.id, all => all.map(o => o.id === space.id ? before.find(p => p.id === o.id) ?? o : o)); } }] });
     ports.draw();
   }
-  return { show, all, undo, edit, assign, tellMoved };
+  return { show, all, restore, undo, edit, assign, tellMoved };
 }
 export type Spaces = ReturnType<typeof spaces>;

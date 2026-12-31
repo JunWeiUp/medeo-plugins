@@ -26,7 +26,7 @@ test('what is on screen becomes a workspace: groups by where the windows are, wi
     assert.deepEqual([t.kept('wm.here').sides.u1.group, t.kept('wm.here').laid], ['use', [id]]);
   });
   // A window of it that was closed and opened again somewhere else, and one of a kind that was there: each in its group.
-  await plugin({ ...desk(), storage: medeo.storage, windows: [...medeo.windows.filter(w => w.id !== 'cl'), win('sf', 'Safari', '新标签页')] }, async t => { await t.slide(); assert.deepEqual(groups(t).map(g => g[2]), ['gpt', 'vs1,ob', 'ch1,ch2,sf', 'zs']); });
+  await plugin({ ...desk(), storage: medeo.storage, windows: [...medeo.windows.filter(w => w.id !== 'cl'), win('sf', 'Safari', '新标签页')] }, async t => { await t.slide(); assert.deepEqual(t.side().groups.map(g => g.rows.map(r => r.state === 'missing' ? `${r.name} ${r.title}` : r.id).join()), ['gpt,Claude 方案评审', 'vs1,ob', 'ch1,ch2,sf', 'zs']); });
 });
 test('Return is enough: the names that are there are good names, and the next one has the next number (SM32, R21)', () => plugin(desk(), async t => {
   await ask(t); t.fromSheet({ type: 'save', name: '', names: [] }); await until(() => t.side()?.workspaces.length === 1 && t.shows('side-1'), 'the first'); assert.deepEqual(t.side().workspaces.map(w => w.name), ['工作区 1']);

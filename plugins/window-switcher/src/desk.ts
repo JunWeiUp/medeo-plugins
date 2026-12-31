@@ -1,10 +1,12 @@
 // What Medeo tells of windows, apps and displays, kept until it says that something has changed: asking again costs nothing then.
 import type { Able, App, ManagedScreen, Native, Window, Windows } from './native.ts';
 
+/** Icons of apps that are installed and do not run go by the id Medeo lists them under, with this in front. */
+export const INSTALLED = 'at:';
 export const NOBODY: Windows = { state: 'starting', revision: 0, windows: [] };
 /** Badges are read by Medeo for ten seconds after they were asked for. */
 const BADGES_MS = 8000;
-export function desk(native: Native, able: () => Able, now: () => number) {
+export function desk(native: Native, able: () => Able, now: () => number, pause: (ms: number) => Promise<void>) {
   /** The window in use was somewhere else a moment ago: the user is moving it. */
   let moving = 0;
   let windows: Promise<Windows> | undefined, apps: Promise<App[]> | undefined, screens: Promise<ManagedScreen[]> | undefined, last: Windows = NOBODY, lastApps: App[] = [], lastScreens: ManagedScreen[] = [], asked = 0;
@@ -18,7 +20,8 @@ export function desk(native: Native, able: () => Able, now: () => number) {
       void job.then(w => {
         const front = w.windows.find(o => o.focused), was = front && last.windows.find(o => o.id === front.id);
         if (was?.focused && (was.frame.x !== front!.frame.x || was.frame.y !== front!.frame.y)) moving = now();
-        last = w; if (w.state !== 'ready' && windows === job) windows = undefined; }, () => {});
+        last = w; if (w.state !== 'ready' && windows === job) windows = undefined;
+      }, () => {});
       return job;
     },
     /** `badges`: what the icons in the Dock say is about to be shown. */
@@ -47,11 +50,20 @@ export function desk(native: Native, able: () => Able, now: () => number) {
     /** Fetches the icons of these apps that are not there yet; resolves with the new ones. */
     async fetchIcons(ids: readonly string[]): Promise<Record<string, string>> {
       const news: Record<string, string> = {};
-      for (let missing = [...new Set(ids)].filter(id => id && !icons.has(id)); missing.length;) {
+      for (let missing = [...new Set(ids)].filter(id => id && !id.startsWith(INSTALLED) && !icons.has(id)); missing.length;) {
         const got = await native.icons(missing.slice(0, 64));
         for (const [id, png] of Object.entries(got)) if (png) { news[id] = `data:image/png;base64,${png}`; icons.set(id, news[id]); }
         if (!Object.keys(got).length) break;
         missing = missing.filter(id => !(id in got));
+      }
+      const own = [...new Set(ids)].filter(id => id.startsWith(INSTALLED) && !icons.has(id)).map(id => id.slice(INSTALLED.length));
+      // Medeo draws them a few at a time, and says how many it is still at.
+      for (let tries = 0, left = own.slice(0, 24); left.length && tries < 20; tries++) {
+        const { icons: got, pending } = await native.appIcons(left);
+        for (const [id, url] of Object.entries(got)) { const key = INSTALLED + id; if (url) { news[key] = url; icons.set(key, url); } }
+        left = left.filter(id => !(id in got));
+        if (!pending) break;
+        if (left.length) await pause(100);
       }
       return news;
     },

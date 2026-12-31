@@ -8,8 +8,9 @@ import type { App, Window } from './native.ts';
 import { fold } from './text.ts';
 
 /** What the end of a row says, the most important first. `away`: Medeo keeps it out of sight, as it belongs to another workspace;
- * `bare`: an app without a window. */
-export type State = 'unmanaged' | 'stuck' | 'away' | 'hidden' | 'minimized' | 'bare';
+ * `bare`: an app without a window. The last three are of what belongs to the workspace and is not open (src/wants.ts): it is not open,
+ * its app is not installed, or nobody knows which app that would be here. */
+export type State = 'unmanaged' | 'stuck' | 'away' | 'hidden' | 'minimized' | 'bare' | 'missing' | 'absent' | 'strange';
 export interface Row {
   /** Of the window. For an app that has none `app:` and the id Medeo has for it. */
   id: string;
@@ -22,6 +23,8 @@ export interface Row {
   place?: { id: string; name: string };
   /** How many are unread in this window; `badge`: in all of its app. */
   unread?: string; badge?: string;
+  /** Where it is `absent`: it can be downloaded. */
+  get?: true;
 }
 export interface Sources {
   /** The one used last first. */

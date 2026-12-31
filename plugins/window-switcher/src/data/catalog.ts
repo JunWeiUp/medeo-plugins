@@ -78,6 +78,10 @@ export interface Book {
   /** As the user sees it. */
   label(id: string, locale: string, name?: string): string;
   category(id: string): string | undefined;
+  /** Where it comes in the catalog: the better known ones first. */
+  rank(id: string): number;
+  /** Its download page for this system, from the catalog only. */
+  get(id: string): string | undefined;
   categoryName(id: string, locale: string): string;
   categories: readonly Category[];
   title(id: string, system: System): TitleRule | undefined;
@@ -113,7 +117,7 @@ export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PA
     return (name && byName.get(fold(name))) || ownId(name || ids[0] || keys[0] || '');
   };
   // Asked for every window each time a list is drawn: worked out once for each app.
-  const seen = new Map<string, string>();
+  const seen = new Map<string, string>(), ranks = new Map(catalog.apps.map((a, i) => [a.id, i]));
   const label = (id: string, locale: string, name = '') => { const app = apps.get(id); return app ? inLocale(app.names, locale) || name : name || id; };
   return {
     of,
@@ -129,6 +133,8 @@ export function book(settings: readonly AppSetting[] = [], catalog: Catalog = PA
     names: (id, name) => { const app = apps.get(id); return [...new Set([...(name ? [name] : []), ...(app ? [...Object.values(app.names), ...app.also ?? []] : [])])]; },
     label,
     category: id => apps.get(id)?.category,
+    rank: id => ranks.get(id) ?? catalog.apps.length,
+    get: id => apps.get(id)?.get?.[here],
     categoryName: (id, locale) => { const found = catalog.categories.find(c => c.id === id); return found ? inLocale(found.name, locale) : ''; },
     categories: catalog.categories,
     title: (id, system) => apps.get(id)?.title?.[system],

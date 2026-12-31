@@ -1,7 +1,8 @@
 // Medeo's window management as this plugin uses it. The SDK it is built with (0.11.5) does not have the newer methods yet: these are
 // their types as medeo-desktop-plugin-sdk has them, to be taken from there once it is published. What a Medeo cannot do is not
 // among the methods it names, and then nothing here asks for it.
-import { capabilities, operations, windowManagement } from '@one2x/medeo-plugin-sdk';
+import { applications, capabilities, operations, windowManagement } from '@one2x/medeo-plugin-sdk';
+import type { Installed } from './apps.ts';
 import type { DesktopWindow as Known, ManagedScreen, WindowFrame } from '@one2x/medeo-plugin-sdk';
 
 export type { ManagedScreen, WindowFrame };
@@ -107,6 +108,13 @@ export const native = {
   keyEvents: () => capabilities.invoke<{ now: number; events: KeyEvent[] }>('window_management.key_events'),
   keyAck: (session: number) => call<null>('key_ack', { session }),
   input: (mode: 'latin' | 'restore') => call<{ changed: boolean }>('input_source', { mode }),
+  installed: async (again: boolean) => { const { status, error, entries } = await applications.list(again); return { status, error, entries: entries as Installed[] }; },
+  /** `activate: false`: it does not take the keyboard, as far as it does not come forward by itself. An older Medeo says so in another way. */
+  launch: (id: string, activate: boolean, quiet: boolean) => activate ? applications.launch(id) : quiet ? capabilities.invoke<{ id: string }>('applications.launch', { id, activate }) : capabilities.invoke<{ id: string }>('applications.open', { id, targets: [], activate }),
+  open: (id: string, targets: string[], activate: boolean) => capabilities.invoke<{ id: string }>('applications.open', { id, targets, activate }),
+  launched: async () => { const { launch } = await applications.state(); return { launch }; },
+  /** Of installed apps, by the ids `installed` gives; those that are still being drawn are left out. */
+  appIcons: async (ids: string[]) => { const { icons, pending } = await applications.icons(ids); return { icons, pending }; },
 };
 export type Native = typeof native;
 /** The newer table of apps, as Medeo has downloaded and checked it; undefined when it never has. */

@@ -16,6 +16,9 @@ export function fakeMedeo(options = {}) {
     able: { arrange: true, apps: true, keys: true, act: true, input: true, launch: true, catalog: true, keepRunning: true }, account: undefined,
     /** What goes wrong: a method, or a method and a window or an app, by its error. `asks`: windows whose app wants to save first. */
     fail: {}, asks: new Set(), smallest: 0,
+    /** Apps by name: what is installed (all that have an id here, unless it says so), the titles of the windows each opens, and how many
+     * milliseconds until the first of them is there; `none`: it opens none by itself. `forward`: it comes forward even when it is told not to. */
+    installed: undefined, opens: {}, takes: {}, forward: new Set(), launchMs: 5,
     storage: new Map(), opened: new Map(), calls: [], queue: { edges: [], keys: [] }, watch: undefined, refused: {}, keyState: { state: 'on' }, others: [], edges: undefined, input: 'user', acks: [], ...options,
   };
   if (!(m.storage instanceof Map)) m.storage = new Map(Object.entries(structuredClone(m.storage)));
@@ -31,6 +34,26 @@ export function fakeMedeo(options = {}) {
   m.shut = id => { const w = one(id); m.changed(m.windows.filter(o => o !== w)); if (w && !m.windows.some(o => o.application_id === w.application_id) && !m.bare.includes(w.application)) m.bare.push(w.application); };
   m.signal = signal; m.edit = edit;
   const apps = () => { const seen = new Map(); for (const w of m.windows) { const a = seen.get(w.application_id) ?? { application_id: w.application_id, application: w.application, bundle_id: w.bundle_id, application_path: w.application_path, windows: 0, active: false, hidden: true }; a.windows++; a.active ||= w.focused; a.hidden &&= w.hidden; seen.set(w.application_id, a); } for (const application of m.bare) if (!seen.has(idOf(application))) seen.set(idOf(application), { application_id: idOf(application), application, bundle_id: idOf(application), application_path: '', windows: 0, active: false, hidden: false }); return [...seen.values()].map(a => ({ ...a, ...(m.badges[a.application] ? { badge: m.badges[a.application] } : {}) })); };
+  /** An app is started, one at a time: it says that it runs, and then its windows come, one after the other. */
+  let jobs = 0;
+  function start(app, targets, activate) {
+    if (m.launched?.status === 'running') throw new Error('application_busy');
+    if (!(m.installed ?? Object.keys(IDS)).includes(app)) throw new Error('application_missing');
+    const job = m.launched = { id: `job-${++jobs}`, status: 'running', error: null }, error = m.fail[`launch:${app}`];
+    (m.started ??= []).push([app, targets, activate]);
+    setTimeout(() => {
+      Object.assign(job, error ? { status: 'failed', error } : { status: 'completed' });
+      if (error) return;
+      const there = m.windows.filter(w => w.application === app);
+      if (there.length && !targets.length) { if (activate) m.front(there[0].id); return; }
+      const titles = m.opens[app] ?? [''], wait = m.takes[app] ?? 10;
+      if (titles === 'none') return;
+      titles.forEach((title, i) => setTimeout(() => m.born(app, title, activate || m.forward.has(app)), wait + i * 15));
+    }, m.launchMs);
+    return { id: job.id, status: 'running' };
+  }
+  /** A window that has just been opened, in front or behind the one in use. */
+  m.born = (app, title, front = false, more = {}) => { const id = `n${++jobs}-${app}`, w = win(id, app, title, { ...m.looks?.(app, title), ...more }), at = m.windows.findIndex(o => o.focused) + 1; m.bare = m.bare.filter(a => a !== app); m.windows = [...m.windows.slice(0, at), w, ...m.windows.slice(at)]; if (front) m.front(id); else m.changed(); return id; };
   const names = { arrange: ['set_frames', 'hide', 'show'], apps: ['apps'], keys: ['keys', 'key_events', 'key_ack'], act: ['act'], input: ['input_source'] };
 
   m.handlers = {
@@ -71,7 +94,9 @@ export function fakeMedeo(options = {}) {
     'windows.hide': ({ id }) => { const w = m.opened.get(id); if (w) { w.visible = false; m.onHide?.(w); } return null; }, 'windows.close': ({ id }) => { const w = m.opened.get(id); m.opened.delete(id); if (w) m.onClose?.(w); return null; },
     'windows.focus': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('window_missing'); w.visible = true; return null; }, 'windows.setBounds': ({ id, bounds }) => { const w = m.opened.get(id); if (!w) throw new Error('window_missing'); w.bounds = bounds; m.onBounds?.(w); return null; }, 'windows.list': () => [...m.opened.values()].map(({ id, title, visible }) => ({ id, title, visible })),
     'platform.keep_running': ({ on }) => { wrong('platform.keep_running'); m.keepsRunning = on; return { on }; }, 'applications.catalog': () => m.table ? { sequence: m.table.sequence, data: JSON.stringify(m.table), next: null } : null,
-    'applications.list': () => ({ status: 'ready', error: null, incomplete: false, total: 0, entries: m.installed ?? [] }), 'applications.state': () => ({ status: 'ready', error: null, launch: m.launched ?? null }), 'applications.launch': ({ id }) => { m.launched = { id: `job-${id}`, status: 'completed', error: null }; m.onLaunch?.(id); return { id: `job-${id}`, status: 'running' }; }, 'external.open': ({ url }) => { m.browsed = url; return null; },
+    'applications.list': () => { const entries = (m.installed ?? Object.keys(IDS)).map(app => ({ id: `a-${app}`, title: app, path: `/Applications/${app}.app`, bundle_id: idOf(app), application_id: idOf(app) })); return { status: 'ready', error: null, incomplete: false, total: entries.length, entries }; },
+    'applications.state': () => ({ status: 'ready', error: null, launch: m.launched ? { ...m.launched } : null }), 'applications.icons': ({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, `data:image/png;base64,${m.icon ? m.icon(idOf(id.slice(2))) : 'aWNvbg=='}`])), pending: 0 }),
+    'applications.launch': ({ id, activate = true }) => start(id.slice(2), [], activate), 'applications.open': ({ id, targets, activate = true }) => start(id.slice(2), targets, activate),
   };
   if (m.account) {
     const a = m.account; a.records ??= new Map(); a.gone ??= new Set(); a.state = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5, ...a.state };

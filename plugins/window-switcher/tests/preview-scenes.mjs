@@ -4,7 +4,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const workspace = (id, name, order, containers) => ({ id, name, icon: '', order, hotkey: { mac: null, windows: null }, openMissing: true, containers: containers.map(([cid, title, rules], i) => ({ id: cid, name: title, icon: '', order: i + 1, priority: i === 1 ? 'main' : 'side', capacity: null, overflow: 'stack', rules, windows: [], urls: [] })) });
 export const WRITING = workspace('w1', '写方案', 1, [['ai', '问 AI', [{ app: 'chatgpt' }, { app: 'claude' }]], ['write', '写', [{ app: 'vscode', title: 'app.tsx' }, { app: 'obsidian' }]], ['look', '查', [{ app: 'chrome' }]]]);
 export const VIDEO = workspace('w2', '剪视频', 2, [['cut', '剪', [{ app: 'medeo' }]], ['chat', '聊', [{ app: 'wechat' }]]]);
-export const saved = (here = {}, spaces = [WRITING, VIDEO]) => ({ 'wm.state': { format: 1, imported: { at: 1, containers: 0, workspaces: 0, skipped: { containers: 0, parts: [] }, ids: [] } }, 'wm.index': { format: 1, workspaces: spaces.map(s => s.id) }, ...Object.fromEntries(spaces.map(s => [`wm.workspace.${s.id}`, s])), 'wm.here': { on: true, takeover: true, told: ['intro', 'letters', 'hidden'], ...here } });
+/** `now`: the workspace that is shown. */
+export const saved = (here = {}, spaces = [WRITING, VIDEO], now) => ({ ...(now ? { 'wm.now': { workspace: now, last: now } } : {}), 'wm.state': { format: 1, imported: { at: 1, containers: 0, workspaces: 0, skipped: { containers: 0, parts: [] }, ids: [] } }, 'wm.index': { format: 1, workspaces: spaces.map(s => s.id) }, ...Object.fromEntries(spaces.map(s => [`wm.workspace.${s.id}`, s])), 'wm.here': { on: true, takeover: true, told: ['intro', 'letters', 'hidden'], ...here } });
 /** The windows of WF-3, side by side: who asks, who writes, who looks things up; and the terminal that comes a moment later. */
 export const ARRANGED = ({ win, W, H }) => {
   const x = Math.min(300, W * 0.2), w = (W - x) / 4, y = 50, h = H - 70, f = (left, top, wide, high) => ({ frame: { x: Math.round(x + left * w), y: Math.round(y + top * h), width: Math.round(wide * w) - 10, height: Math.round(high * h) - 10 } });
@@ -15,7 +16,11 @@ const pinned = (more = {}) => ({ sides: { u1: { group: 'app', range: 'all', pinn
 export const SCENES = {
   side: { then: async ({ fake }) => { await wait(300); fake.edge(); } },
   pinned: { medeo: { storage: saved(pinned(), []) } },
-  use: { medeo: { storage: saved(pinned({ group: 'use' })) } },
+  use: { medeo: { storage: saved(pinned({ group: 'use' }), undefined, 'w1') } },
+  /** WF-4: the computer was started, nothing is open yet, and the workspaces come first. */
+  boot: { medeo: ({ win, W, H }) => ({ storage: saved(pinned({ group: 'use' }), undefined, 'w1'), windows: [win('fd', '访达', '下载', { focused: true, frame: { x: Math.round(W * 0.35), y: 90, width: 620, height: H - 260 } })], bare: [], badges: {} }) },
+  /** What is not open: one that was there the last time, one that is not installed, and one whose window is on its way. */
+  grey: { medeo: ({ win, W, H }) => ({ storage: saved(pinned({ group: 'use' }), undefined, 'w1'), windows: ARRANGED({ win, W, H }).filter(w => w.application !== 'ChatGPT' && w.application !== 'Obsidian'), installed: ['Google Chrome', 'VS Code', 'ChatGPT', 'Claude', '访达'], bare: [], badges: {} }) },
   /** WF-3: "Save as Workspace" is at the bottom of the sidebar. */
   save: { medeo: s => ({ storage: saved(pinned(), []), windows: ARRANGED(s) }), then: async ({ fake, win, W, H }) => { await wait(600); fake.changed([...fake.windows, ZSH({ win, W, H })]); } },
   flat: { medeo: { storage: saved(pinned({ group: 'none' }), []) } },

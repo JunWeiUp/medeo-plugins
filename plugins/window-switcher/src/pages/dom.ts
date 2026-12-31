@@ -24,8 +24,9 @@ export const send = (message: object): void => { void channel.post(message).catc
 // ---------------------------------------------------------------- what the sidebar and the panel have in common
 /** The texts, icons and rows of a page that lists windows. */
 export const icons = new Map<string, string>();
-export function iconOf(id: string): HTMLElement {
-  const src = icons.get(id), box = el('span', { class: src ? 'ic' : 'ic none' });
+/** `letter`: what is drawn for an app that has no icon here, as it is not installed. */
+export function iconOf(id: string, letter = ''): HTMLElement {
+  const src = icons.get(id), box = el('span', { class: src ? 'ic' : 'ic none' }, !src && [...letter][0]?.toUpperCase());
   if (src) { const img = el('img'); img.src = src; img.alt = ''; img.draggable = false; box.append(img); }
   return box;
 }

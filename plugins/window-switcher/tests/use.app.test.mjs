@@ -28,8 +28,8 @@ test('only this Space: windows of another one, or of another virtual desktop, ar
 }));
 test('by use there is only with a workspace; without one any more it is by app again', async () => {
   await plugin({}, async t => { await t.slide(); assert.deepEqual([t.side().workspaces, t.side().group], [[], 'app']); });
-  await plugin({ storage: saved({ sides: { u1: { group: 'use', range: 'all', pinned: false } } }) }, async t => {
-    await t.slide(); assert.deepEqual([t.side().group, t.side().of, t.side().workspaces.map(w => w.name)], ['use', 'w1', ['写方案', '剪视频']]);
+  await plugin({ storage: saved({ sides: { u1: { group: 'use', range: 'all', pinned: false } } }, undefined, 'w1') }, async t => {
+    await t.slide(); assert.deepEqual([t.side().group, t.side().workspace, t.side().workspaces.map(w => w.name)], ['use', 'w1', ['写方案', '剪视频']]);
     assert.deepEqual(t.side().groups.map(g => [g.kind, g.name, g.span ?? '', g.rows.map(r => r.id).join()]), [['use', '问 AI', '1–0', 'gpt,cl'], ['use', '写', '10–19', 'vs1,ob'], ['use', '查', '20–29', 'ch1,ch2'], ['rest', '未分配', '', 'vs2,wx,fs,fd,zs,md']]);
   });
   await plugin({ storage: saved({ sides: { u1: { group: 'use', range: 'all', pinned: false } } }, []) }, async t => { await t.slide(); assert.equal(t.side().group, 'app'); });
@@ -56,7 +56,7 @@ test('a row is dragged within its group, a group among the others; the order sur
   await plugin({ storage: medeo.storage, windows: medeo.windows.map(w => ({ ...w, id: `n-${w.id}` })) }, async t => { await t.slide(); await until(() => t.groups()[1][1] === 'n-ch2', 'the windows to be known again'); assert.deepEqual(ids(t), [['VS Code', 'n-vs1', 'n-vs2'], ['Chrome', 'n-ch2', 'n-ch1'], ['Obsidian', 'n-ob']]); });
 });
 
-const USE = (more = {}) => ({ storage: { ...saved({ sides: { u1: { group: 'use', range: 'all', pinned: true } } }), ...more } }), group = (t, name) => t.side().groups.find(g => g.name === name)?.rows.map(r => r.id);
+const USE = (more = {}) => ({ storage: { ...saved({ sides: { u1: { group: 'use', range: 'all', pinned: true } } }, undefined, 'w1'), ...more } }), group = (t, name) => t.side().groups.find(g => g.name === name)?.rows.map(r => r.id);
 test('dragged into another container a window belongs there, before any rule, also when its app was started again; it can be undone (B20, add. 1.5)', () => plugin(USE(), async t => {
   await shown(t); t.fromSide({ type: 'assign', id: 'zs', container: 'write' }); await until(() => group(t, '写').includes('zs'), 'the row to move'); await until(() => t.toastText(), 'the line'); assert.equal(t.toastText(), '「终端 medeo — -zsh — 80×24」以后分配到「写」');
   t.press('undo'); await until(() => group(t, '未分配').includes('zs'), 'it to go back');

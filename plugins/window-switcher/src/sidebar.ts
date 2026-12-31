@@ -40,14 +40,14 @@ export function moved(order: string[], key: string, to: { before?: string; after
 /** `space` says nothing where the system does not tell: such a window counts as being here. */
 export const inRange = (row: Row, range: Range, display: string): boolean => range === 'all' || !row.window || (range === 'display' ? row.window.display_id === display : row.window.space !== 'elsewhere');
 /** What is shown of the workspace: its containers in their order, and which window is in which. */
-export interface Use { containers: readonly WindowContainer[]; placed: ReadonlyMap<string, Assigned>; /** Names for the two that are no containers. */ rest: string; stash: string }
+export interface Use { containers: readonly WindowContainer[]; placed: ReadonlyMap<string, Assigned>; /** Names for the two that are no containers. */ rest: string; stash: string; /** What belongs into one and is not open: grey, and last (WF-4). */ wants?(container: string): Row[] }
 export function groupsOf(rows: readonly Row[], group: Grouping, order: Order, use?: Use): Group[] {
   const sorted = (list: string[]) => { const at = new Map(list.map((k, i) => [k, i])), place = (r: Row) => at.get(keyOf(r)) ?? list.length; return rows.map((r, i) => ({ r, i })).sort((a, b) => place(a.r) - place(b.r) || a.i - b.i).map(x => x.r); };
   if (group === 'use' && use) {
     const all = sorted(order.use), of = (r: Row) => use.placed.get(r.id)?.container ?? null, elsewhere = (r: Row) => !!r.place && of(r) === null;
     const others = new Map(all.filter(elsewhere).map(r => [r.place!.id, r.place!.name]));
     return [
-      ...use.containers.map(c => ({ id: c.id, kind: 'use' as const, name: c.name, rows: all.filter(r => of(r) === c.id) })),
+      ...use.containers.map(c => ({ id: c.id, kind: 'use' as const, name: c.name, rows: [...all.filter(r => of(r) === c.id), ...use.wants?.(c.id) ?? []] })),
       ...[{ id: 'rest', kind: 'rest' as const, name: use.rest, rows: all.filter(r => of(r) === null && !elsewhere(r)) }, { id: STASH, kind: 'stash' as const, name: use.stash, rows: all.filter(r => of(r) === STASH) },
         ...[...others].map(([id, name]) => ({ id: `away:${id}`, kind: 'away' as const, name, rows: all.filter(r => elsewhere(r) && r.place!.id === id) }))].filter(g => g.rows.length),
     ];

@@ -7,12 +7,13 @@ import { spanOf, unreadOf, type Group } from './sidebar.ts';
 /** What cannot be done with this one. An app without a window can only be quit. */
 export function cannot(row: Row): Deed[] {
   if (row.state === 'bare') return ['close', 'minimize', 'hide'];
+  if (!row.window && !('box' in row)) return ['close', 'minimize', 'hide', 'quit'];
   const w = row.window, no = (['close', 'minimize'] as const).filter(d => w?.limits?.includes(d));
   return w?.reason === 'elevated' ? ['close', 'minimize', 'hide', 'quit'] : w?.reason === 'no_accessibility' ? ['close', 'minimize'] : no;
 }
 export function rowView(row: Row, more: Partial<RowView> = {}): RowView {
-  const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'away' ? 'away' : undefined;
-  return { id: row.id, name: row.name, title: row.title, icon: row.icon, ...(row.state ? { state: row.state } : {}), ...(why ? { why } : {}), ...(row.place ? { place: row.place.name } : {}), ...(row.current ? { current: true as const } : {}), ...(no.length ? { no } : {}), ...more };
+  const no = cannot(row), why = row.state === 'unmanaged' ? row.window?.reason : row.state === 'stuck' ? 'not_answering' : row.state === 'away' || row.state === 'missing' || row.state === 'absent' || row.state === 'strange' ? row.state : undefined;
+  return { id: row.id, name: row.name, title: row.title, icon: row.icon, ...(row.state ? { state: row.state } : {}), ...(why ? { why } : {}), ...(row.place ? { place: row.place.name } : {}), ...(row.get ? { get: true as const } : {}), ...(row.current ? { current: true as const } : {}), ...(no.length ? { no } : {}), ...more };
 }
 /** `numbers`: while ⌥ is held; `typed`: the digits so far. */
 export function groupViews(groups: readonly Group[], byUse: boolean, numbers?: ReadonlyMap<string, string>, typed?: string): GroupView[] {

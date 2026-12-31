@@ -13,7 +13,7 @@ export type FromToast = { from: 'toast' } & ({ type: 'hello' } | { type: 'size';
 export type Deed = 'close' | 'minimize' | 'hide' | 'quit';
 export interface RowView {
   id: string; name: string; title: string; icon: string;
-  state?: State; /** The workspace it waits in. */ place?: string; /** Why it is as it is, for whoever rests the pointer on it. */ why?: 'elevated' | 'no_accessibility' | 'not_answering' | 'away'; unread?: string; current?: true;
+  state?: State; /** The workspace it waits in. */ place?: string; /** Why it is as it is, for whoever rests the pointer on it. */ why?: 'elevated' | 'no_accessibility' | 'not_answering' | 'away' | 'missing' | 'absent' | 'strange'; /** Its app can be downloaded. */ get?: true; unread?: string; current?: true;
   /** While ⌥ is held: its number, and whether that is what was typed. */
   number?: string; hit?: true;
   /** The user taught these letters to mean this one. */
@@ -31,8 +31,10 @@ export interface SideView {
   /** `denied`: the system does not let Medeo see the windows any more. */
   mode: 'list' | 'denied' | 'starting';
   system: System; group: Grouping; range: Range; pinned: boolean;
-  /** The one that is shown, the one the groups are of, and all there are. */
-  workspace?: string; of?: string; workspaces: { id: string; name: string; keys?: string }[];
+  /** The one that is shown, and all there are. `launch`: none is, or nothing of it is open, and they come first of all (WF-4). */
+  workspace?: string; workspaces: SpaceView[]; launch?: true;
+  /** How much of the one that is shown is not open and could be; and that windows can go back to where they were before anything was arranged. */
+  missing_here?: number; restore?: true;
   chip?: Chip; groups: GroupView[];
   /** How many windows are not listed because of `range`. */
   missing: number;
@@ -43,6 +45,8 @@ export interface SideView {
   /** What is on screen can be saved: the way to it is always at the bottom (WF-3). */
   save?: true;
 }
+/** `icon`: the name of a drawing, else empty. `count`: how many windows it has, open or not; only where they come first of all. */
+export interface SpaceView { id: string; name: string; icon: string; keys?: string; count?: number }
 export type SideId = `side-${number}`;
 export type ToSide = { to: SideId } & ({ type: 'draw'; view: SideView } | { type: 'in' } | { type: 'out' });
 export type Place = { before?: string; after?: string };
@@ -57,7 +61,8 @@ export type FromSide = { from: 'side'; n: number } & (
   /** A row was dragged into another container. */
   | { type: 'assign'; id: string; container: string }
   | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' }
-  | { type: 'workspace'; id: string | null } | { type: 'save' });
+  /** `null`: none of them, and every window is there. `restore`: to where they were before anything was arranged. `get`: to its download page. */
+  | { type: 'workspace'; id: string | null } | { type: 'restore' } | { type: 'save' } | { type: 'get'; id: string });
 
 /** How a panel was opened: ⌘Tab, ⌘` for the app in use, a switcher the user added; the search, and typing while a key is held. */
 export type PanelKind = 'switch' | 'app' | 'custom' | 'find' | 'hold';

@@ -3,8 +3,9 @@
 import { capabilities, channel } from '@one2x/medeo-plugin-sdk';
 import { SWIPE_AWAY } from '../defaults.ts';
 import { texts } from '../i18n.ts';
-import type { Deed, FromSide, GroupView, Place, RowView, SideView, ToAll, ToSide } from '../messages.ts';
+import type { Deed, FromSide, GroupView, Place, RowView, SideView, SpaceView, ToAll, ToSide } from '../messages.ts';
 import { button, chevron, el, iconOf, icons, send } from './dom.ts';
+import { face } from './shapes.ts';
 
 const n = Number(document.documentElement.dataset.n), me = `side-${n}`, t = texts(), tr = t.tr;
 const card = document.getElementById('side')!, top = el('header', { class: 'top' }), list = el('div', { class: 'list', testid: 'list' }), foot = el('footer', { class: 'foot' });
@@ -21,14 +22,24 @@ function rowOf(row: RowView, group: GroupView): HTMLElement {
   e.classList.toggle('current', !!row.current); e.classList.toggle('dim', !!row.state); e.classList.toggle('hit', !!row.hit);
   if (row.state) e.dataset.state = row.state;
   if (row.number) e.append(el('kbd', { class: 'number' }, row.number));
-  e.append(iconOf(row.icon), el('span', { class: 't' }, el('b', {}, row.name), row.title && ` ${row.title}`));
+  // Of what is not open: a click opens it, and there is nothing else to do with it.
+  if (wanted(row)) e.dataset.want = '1';
+  e.append(iconOf(row.icon, row.icon ? '' : row.name), el('span', { class: 't' }, el('b', {}, row.name), row.title && ` ${row.title}`));
   if (tail) e.append(el('span', { class: 'tail' }, tail));
-  else if (row.unread) e.append(el('span', { class: 'unread', label: tr('side.unread', { n: row.unread }) }, row.unread));
+  if (row.get) e.append(button(tr('side.get'), 'row-get', event => { event.stopPropagation(); tell({ type: 'get', id: row.id }); }, 'get'));
+  if (!tail && row.unread) e.append(el('span', { class: 'unread', label: tr('side.unread', { n: row.unread }) }, row.unread));
   if (can('close', row)) e.append(button(tr('side.close'), 'row-close', event => { event.stopPropagation(); tell({ type: 'do', id: row.id, deed: 'close' }); }, 'shut'));
   const why = row.why ? tr(row.why === 'away' && !row.place ? 'why.away.nowhere' : `why.${row.why}`, { place: row.place ?? '' }) : '';
   e.title = [[row.name, row.title].filter(Boolean).join(' — '), why].filter(Boolean).join('\n');
   e.setAttribute('aria-label', [row.number, row.name, row.title, tail, row.unread && tr('side.unread', { n: row.unread })].filter(Boolean).join(' '));
   if (row.current) e.setAttribute('aria-current', 'true');
+  return e;
+}
+const wanted = (row: RowView) => row.state === 'missing' || row.state === 'absent' || row.state === 'strange';
+/** A workspace, where they come first of all: a click launches it (WF-4). */
+function spaceRow(w: SpaceView, i: number): HTMLElement {
+  const count = w.count === undefined ? '' : tr('side.windows', { n: w.count }), e = el('div', { class: 'row space', role: 'button', testid: 'space' }, face(w, i), el('span', { class: 't' }, el('b', {}, w.name), count && ` ${count}`), w.keys && el('span', { class: 'tail' }, w.keys));
+  e.dataset.space = w.id; e.setAttribute('aria-label', [w.name, count, w.keys].filter(Boolean).join(' '));
   return e;
 }
 const can = (deed: Deed, row: RowView) => !!view?.deeds.includes(deed) && !row.no?.includes(deed);
@@ -41,21 +52,22 @@ function draw(): void {
     foot.replaceChildren();
     return;
   }
-  const shown = v.workspaces.find(w => w.id === (v.workspace ?? v.of)), what = [tr(`group.${v.group}`), ...(v.range === 'all' ? [] : [tr(v.range === 'space' ? `range.space.${v.system}.short` : 'range.display.short')])].join(' · ');
-  const title = v.workspaces.length ? button(shown?.name ?? tr('side.title'), 'workspaces', e => workspaces(e.currentTarget as HTMLElement), 'title') : el('b', { class: 'title' }, tr('side.title'));
-  if (v.workspaces.length) { title.append(chevron()); title.setAttribute('aria-haspopup', 'menu'); }
+  const shown = v.workspaces.find(w => w.id === v.workspace), what = [tr(`group.${v.group}`), ...(v.range === 'all' ? [] : [tr(v.range === 'space' ? `range.space.${v.system}.short` : 'range.display.short')])].join(' · ');
+  const title = shown ? button('', 'workspaces', e => workspaces(e.currentTarget as HTMLElement), 'title') : el('b', { class: 'title' }, tr('side.title'));
+  if (shown) { title.append(el('span', { class: 't' }, shown.name), chevron()); title.setAttribute('aria-haspopup', 'menu'); }
   const grouping = button(what, 'grouping', e => groupMenu(e.currentTarget as HTMLElement), 'plain'), pin = button(tr(v.pinned ? 'side.pinned' : 'side.pin'), 'pin', () => tell({ type: 'pin', on: !view!.pinned }), 'plain');
   grouping.append(chevron()); grouping.setAttribute('aria-haspopup', 'menu'); pin.setAttribute('aria-pressed', String(v.pinned));
   top.replaceChildren(title, ...(v.chip ? [chipOf(v)] : []), el('span', { class: 'space' }), grouping, pin);
   const at = list.scrollTop;
-  list.replaceChildren(...v.groups.flatMap(g => {
+  const spaces = v.launch ? [el('div', { class: 'head spaces', testid: 'spaces' }, el('span', { class: 't' }, tr('side.workspaces'))), ...v.workspaces.map(spaceRow)] : [];
+  list.replaceChildren(...spaces, ...v.groups.flatMap(g => {
     const rows = g.rows.map(r => rowOf(r, g));
     if (!g.name) return rows;
     const head = el('div', { class: `head ${g.kind}`, testid: 'group' }, el('span', { class: 't' }, g.name), el('span', { class: 'note' }, count(g)));
     head.dataset.group = g.id; head.classList.toggle('move', g.kind === 'app' || g.kind === 'use');
     return [head, ...rows];
   }));
-  if (v.mode === 'starting' || !v.groups.length) list.replaceChildren(el('p', { class: 'empty' }, tr(v.mode === 'starting' ? 'side.starting' : 'side.empty')));
+  if (v.mode === 'starting') list.replaceChildren(el('p', { class: 'empty' }, tr('side.starting'))); else if (!v.groups.length) list.append(el('p', { class: 'empty' }, tr('side.empty')));
   list.scrollTop = at;
   const drag = v.group === 'use' && v.groups.some(g => g.kind === 'rest') && !v.missing && !v.first;
   foot.replaceChildren(...(v.missing ? [el('span', { class: 'note' }, tr('side.missing', { n: v.missing })), button(tr('side.all'), 'all', () => tell({ type: 'range', range: 'all' }), 'plain')] : v.first ? [el('span', { class: 'note' }, tr('side.first'))] : drag ? [el('span', { class: 'note' }, tr('side.drag'))] : []), ...(v.save ? [button(tr('side.save'), 'save', () => tell({ type: 'save' }), v.workspaces.length ? 'save' : 'primary save')] : []));
@@ -74,7 +86,7 @@ function show(menuBox: HTMLElement, x: number, y: number, row?: string): void {
   const { width, height } = menuBox.getBoundingClientRect(), all = box();
   menuBox.style.left = `${Math.max(8, Math.min(x - all.left, all.width - width - 8))}px`; menuBox.style.top = `${Math.max(8, Math.min(y - all.top, all.height - height - 8))}px`;
 }
-interface Item { text: string; id: string; run(): void; checked?: boolean; off?: boolean; note?: string }
+interface Item { text: string; id: string; run(): void; checked?: boolean; off?: boolean; note?: string; icon?: HTMLElement }
 function menuOf(label: string, ...parts: (Item | { title: string } | { hint: string } | '-')[]): HTMLElement {
   return el('div', { class: 'menu', role: 'menu', label, testid: 'menu' }, ...parts.map(p => {
     if (p === '-') return el('hr');
@@ -83,7 +95,7 @@ function menuOf(label: string, ...parts: (Item | { title: string } | { hint: str
     const e = button('', `menu-${p.id}`, () => { shut(); p.run(); }, 'item');
     e.setAttribute('role', p.checked === undefined ? 'menuitem' : 'menuitemradio'); e.disabled = !!p.off;
     if (p.checked !== undefined) e.setAttribute('aria-checked', String(p.checked));
-    e.append(el('span', { class: 'check' }, p.checked ? '✓' : ''), el('span', { class: 't' }, p.text), ...(p.note ? [el('span', { class: 'note' }, p.note)] : []));
+    e.append(el('span', { class: 'check' }, p.checked ? '✓' : ''), ...(p.icon ? [p.icon] : []), el('span', { class: 't' }, p.text), ...(p.note ? [el('span', { class: 'note' }, p.note)] : []));
     return e;
   }));
 }
@@ -93,16 +105,20 @@ function groupMenu(from: HTMLElement): void {
   if (!view || !toggled(from)) return;
   const v = view, group = (value: SideView['group']): Item => ({ id: `group-${value}`, text: tr(`group.${value}`), checked: v.group === value, run: () => tell({ type: 'group', group: value }) });
   const range = (value: SideView['range']): Item => ({ id: `range-${value}`, text: tr(value === 'space' ? `range.space.${v.system}` : `range.${value}`), checked: v.range === value, run: () => tell({ type: 'range', range: value }) });
-  show(menuOf(tr('side.grouping'), { title: tr('side.grouping') }, group('app'), ...(v.workspaces.length ? [group('use')] : []), group('none'), '-', { title: tr('side.range') }, range('all'), range('display'), range('space'), '-', { hint: tr('side.only_here') }), ...under(from));
+  show(menuOf(tr('side.grouping'), { title: tr('side.grouping') }, group('app'), ...(v.workspaces.length ? [{ ...group('use'), ...(v.launch ? { off: true, note: tr('group.use.first') } : {}) }] : []), group('none'), '-', { title: tr('side.range') }, range('all'), range('display'), range('space'), '-', { hint: tr('side.only_here') }), ...under(from));
 }
 function workspaces(from: HTMLElement): void {
   if (!view || !toggled(from)) return;
-  const v = view;
-  show(menuOf(tr('side.workspaces'), ...v.workspaces.map((w, i): Item => ({ id: `workspace-${i + 1}`, text: w.name, checked: w.id === v.workspace, note: w.keys, run: () => tell({ type: 'workspace', id: w.id }) })), ...(v.workspace ? ['-' as const, { id: 'workspace-none', text: tr('side.show_all'), run: () => tell({ type: 'workspace', id: null }) }] : [])), ...under(from));
+  const v = view, n = v.missing_here;
+  // The one that is checked, once more: what is not open is opened, and what was moved goes back (add. 8.1).
+  show(menuOf(tr('side.workspaces'), ...v.workspaces.map((w, i): Item => ({ id: `workspace-${i + 1}`, text: w.name, icon: face(w, i), checked: w.id === v.workspace, note: w.keys, run: () => tell({ type: 'workspace', id: w.id }) })),
+    '-', { id: 'again', text: tr(n ? 'side.again.open' : 'side.again', { n: n ?? 0 }), run: () => tell({ type: 'workspace', id: v.workspace! }) },
+    '-', { id: 'workspace-none', text: tr('side.show_all'), run: () => tell({ type: 'workspace', id: null }) }, ...(v.restore ? [{ id: 'restore', text: tr('side.restore'), run: () => tell({ type: 'restore' }) }] : [])), ...under(from));
 }
 function rowMenu(id: string, x: number, y: number): void {
   const row = view?.groups.flatMap(g => g.rows).find(r => r.id === id);
   if (!view || !row) return;
+  if (wanted(row)) return show(menuOf(row.name, row.get ? { id: 'get', text: tr('side.get'), run: () => tell({ type: 'get', id }) } : { id: 'open', text: tr('menu.open'), run: () => tell({ type: 'pick', id }) }), x, y, id);
   const deed = (d: Deed, text: string): Item[] => view!.deeds.includes(d) ? [{ id: d, text, off: !can(d, row), run: () => tell({ type: 'do', id, deed: d }) }] : [], back = (text: string): Item[] => [{ id: 'back', text, run: () => tell({ type: 'pick', id }) }];
   const parts = [...deed('close', tr('menu.close')), ...(row.state === 'minimized' ? back(tr('menu.restore')) : deed('minimize', tr('menu.minimize'))), ...(row.state === 'hidden' ? back(tr('menu.unhide')) : deed('hide', tr(`menu.hide.${view.system}`))), ...deed('quit', tr('menu.quit'))];
   show(menuOf(row.name, ...parts, ...(parts.length ? ['-' as const] : []), { id: 'ignore', text: tr('menu.ignore'), run: () => tell({ type: 'ignore', id }) }), x, y, id);
@@ -135,7 +151,7 @@ function stop(): void {
 }
 list.addEventListener('pointerdown', e => {
   const target = e.target as HTMLElement, from = target.closest<HTMLElement>('.row, .head.move');
-  if (e.button !== 0 || !from || target.closest('button')) return;
+  if (e.button !== 0 || !from || target.closest('button') || from.dataset.want || from.dataset.space) return;
   drag = { el: from, x: e.clientX, y: e.clientY, id: from.dataset.id, group: from.dataset.group!, on: false, pointer: e.pointerId };
 });
 document.addEventListener('pointermove', e => {
@@ -150,7 +166,7 @@ document.addEventListener('pointermove', e => {
   d.ghost!.style.left = `${Math.max(4, Math.min(e.clientX - all.left + 12, all.width - wide - 4))}px`; d.ghost!.style.top = `${y - all.top + 8}px`;
   if (y < area.top + 18) list.scrollTop -= 7; else if (y > area.bottom - 18) list.scrollTop += 7;
   clean(); d.to = undefined;
-  const put = (at: number) => { list.append(line); line.style.top = `${at - 1}px`; }, own = (e: HTMLElement) => e.dataset.group === d.group;
+  const put = (at: number) => { list.append(line); line.style.top = `${at - 1}px`; }, own = (e: HTMLElement) => e.dataset.group === d.group && !e.dataset.want;
   if (e.clientX < all.left - 20 || e.clientX > all.right + 60) return;
   if (d.id) {
     const rows = parts('.row').filter(own), first = rows[0].getBoundingClientRect(), last = rows.at(-1)!.getBoundingClientRect();
@@ -191,10 +207,10 @@ list.addEventListener('click', e => {
   // Letting go of a dragged row is no click on it, and a click beside a menu only closes that.
   if (!row || performance.now() - dropped < 80) return;
   if (menu) { shut(); return; }
-  tell({ type: 'pick', id: row.dataset.id! });
+  tell(row.dataset.space ? { type: 'workspace', id: row.dataset.space } : { type: 'pick', id: row.dataset.id! });
 });
 card.addEventListener('pointerdown', e => { if (menu && !menu.box.contains(e.target as Node) && !(e.target as HTMLElement).closest('[aria-expanded]')) { const was = menu.row; shut(); if (was || (e.target as HTMLElement).closest('.row')) dropped = performance.now() + 200; } }, true);
-list.addEventListener('contextmenu', e => { e.preventDefault(); const row = (e.target as HTMLElement).closest<HTMLElement>('.row'); if (row) rowMenu(row.dataset.id!, e.clientX, e.clientY); });
+list.addEventListener('contextmenu', e => { e.preventDefault(); const row = (e.target as HTMLElement).closest<HTMLElement>('.row'); if (row?.dataset.id) rowMenu(row.dataset.id, e.clientX, e.clientY); });
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (drag?.on) stop(); else shut(); } });
 let swiped = 0, still = 0;
