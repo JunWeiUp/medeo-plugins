@@ -315,7 +315,8 @@ export function keeper(ports: Ports) {
       const here = new Map(windows.map(w => [w.id, w])), active = windows.find(w => w.focused)?.id;
       const { moved } = await put(step.moved.filter(m => here.has(m.id) && displays.close(here.get(m.id)!.frame, m.to)).map(m => ({ id: m.id, from: m.to, to: m.from })), []);
       for (const { id, to } of moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
-      const come = step.hid.filter(id => here.get(id)?.parked);
+      // Restore every window this step hid even if the latest window snapshot has not reflected `parked: true` yet.
+      const come = [...step.hid];
       // Never re-hide a window that the user selected in the meantime.
       const away = step.shown.filter(id => id !== active && here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
       if (come.length) await back(windows, come);

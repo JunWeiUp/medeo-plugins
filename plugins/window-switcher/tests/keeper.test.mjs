@@ -316,3 +316,14 @@ test('when every target window fails to come back, nothing of the current worksp
   assert.deepEqual([w.current(), w.hid()], ['w1', ['inbox', 'todo', 'x.ts']]);
   assert.ok(!w.calls.some(([n]) => n === 'hide'), 'old workspace windows were never hidden');
 });
+test('rollback restores hidden windows even if the latest window snapshot is stale and has not marked them parked yet', async () => {
+  const w = await two();
+  await w.go('w1');
+  const done = await w.go('w2');
+  assert.equal(w.current(), 'w2');
+  assert.ok(w.of('Docs').parked);
+  // Simulate a stale window list captured before the helper published parked:true for Docs.
+  const stale = w.windows.map(win => win.title === 'Docs' ? { ...win, parked: false } : { ...win });
+  await w.keeper.rollback(done.token, stale);
+  assert.deepEqual([w.current(), w.of('Docs').parked, w.of('x.ts').parked], ['w1', false, true]);
+});
