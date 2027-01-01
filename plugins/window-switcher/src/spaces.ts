@@ -73,7 +73,7 @@ export function spaces(ports: Ports) {
       else if (done?.stubborn.length) ports.say({ text: tr('workspace.stubborn', { app: done.stubborn.join(', ') }) });
       else if (done && again) ports.say({ text: tr('arranged.toast'), ...(done.moved || done.hid || done.shown ? { actions: [undoing()] } : {}) });
       else if (done?.moved) ports.say({ text: tr('moved.toast', { n: done.moved }), actions: [undoing()] });
-    } catch (error) { ports.failed('workspace')(error); if (!known(error, 'superseded')) ports.say({ text: tr(known(error, 'os_permission_denied') ? 'error.os_permission_denied' : 'workspace.failed') }); }
+    } catch (error) { ports.failed('workspace')(error); if (switching.course() === turn && !known(error, 'superseded')) ports.say({ text: tr(known(error, 'os_permission_denied') ? 'error.os_permission_denied' : 'workspace.failed') }); }
     await ports.refresh();
   }
   /** A workspace is asked for by its name or its key: what of it is not open is opened, and each window goes to its place when it comes (B22).

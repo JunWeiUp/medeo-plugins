@@ -30,3 +30,16 @@ test('the one that is shown, once more: what was moved goes back, and that can b
   t.medeo.edit('ob', { frame: { x: 500, y: 500, width: 300, height: 300 } }); await sleep(50); t.fromSide({ type: 'workspace', id: 'w1' }); await until(() => at().x === good.x, 'it to go back'); await sleep(50); t.press('undo'); await until(() => at().x === 500, 'it to be where the user had it');
 }));
 test('a window that is in sight again by other means, such as the Dock, is not hidden a second time', () => plugin(with_(), async t => { await shown(t); t.fromSide({ type: 'workspace', id: 'w1' }); await until(() => seen(t) === WRITE, 'the workspace'); t.medeo.front('wx'); await sleep(700); assert.ok(seen(t).includes('wx')); }));
+test('if capabilities.list answers stale_instance before the instance is committed, load retries and keys still turn on', () => plugin({ stale: 2 }, async t => {
+  await until(() => t.medeo.watch?.chords.some(c => c.id === 'switch'), 'keys watched after stale_instance retry');
+}));
+test('a superseded workspace switch whose in-flight activate fails does not show an error toast', () => plugin(with_({ switchMs: 60 }, null), async t => {
+  await shown(t);
+  t.medeo.fail['activate:vs1'] = 'window_not_focused';
+  t.medeo.keys.press('space-w1');
+  await sleep(15);
+  t.medeo.keys.press('space-w2');
+  await until(() => seen(t) === CUT && front(t) === 'wx', 'switched to w2');
+  await sleep(120);
+  assert.notEqual(t.toastText(), '没有切换成功，请再试一次');
+}));

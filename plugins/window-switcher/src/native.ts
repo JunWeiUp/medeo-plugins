@@ -65,8 +65,11 @@ export interface Able {
   launch: boolean; catalog: boolean; keepRunning: boolean;
 }
 export async function ableTo(): Promise<Able> {
-  const all = await capabilities.list().catch(() => []), known = new Set(all.flatMap(c => c.available_methods ?? []));
-  const has = (...methods: string[]) => methods.every(m => known.has(m)), own = (...names: string[]) => has(...names.map(n => `window_management.${n}`));
+  // Before Medeo commits a newly-booted instance, capabilities.list fails with stale_instance:
+  // let load() retry rather than treating every newer capability as missing for the whole run.
+  const all = await capabilities.list().catch(error => { if (known(error, 'stale_instance')) throw error; return []; });
+  const have = new Set(all.flatMap(c => c.available_methods ?? []));
+  const has = (...methods: string[]) => methods.every(m => have.has(m)), own = (...names: string[]) => has(...names.map(n => `window_management.${n}`));
   return {
     arrange: own('set_frames', 'hide', 'show'), apps: own('apps'), keys: own('keys', 'key_events', 'key_ack'), act: own('act'), input: own('input_source'),
     sync: has('storage.sync_state', 'storage.sync_enable', 'storage.sync_put', 'storage.sync_list'), launch: has('applications.launch'), catalog: has('applications.catalog'), keepRunning: has('platform.keep_running'),

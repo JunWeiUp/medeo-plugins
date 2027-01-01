@@ -643,7 +643,7 @@ export function run(context: PluginContext) {
   /** The platform is ours only once activate has returned: it starts shortly after. */
   const ready = (async () => {
     for (let attempt = 0; attempt < 20 && !stopped; attempt++) {
-      await new Promise<void>(done => after(attempt ? 1000 : 30, done));
+      await new Promise<void>(done => after(attempt ? (attempt < 4 ? 150 : 1000) : 30, done));
       try { await load(); break; } catch (error) { warn(`start ${attempt}`)(error); if (/permission_denied/.test(code(error))) return; }
     }
     if (stopped || !windows) return;

@@ -60,12 +60,15 @@ export function fakeMedeo(options = {}) {
   const names = { arrange: ['set_frames', 'hide', 'show'], apps: ['apps'], keys: ['keys', 'key_events', 'key_ack'], act: ['act'], input: ['input_source'] };
 
   m.handlers = {
-    'capabilities.list': () => [
-      { permission: 'window_management', available_methods: ['status', 'request', 'focused', 'set_frame', 'screens', 'pointer', 'list', 'activate', 'icons', 'edges', 'edge_events', ...Object.entries(names).flatMap(([k, list]) => m.able[k] ? list : [])].map(n => `window_management.${n}`) },
-      { permission: 'storage', available_methods: ['get', 'set', 'remove', ...m.account ? ['sync_state', 'sync_enable', 'sync_put', 'sync_list'] : []].map(n => `storage.${n}`) },
-      { permission: 'applications', available_methods: ['list', 'state', 'icons', 'pick', 'open', ...m.able.launch ? ['launch'] : [], ...m.able.catalog ? ['catalog'] : []].map(n => `applications.${n}`) },
-      { permission: 'app_windows', available_methods: m.able.keepRunning ? ['platform.keep_running'] : [] },
-    ],
+    'capabilities.list': () => {
+      if (m.stale && m.stale-- > 0) throw new Error('stale_instance');
+      return [
+        { permission: 'window_management', available_methods: ['status', 'request', 'focused', 'set_frame', 'screens', 'pointer', 'list', 'activate', 'icons', 'edges', 'edge_events', ...Object.entries(names).flatMap(([k, list]) => m.able[k] ? list : [])].map(n => `window_management.${n}`) },
+        { permission: 'storage', available_methods: ['get', 'set', 'remove', ...m.account ? ['sync_state', 'sync_enable', 'sync_put', 'sync_list'] : []].map(n => `storage.${n}`) },
+        { permission: 'applications', available_methods: ['list', 'state', 'icons', 'pick', 'open', ...m.able.launch ? ['launch'] : [], ...m.able.catalog ? ['catalog'] : []].map(n => `applications.${n}`) },
+        { permission: 'app_windows', available_methods: m.able.keepRunning ? ['platform.keep_running'] : [] },
+      ];
+    },
     'i18n.catalog': () => m.catalogs[m.locale] ?? {}, 'i18n.state': () => ({ preference: 'system', locale: m.locale, system_locale: m.locale, catalog_locale: m.locale, direction: 'ltr' }), 'i18n.t': ({ key }) => m.catalogs[m.locale]?.[key] ?? key,
     'storage.get': ({ key }) => structuredClone(m.storage.get(key) ?? null), 'storage.remove': ({ key }) => { m.storage.delete(key); return null; },
     'storage.set': ({ key, value }) => { wrong('storage.set', key); if ([...m.storage].reduce((sum, [k, v]) => sum + (k === key ? 0 : bytes(v)), bytes(value)) > 1024 * 1024) throw new Error('storage_quota'); m.storage.set(key, structuredClone(value)); return null; },
