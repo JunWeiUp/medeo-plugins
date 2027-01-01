@@ -21,6 +21,8 @@ const ROOM = 60 * 1024, size = (value: unknown) => new TextEncoder().encode(JSON
 /** Always the same one, so that a change writes only that. */
 export const partOf = (id: string, parts = PARTS): number => parseInt(digest(id).slice(-3), 36) % parts;
 const WORKSPACE = (id: string) => `wm.workspace.${id}`, WINDOWS = (part: number) => `wm.windows.${part}`;
+const BF_MANIFEST = 'wm.bf', BF_BACKUP = (key: string) => `wm.bf.${key}`;
+interface BackfillJournal { format: 1; beforeState: State; keys: { key: string; existed: boolean }[] }
 export interface Kept { shared: Shared; device?: Device; displays: Displays; here: Here; now: Now; bindings: WindowBinding[]; files: Files; state?: State }
 export const EMPTY: Shared = { workspaces: [], apps: [], ignore: [], learned: [] };
 
@@ -40,13 +42,52 @@ export function store(disk: Disk) {
     return part.filter(b => keep.has(b));
   }
 
-  async function load(): Promise<Kept> {
+  /** Recovers any interrupted `backfill()` transaction using its write-ahead pre-image journal (`wm.bf`).
+   * If `wm.state` already moved past `beforeState`, the commit succeeded and only journal cleanup remains.
+   * Otherwise every modified key is restored to its pre-backfill value (and newly added keys removed) before
+   * removing the journal, so interrupted writes are never mistaken for user edits on retry or restart. */
+  async function recoverBackfill(strict: boolean): Promise<Map<string, unknown> | undefined> {
+    const raw = await disk.get(BF_MANIFEST);
+    if (!isObject(raw) || raw.format !== 1 || !isObject(raw.beforeState) || !Array.isArray(raw.keys)) return undefined;
+    const journal = raw as unknown as BackfillJournal;
     const state = await disk.get('wm.state') ?? undefined;
+    if (!same(state, journal.beforeState)) {
+      // Commit already landed in `wm.state`: finish journal cleanup only.
+      await disk.remove(BF_MANIFEST).catch(() => {});
+      for (const entry of journal.keys) if (entry.existed) await disk.remove(BF_BACKUP(entry.key)).catch(() => {});
+      return undefined;
+    }
+    const overlay = new Map<string, unknown>();
+    for (const entry of journal.keys) {
+      overlay.set(entry.key, entry.existed ? await disk.get(BF_BACKUP(entry.key)) : null);
+    }
+    try {
+      for (const entry of journal.keys) {
+        if (!entry.existed) continue;
+        const oldVal = overlay.get(entry.key), cur = await disk.get(entry.key) ?? null;
+        if (!same(cur, oldVal)) await disk.set(entry.key, oldVal);
+      }
+      for (const entry of journal.keys) {
+        if (!entry.existed) await disk.remove(entry.key);
+      }
+      await disk.remove(BF_MANIFEST);
+      for (const entry of journal.keys) if (entry.existed) await disk.remove(BF_BACKUP(entry.key)).catch(() => {});
+      return undefined;
+    } catch (error) {
+      if (strict) throw error;
+      return overlay;
+    }
+  }
+
+  async function load(): Promise<Kept> {
+    const overlay = await recoverBackfill(false);
+    const readKey = async (key: string) => overlay?.has(key) ? overlay.get(key) : disk.get(key);
+    const state = await readKey('wm.state') ?? undefined;
     locked = isObject(state) && typeof state.format === 'number' && state.format > 1;
     const known = isObject(state) && state.format === 1 && isObject(state.imported) ? state as unknown as State : undefined;
-    const listed = await disk.get('wm.index'), ids = known && isObject(listed) && Array.isArray(listed.workspaces) ? listed.workspaces.filter((id): id is string => typeof id === 'string') : [];
+    const listed = await readKey('wm.index'), ids = known && isObject(listed) && Array.isArray(listed.workspaces) ? listed.workspaces.filter((id): id is string => typeof id === 'string') : [];
     const [workspaces, apps, ignore, learned, own, here, now, files, ...windows] = await Promise.all([
-      Promise.all(ids.map(id => disk.get(WORKSPACE(id)))), disk.get('wm.apps'), disk.get('wm.ignore'), disk.get('wm.learned'), disk.get('wm.device'), disk.get('wm.here'), disk.get('wm.now'), disk.get('wm.files'), ...Array.from({ length: PARTS }, (_, n) => disk.get(WINDOWS(n))),
+      Promise.all(ids.map(id => readKey(WORKSPACE(id)))), readKey('wm.apps'), readKey('wm.ignore'), readKey('wm.learned'), readKey('wm.device'), readKey('wm.here'), readKey('wm.now'), readKey('wm.files'), ...Array.from({ length: PARTS }, (_, n) => readKey(WINDOWS(n))),
     ]);
     const device = isObject(own) && isObject(own.device) && typeof own.device.id === 'string' && typeof own.device.name === 'string' ? own.device as unknown as Device : undefined;
     // `wm.here` is also there before anything was brought over: whether the user has turned it on.
@@ -117,6 +158,7 @@ export function store(disk: Disk) {
      * preserving all new-version edits and deletions. */
     async backfill(context: Omit<Context, 'catalog'> & { catalog?: Catalog }, device: Device, read: OldAccountRead, accountKey?: string): Promise<{ kept: Kept; added: number; changed: number; nowChanged: boolean; status: OldAccountStatus }> {
       if (locked) throw Error('storage_failed');
+      await recoverBackfill(true);
       const before = await load();
       if (!before.state) return { kept: before, added: 0, changed: 0, nowChanged: false, status: read.status === 'ready' ? 'done' : read.status };
       const prev = before.state.imported.account ?? { status: 'waiting' as const }, marks = [...prev.marks ?? []], checked = [...prev.checked ?? []];
@@ -401,13 +443,8 @@ export function store(disk: Disk) {
         }
       }
 
-      if (!same(nextBindings, before.bindings)) await saveBindings(nextBindings);
-      if (!same(nextFiles, before.files)) await save('wm.files', nextFiles);
-      if (!same(nextDisplays, before.displays)) await saveDevice(device, nextDisplays);
-      if (!same(nextShared, before.shared)) await saveShared(nextShared);
-      if (nowChanged) await save('wm.now', nextNow);
       const allIds = [...new Set([...before.state.imported.ids, ...made.state.imported.ids])];
-      const nextState: State = {
+      let nextState: State = {
         ...before.state, ...(made.state.prints && !before.state.prints ? { prints: made.state.prints } : {}),
         imported: {
           at: before.state.imported.at,
@@ -416,7 +453,59 @@ export function store(disk: Disk) {
           skipped: made.state.imported.skipped, ids: allIds, account: doneAccount,
         },
       };
-      await save('wm.state', nextState);
+
+      // Collect every key this backfill will mutate so we can write a crash-safe pre-image journal before
+      // touching any real `wm.*` key. `wm.state` is the single atomic commit point written last.
+      const dirtyKeys = new Set<string>();
+      for (let n = 0; n < PARTS; n++) if (!same(parts(nextBindings, n), parts(before.bindings, n))) dirtyKeys.add(WINDOWS(n));
+      if (!same(nextFiles, before.files)) dirtyKeys.add('wm.files');
+      if (!same(nextDisplays, before.displays)) dirtyKeys.add('wm.device');
+      if (!same(nextShared, before.shared)) {
+        for (const w of nextShared.workspaces) if (!same(w, before.shared.workspaces.find(o => o.id === w.id))) dirtyKeys.add(WORKSPACE(w.id));
+        const nextIds = nextShared.workspaces.map(w => w.id);
+        for (const id of index) if (!nextIds.includes(id)) dirtyKeys.add(WORKSPACE(id));
+        for (const [key, name] of [['wm.apps', 'apps'], ['wm.ignore', 'ignore'], ['wm.learned', 'learned']] as const) {
+          if (!same(nextShared[name], before.shared[name])) dirtyKeys.add(key);
+        }
+        if (!same(nextIds, index)) dirtyKeys.add('wm.index');
+      }
+      if (nowChanged) dirtyKeys.add('wm.now');
+      if (dirtyKeys.size > 0 && same(nextState, before.state)) {
+        nextState = { ...nextState, imported: { ...nextState.imported, account: { ...doneAccount, rev: (prev.rev ?? 0) + 1 } } };
+      }
+
+      const journalEntries: BackfillJournal['keys'] = [];
+      let manifestWritten = false;
+      try {
+        if (dirtyKeys.size > 0) {
+          for (const key of dirtyKeys) {
+            const raw = await disk.get(key);
+            const existed = raw !== null && raw !== undefined;
+            journalEntries.push({ key, existed });
+            if (existed) await save(BF_BACKUP(key), raw);
+          }
+          await save(BF_MANIFEST, { format: 1, beforeState: before.state, keys: journalEntries } satisfies BackfillJournal);
+          manifestWritten = true;
+        }
+        if (!same(nextBindings, before.bindings)) await saveBindings(nextBindings);
+        if (!same(nextFiles, before.files)) await save('wm.files', nextFiles);
+        if (!same(nextDisplays, before.displays)) await saveDevice(device, nextDisplays);
+        if (!same(nextShared, before.shared)) await saveShared(nextShared);
+        if (nowChanged) await save('wm.now', nextNow);
+        await save('wm.state', nextState);
+      } catch (error) {
+        if (manifestWritten) {
+          await recoverBackfill(false).catch(() => {});
+          await load().catch(() => {});
+        } else {
+          for (const entry of journalEntries) if (entry.existed) await disk.remove(BF_BACKUP(entry.key)).catch(() => {});
+        }
+        throw error;
+      }
+      if (manifestWritten) {
+        await disk.remove(BF_MANIFEST).catch(() => {});
+        for (const entry of journalEntries) if (entry.existed) await disk.remove(BF_BACKUP(entry.key)).catch(() => {});
+      }
       return { kept: await load(), added, changed, nowChanged, status: 'done' };
     },
   };

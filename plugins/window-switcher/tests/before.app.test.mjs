@@ -227,3 +227,80 @@ test('attaching a file or saving a layout on a container while 0.3.0 account is 
     });
   }
 });
+
+test('mid-backfill storage.set:wm.index failure blocks partial sync upload and recovers exact order & hotkeys on retry and restart (mac & windows)', async () => {
+  const a = await old('device-a'), b = await old('device-b-later');
+  const writeW = 'w-acbfd592-6cf6-49dc-ad8f-48e808216b15', homeW = 'w-88d4d62b-5432-471e-88e1-328c18c1e392';
+  const legacyRecords = structuredClone(b.account);
+  legacyRecords[homeW].order = 0;
+  legacyRecords[writeW].order = 1;
+
+  for (const [system, key1, key2] of [['mac', 'Control+Alt+1', 'Control+Alt+2'], ['windows', 'Command+Control+1', 'Command+Control+2']]) {
+    for (const recovery of ['retry', 'restart']) {
+      let persisted;
+      const medeo = await plugin({
+        system,
+        storage: { ...structuredClone(a.storage), 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+        account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+      }, async t => {
+        const col = () => t.medeo.account.collections?.workspaces ?? new Map();
+        // Inject failure on wm.index right before 0.3.0 account finishes syncing.
+        t.medeo.fail['storage.set:wm.index'] = 'storage_failed';
+        for (const [k, v] of Object.entries(legacyRecords)) t.medeo.account.records.set(k, v);
+        t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+        t.medeo.signal('sync');
+        await sleep(300);
+        // Must NOT upload half-written records to new account while backfill failed.
+        assert.equal(col().size, 0, `${system}/${recovery}: must not upload partial records after wm.index failure`);
+        assert.equal(t.kept('wm.state')?.imported?.account?.status, 'waiting', `${system}/${recovery}: state remains pending`);
+
+        if (recovery === 'retry') {
+          delete t.medeo.fail['storage.set:wm.index'];
+          t.medeo.signal('sync');
+          await until(() => t.kept('wm.state')?.imported?.account?.status === 'done' && col().size > 0, `${system}/retry: recovered and synced`);
+          const index = t.kept('wm.index').workspaces;
+          const spaces = index.map(id => t.kept(`wm.workspace.${id}`));
+          assert.deepEqual(spaces.map(w => [w.name, w.order]), [['回家', 1], ['写方案', 2], ['工作区 1', 3]], `${system}/retry: exact order`);
+          await until(() => {
+            const c1 = t.medeo.watch?.chords.find(c => c.keys === key1);
+            const c2 = t.medeo.watch?.chords.find(c => c.keys === key2);
+            return c1?.id === `space-${spaces[0].id}` && c2?.id === `space-${spaces[1].id}`;
+          }, `${system}/retry: default hotkeys target 回家 (#1) and 写方案 (#2)`);
+          assert.deepEqual(
+            [col().get(`w-${spaces[0].id}`)?.order, col().get(`w-${spaces[1].id}`)?.order, col().get(`w-${spaces[2].id}`)?.order],
+            [1, 2, 3],
+            `${system}/retry: uploaded w-* orders match`,
+          );
+          assert.deepEqual([...t.medeo.storage.keys()].filter(k => k === 'wm.bf' || k.startsWith('wm.bf.')), [], `${system}/retry: no leftover journal keys`);
+        }
+      });
+      persisted = medeo.storage;
+
+      if (recovery === 'restart') {
+        const legacyMap = new Map(Object.entries(structuredClone(legacyRecords)));
+        await plugin({
+          system,
+          storage: persisted,
+          account: { records: legacyMap, legacyState: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 } },
+        }, async t => {
+          const col = () => t.medeo.account.collections?.workspaces ?? new Map();
+          await until(() => t.kept('wm.state')?.imported?.account?.status === 'done' && col().size > 0, `${system}/restart: recovered and synced`);
+          const index = t.kept('wm.index').workspaces;
+          const spaces = index.map(id => t.kept(`wm.workspace.${id}`));
+          assert.deepEqual(spaces.map(w => [w.name, w.order]), [['回家', 1], ['写方案', 2], ['工作区 1', 3]], `${system}/restart: exact order`);
+          await until(() => {
+            const c1 = t.medeo.watch?.chords.find(c => c.keys === key1);
+            const c2 = t.medeo.watch?.chords.find(c => c.keys === key2);
+            return c1?.id === `space-${spaces[0].id}` && c2?.id === `space-${spaces[1].id}`;
+          }, `${system}/restart: default hotkeys target 回家 (#1) and 写方案 (#2)`);
+          assert.deepEqual(
+            [col().get(`w-${spaces[0].id}`)?.order, col().get(`w-${spaces[1].id}`)?.order, col().get(`w-${spaces[2].id}`)?.order],
+            [1, 2, 3],
+            `${system}/restart: uploaded w-* orders match`,
+          );
+          assert.deepEqual([...t.medeo.storage.keys()].filter(k => k === 'wm.bf' || k.startsWith('wm.bf.')), [], `${system}/restart: no leftover journal keys`);
+        });
+      }
+    }
+  }
+});

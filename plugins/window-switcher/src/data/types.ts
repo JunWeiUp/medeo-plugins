@@ -174,7 +174,7 @@ export interface State {
     /** The records that came out of it, by which another device knows not to bring them back once they were deleted. */
     ids: string[];
     /** Status of bringing over 0.3.0 records from the account: retried per account until confirmed read or empty. */
-    account?: { status: OldAccountStatus; marks?: string[]; checked?: string[] };
+    account?: { status: OldAccountStatus; marks?: string[]; checked?: string[]; rev?: number };
   };
   /** Prints of titles 0.3.0 had learned letters for, until the window is seen again. */
   prints?: { salt: string; titles: Record<string, string> };

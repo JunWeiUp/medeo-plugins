@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { LAP, WIDE, context, entries, memory, old } from './data.mjs';
 import * as displays from '../src/data/displays.ts';
 import * as legacy from '../src/data/legacy.ts';
+import { toRecords } from '../src/data/records.ts';
 import * as ws from '../src/data/workspaces.ts';
 import { spaceKeys } from '../src/keyboard.ts';
 import { here as freshHere } from '../src/defaults.ts';
@@ -338,5 +339,102 @@ test('late 0.3.0 backfill protects containers & workspaces edited only via attac
     await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
     const res = await s.backfill(ctx, dev, { status: 'ready', records: entries(deletedLook), account: deletedLook.account.mark }, 'acct-clean');
     assert.equal(boxOf(res.kept, '写方案', '查'), undefined, 'unedited 查 is deleted cleanly');
+  }
+});
+
+test('backfill broken off at any write point recovers identically on same-process retry and restart across all scenarios', async () => {
+  const { storage } = await old('device-a'), later = await old('device-b-later'), ctx = context(), dev = { id: 'mac7', name: 'Mac', system: 'mac', seen: 1 };
+  const writeW = 'w-acbfd592-6cf6-49dc-ad8f-48e808216b15', homeW = 'w-88d4d62b-5432-471e-88e1-328c18c1e392';
+  const lookId = '88a94db9-5f90-4172-a3d5-02343ba98899', claudeId = 'e028fd8d-be1f-483c-b044-647835b8f1fe';
+
+  const reordered = structuredClone(later.account);
+  reordered[homeW].order = 0;
+  reordered[writeW].order = 1;
+
+  const reorderedWithClaude = structuredClone(reordered);
+  reorderedWithClaude[writeW].containers = [claudeId, lookId, 'b74f18d4-05ef-41d8-b11a-e8ad2be4bbad'];
+  reorderedWithClaude[`c-${claudeId}`].slot = 1;
+  reorderedWithClaude[`c-${lookId}`].slot = 3;
+
+  const renamed = structuredClone(later.account);
+  renamed[`c-${lookId}`].name = 'REMOTE_RENAME';
+
+  const deleted = structuredClone(later.account);
+  delete deleted[`c-${lookId}`];
+
+  const cases = [
+    { name: 'base', account: later.account },
+    { name: 'reordered-workspaces', account: reordered },
+    { name: 'reordered-with-claude', account: reorderedWithClaude },
+    { name: 'remote-rename', account: renamed },
+    { name: 'remote-delete-unedited', account: deleted },
+    {
+      name: 'remote-delete-with-local-edits',
+      account: deleted,
+      mutate: async (s, first) => {
+        const space = first.shared.workspaces.find(w => w.name === '写方案'), box = boxOf(first, '写方案', '查');
+        await s.saveFiles({ ...first.files, [box.id]: [{ id: 'f-1', kind: 'folder', name: 'review-test' }] });
+        const left25 = { display: displays.keysOf([LAP])[0].key, area: [0, 0, 0.25, 1] };
+        await s.saveDevice(dev, displays.put(first.displays, [LAP], space.id, { [box.id]: left25 }, 500, () => 'Lap'));
+      },
+    },
+  ];
+
+  const snapshotOf = (m, kept) => ({
+    index: m.map.get('wm.index'),
+    shared: kept.shared,
+    bindings: kept.bindings,
+    files: kept.files,
+    displays: kept.displays,
+    now: kept.now,
+    records: Object.fromEntries([...toRecords(kept.shared, { device: dev, displays: kept.displays }).entries()].sort(([a], [b]) => a.localeCompare(b))),
+    journalKeys: [...m.map.keys()].filter(k => k === 'wm.bf' || k.startsWith('wm.bf.')),
+  });
+
+  for (const tc of cases) {
+    const read = { status: 'ready', records: entries(tc.account), account: tc.account.account.mark };
+    // Clean baseline run to measure exact write count of `backfill()`.
+    const clean = memory(storage), cleanStore = clean.store();
+    const firstClean = await cleanStore.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+    if (tc.mutate) await tc.mutate(cleanStore, firstClean);
+    const writesBefore = clean.writes;
+    const expectedRes = await cleanStore.backfill(ctx, dev, read, 'acct-tx');
+    const backfillWrites = clean.writes - writesBefore;
+    assert.ok(backfillWrites >= 2, `${tc.name}: expected multiple backfill writes`);
+    const expected = snapshotOf(clean, expectedRes.kept);
+    assert.deepEqual(expected.journalKeys, [], `${tc.name}: clean run leaves no journal keys`);
+
+    // Compare against direct migration when there were no post-migration local edits.
+    if (!tc.mutate) {
+      const direct = await memory(storage).migrate({}, entries(tc.account));
+      assert.deepEqual(expected.shared.workspaces, direct.shared.workspaces, `${tc.name}: matches direct migration`);
+    }
+
+    for (let offset = 1; offset <= backfillWrites; offset++) {
+      for (const mode of ['same-process', 'restart']) {
+        const m = memory(storage), s = m.store();
+        const first = await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+        if (tc.mutate) await tc.mutate(s, first);
+        const preSnapshot = snapshotOf(m, await s.load());
+        m.failAt = m.writes + offset;
+        await assert.rejects(s.backfill(ctx, dev, read, 'acct-tx'), /storage_failed/, `${tc.name} ${mode} fail@${offset}`);
+        // Even while storage is still failing, load() must never expose half-written order or mutated state.
+        const duringFailure = await m.store().load();
+        assert.deepEqual(duringFailure.shared, preSnapshot.shared, `${tc.name} ${mode} fail@${offset}: load hides partial writes`);
+
+        // Clear failure and recover via same-process retry or fresh restart.
+        m.failAt = Infinity;
+        const runner = mode === 'same-process' ? s : m.store();
+        const recovered = await runner.backfill(ctx, dev, read, 'acct-tx');
+        assert.deepEqual(snapshotOf(m, recovered.kept), expected, `${tc.name} ${mode} fail@${offset}: matches clean backfill`);
+        for (const sys of ['mac', 'windows']) {
+          assert.deepEqual(
+            [...spaceKeys(freshHere(), sys, recovered.kept.shared.workspaces)],
+            [...spaceKeys(freshHere(), sys, expected.shared.workspaces)],
+            `${tc.name} ${mode} fail@${offset}: ${sys} hotkeys match`,
+          );
+        }
+      }
+    }
   }
 });

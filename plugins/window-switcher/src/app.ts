@@ -64,7 +64,7 @@ const NOTHING: Able = { arrange: false, apps: false, keys: false, act: false, in
 export function run(context: PluginContext) {
   const now = () => Date.now(), texts = textsOf(), tr = texts.tr, timers = new Set<ReturnType<typeof setTimeout>>();
   let stopped = false, able = NOTHING, system: System = /Windows/.test(navigator.userAgent) ? 'windows' : 'mac', hiding: Hiding = 'auto', started = false, asked = false, contextsThere = false, pad: 'on' | 'off' | 'missing' | undefined, seen = false;
-  let hostState: PlatformState | undefined, hostEnabled: boolean | undefined, hadLegacy = false, failedMigrateTold = false;
+  let hostState: PlatformState | undefined, hostEnabled: boolean | undefined, hadLegacy = false, failedMigrateTold = false, backfillFailed = false;
   const hostOff = () => hostEnabled === false;
   const warn = (what: string) => (error: unknown) => { if (!stopped) console.warn(what, code(error)); }, pause = (ms: number) => new Promise<void>(done => { after(ms, done); });
   function after(ms: number, job: () => void): () => void { const timer = setTimeout(() => { timers.delete(timer); if (!stopped) job(); }, ms); timers.add(timer); return () => { clearTimeout(timer); timers.delete(timer); }; }
@@ -486,6 +486,7 @@ export function run(context: PluginContext) {
   }
   function holdSyncForBackfill(): boolean {
     if (!able.sync || !kept.state || disk.locked()) return false;
+    if (backfillFailed) return true;
     const imp = kept.state.imported, status = imp.account?.status;
     if (status !== 'waiting' && status !== 'failed') return false;
     return hadLegacy || imp.containers > 0 || imp.workspaces > 0;
@@ -496,7 +497,16 @@ export function run(context: PluginContext) {
       if (windows) await flush().catch(warn('windows'));
       await kept.flush().catch(warn('write'));
       const read = await oldAccount(), screens = await desk.screens().catch(() => []);
-      const result = await disk.backfill(migrateContext(screens), kept.device, read, syncing.account() || undefined);
+      backfillFailed = false;
+      let result: Awaited<ReturnType<typeof disk.backfill>>;
+      try {
+        result = await disk.backfill(migrateContext(screens), kept.device, read, syncing.account() || undefined);
+      } catch (error) {
+        backfillFailed = true;
+        warn('migrate')(error);
+        if (manual) say({ text: tr('migrate.failed'), actions: [{ id: 'migrate-retry', label: tr('migrate.retry'), run: () => void backfill(true) }] });
+        return;
+      }
       kept.applyBackfill(result.kept, result.nowChanged);
       if (result.changed > 0) syncSoon(0);
       draw();
@@ -532,7 +542,7 @@ export function run(context: PluginContext) {
     // Do not upload stale local-only 0.3.0 migrated values before 0.3.0 account backfill has resolved.
     if (holdSyncForBackfill()) {
       home.update();
-      if (kept.state?.imported.account?.status === 'waiting') syncSoon(SIGNED_OUT_MS);
+      if (kept.state?.imported.account?.status === 'waiting' || backfillFailed) syncSoon(SIGNED_OUT_MS);
       return;
     }
     if (await syncing.round()) { await trash.sweep(); draw(); }
