@@ -71,3 +71,32 @@ test('skipped broken 0.3.0 entries surface a visible notice in settings', async 
     await until(() => t.view()?.migration?.status === 'skipped' && t.view()?.migration?.skipped === 2, 'skipped notice in settings');
   });
 });
+
+test('late 0.3.0 cloud rename and deletion do not upload stale local names while waiting and reconcile cleanly on sync', async () => {
+  const a = await old('device-a'), b = await old('device-b-later');
+  const lookId = a.storage.containers.containers[0].id;
+  for (const mode of ['rename', 'delete']) {
+    const legacyRecords = structuredClone(b.account);
+    if (mode === 'rename') legacyRecords[`c-${lookId}`].name = 'REMOTE_RENAME';
+    else delete legacyRecords[`c-${lookId}`];
+    await plugin({
+      storage: { ...structuredClone(a.storage), 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+      account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+    }, async t => {
+      await sleep(250);
+      // While 0.3.0 legacy sync is waiting, stale local 「查」 must NOT be uploaded to the new `workspaces` collection.
+      const col = () => t.medeo.account.collections?.workspaces ?? new Map();
+      assert.equal(col().size, 0, `${mode}: stale local 0.3.0 records must not upload before backfill`);
+      for (const [k, v] of Object.entries(legacyRecords)) t.medeo.account.records.set(k, v);
+      t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+      t.medeo.signal('sync');
+      await until(() => t.kept('wm.state')?.imported?.account?.status === 'done' && col().size > 0, `${mode}: backfilled and synced`);
+      const uploadedBoxes = [...col().entries()].filter(([k]) => k.startsWith('c-')).map(([, v]) => v.name);
+      if (mode === 'rename') {
+        assert.ok(uploadedBoxes.includes('REMOTE_RENAME') && !uploadedBoxes.includes('查'), `rename synced: ${JSON.stringify(uploadedBoxes)}`);
+      } else {
+        assert.ok(!uploadedBoxes.includes('查'), `deletion synced without stale 查: ${JSON.stringify(uploadedBoxes)}`);
+      }
+    });
+  }
+});

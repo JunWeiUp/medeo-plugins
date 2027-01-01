@@ -62,13 +62,15 @@ export interface Done { token?: number; focus?: string; moved: number; hid: numb
 const STEPS = 10;
 /** Whoever drags a window has let it go by then. A window that is in view this long was brought back by the user: before that it may
  * be Medeo that ends and shows all of them. */
-const DRAG_MS = 500, BACK_MS = 5000;
+const DRAG_MS = 500, BACK_MS = 5000, RETRY_ROLLBACK_MS = 1000;
 /** After the computer was started windows come back one after the other: what is put into place within this time is one step (R12). */
 const TOGETHER_MS = 10_000;
 
+interface PendingRollback { come: string[]; away: string[]; was: Workspace | undefined; hadWorkspace: boolean; focus?: string }
+
 export function keeper(ports: Ports) {
   const known = ports.windows, history: Step[] = [], seen = new Map<string, number>(), steps = new Map<number, Step>();
-  let stepSeq = 0;
+  let stepSeq = 0, pendingRollback: PendingRollback | undefined;
   /** `other`: another set of displays was there in between, and the system may have moved windows to them. */
   let shape = '', other = false, on = false, work: Promise<unknown> = Promise.resolve(), joint: Step | undefined, began: number | undefined;
   const rememberStep = (step: Step) => {
@@ -221,6 +223,36 @@ export function keeper(ports: Ports) {
     if (coming.size) ports.later(SETTLE + 50);
   }
 
+  /** Retries restoring old windows whose rollback `show` previously failed (e.g. `application_busy`), only hiding
+   * newly shown windows and restoring the prior workspace once at least one old window is confirmed visible. */
+  async function recoverRollback(windows: readonly Window[]): Promise<boolean> {
+    const task = pendingRollback;
+    if (!task) return false;
+    const here = new Map(windows.map(w => [w.id, w]));
+    const still = task.come.filter(id => here.has(id) && (here.get(id)!.parked || asleep(here.get(id)!)));
+    const alreadyBack = task.come.filter(id => here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
+    const rows = still.length ? await bringBack(windows, still) : [];
+    const restored = new Set([...alreadyBack, ...rows.filter(r => !r.error).map(r => r.id)]);
+    const remaining = rows.filter(r => r.error && r.error !== 'resource_missing').map(r => r.id);
+    let changed = rows.some(r => !r.error && r.by);
+    if (restored.size > 0 && !task.hadWorkspace) {
+      const active = windows.find(w => w.focused)?.id;
+      const away = task.away.filter(id => id !== active && here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
+      if (away.length) { await hide(windows, away, 'auto'); changed = true; }
+      if (task.was?.id !== ports.workspace()?.id) { await ports.setWorkspace(task.was); changed = true; }
+      task.hadWorkspace = true;
+      task.away = [];
+    }
+    if (remaining.length > 0) {
+      pendingRollback = { ...task, come: remaining };
+      ports.later(RETRY_ROLLBACK_MS);
+    } else {
+      pendingRollback = undefined;
+    }
+    if (changed) await ports.flush();
+    return changed;
+  }
+
   return {
     /** This Medeo can hide windows and arrange many of them at once. */
     on: () => on,
@@ -231,6 +263,7 @@ export function keeper(ports: Ports) {
       if (!on) return undefined;
       // Without a workspace all of them are to be seen, but for what the user has set aside.
       if (began === undefined) { began = ports.now(); for (const id of ports.hidden()) if (ports.workspace() || known.byId(id)?.stash !== undefined) coming.add(id); }
+      await recoverRollback(windows);
       await again(windows); returned(windows); await freed(windows);
       await insist(windows);
       const now = ports.now(), workspace = ports.workspace(), arriving = (w: Window) => { const one = known.live(w.id)!; return one.how === 'back' && !one.done && now - one.first <= LATE; };
@@ -252,6 +285,7 @@ export function keeper(ports: Ports) {
      * place, and is left alone; then nothing is done where the workspace is not wanted any more. `wanted`: nobody has gone on to something else. */
     show: (workspace: Workspace, windows: readonly Window[], hiding: Hiding, { focus, keep, only, wanted = () => true }: { focus?: string; keep?: string; only?: ReadonlySet<string>; wanted?: () => boolean } = {}) => alone(async (): Promise<Done | undefined> => {
       if (only && !wanted()) return undefined;
+      pendingRollback = undefined;
       await known.look(windows);
       const screens = await ports.screens(), was = ports.workspace(), main = new Set(workspace.containers.filter(c => c.priority === 'main').map(c => c.id));
       shape = shapeOf(screens);
@@ -302,28 +336,55 @@ export function keeper(ports: Ports) {
         return { token, focus: nextFocus, moved: step.moved.length, hid: step.hid.length, shown: step.shown.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
       } finally { if (commit) took(step); void ports.flush().catch(() => {}); }
     }),
-    /** Rolls back a specific `show` step whose follow-up activation failed: restores hidden windows and active workspace while preserving
-     * any window the user focused in the meantime. */
+    /** Rolls back a specific `show` step whose follow-up activation failed: confirms at least one old window is visible
+     * before hiding newly shown windows, preserves any window the user focused in the meantime, and keeps a retry record
+     * when old windows fail to restore (e.g. `application_busy`) so the desktop never drops to zero visible windows. */
     rollback: (token: number, windows: readonly Window[]) => alone(async (): Promise<{ focus?: string }> => {
       const step = steps.get(token);
       if (!step) return {};
-      steps.delete(token);
-      const at = history.findIndex(s => s.token === token);
-      if (at >= 0) history.splice(at, 1);
-      if (joint?.token === token) joint = undefined;
       for (const { id } of step.moved) twice.delete(id);
       const here = new Map(windows.map(w => [w.id, w])), active = windows.find(w => w.focused)?.id;
       const { moved } = await put(step.moved.filter(m => here.has(m.id) && displays.close(here.get(m.id)!.frame, m.to)).map(m => ({ id: m.id, from: m.to, to: m.from })), []);
       for (const { id, to } of moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
       // Restore every window this step hid even if the latest window snapshot has not reflected `parked: true` yet.
-      const come = [...step.hid];
+      const come = [...step.hid], comeSet = new Set(come);
       // Never re-hide a window that the user selected in the meantime.
-      const away = step.shown.filter(id => id !== active && here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
-      if (come.length) await back(windows, come);
-      if (away.length) await hide(windows, away, 'auto');
-      if (step.was?.id !== ports.workspace()?.id) await ports.setWorkspace(step.was);
+      const away = step.shown.filter(id => id !== active && here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!)), awaySet = new Set(away);
+      const restored = new Set<string>(), failedCome: string[] = [];
+      if (come.length) {
+        const rows = await bringBack(windows, come);
+        for (const r of rows) {
+          if (!r.error) restored.add(r.id);
+          else if (r.error !== 'resource_missing') failedCome.push(r.id);
+        }
+      }
+      const otherVisible = windows.some(w => !awaySet.has(w.id) && !comeSet.has(w.id) && !w.parked && !asleep(w) && !ports.aside(w));
+      const safeToHideAway = restored.size > 0 || (failedCome.length === 0 && otherVisible);
+      if (safeToHideAway) {
+        steps.delete(token);
+        const at = history.findIndex(s => s.token === token);
+        if (at >= 0) history.splice(at, 1);
+        if (joint?.token === token) joint = undefined;
+        if (away.length) await hide(windows, away, 'auto');
+        if (step.was?.id !== ports.workspace()?.id) await ports.setWorkspace(step.was);
+        if (failedCome.length) {
+          pendingRollback = { come: failedCome, away: [], was: step.was, hadWorkspace: true, focus: step.focus };
+          ports.later(RETRY_ROLLBACK_MS);
+        } else {
+          pendingRollback = undefined;
+        }
+      } else {
+        // Keep currently visible windows on screen and retain a recovery record so `observe` retries restoring `failedCome`.
+        if (failedCome.length) {
+          pendingRollback = { come: failedCome, away, was: step.was, hadWorkspace: false, focus: step.focus };
+          ports.later(RETRY_ROLLBACK_MS);
+        }
+      }
       await ports.flush();
-      return !active && step.focus && here.has(step.focus) ? { focus: step.focus } : {};
+      if (active) return {};
+      if (step.focus && here.has(step.focus) && (!comeSet.has(step.focus) || restored.has(step.focus))) return { focus: step.focus };
+      if (restored.size > 0) return { focus: [...restored][0] };
+      return {};
     }),
     /** Windows that came because their app was opened for this container, to the place it has. */
     bring: (container: string, ids: readonly string[], windows: readonly Window[], workspace: Workspace) => alone(async (): Promise<Done> => {
@@ -373,16 +434,36 @@ export function keeper(ports: Ports) {
       const here = new Map(windows.map(w => [w.id, w]));
       const { moved } = await put(step.moved.filter(m => here.has(m.id) && displays.close(here.get(m.id)!.frame, m.to)).map(m => ({ id: m.id, from: m.to, to: m.from })), []);
       for (const { id, to } of moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
-      const come = step.hid.filter(id => here.get(id)?.parked), away = step.shown.filter(id => here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
-      if (come.length) await back(windows, come);
-      if (away.length) await hide(windows, away, 'auto');
-      // What was changed about the one that is shown stays: only which one it is goes back.
-      if (step.was?.id !== ports.workspace()?.id) await ports.setWorkspace(step.was);
+      const come = step.hid.filter(id => here.get(id)?.parked), comeSet = new Set(come), away = step.shown.filter(id => here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!)), awaySet = new Set(away);
+      const restored = new Set<string>(), failedCome: string[] = [];
+      if (come.length) {
+        const rows = await bringBack(windows, come);
+        for (const r of rows) {
+          if (!r.error) restored.add(r.id);
+          else if (r.error !== 'resource_missing') failedCome.push(r.id);
+        }
+      }
+      const otherVisible = windows.some(w => !awaySet.has(w.id) && !comeSet.has(w.id) && !w.parked && !asleep(w) && !ports.aside(w));
+      const safeToHideAway = restored.size > 0 || (failedCome.length === 0 && otherVisible);
+      if (safeToHideAway) {
+        if (away.length) await hide(windows, away, 'auto');
+        // What was changed about the one that is shown stays: only which one it is goes back.
+        if (step.was?.id !== ports.workspace()?.id) await ports.setWorkspace(step.was);
+        if (failedCome.length) {
+          pendingRollback = { come: failedCome, away: [], was: step.was, hadWorkspace: true, focus: step.focus };
+          ports.later(RETRY_ROLLBACK_MS);
+        }
+      } else if (failedCome.length) {
+        history.push(step);
+        pendingRollback = { come: failedCome, away, was: step.was, hadWorkspace: false, focus: step.focus };
+        ports.later(RETRY_ROLLBACK_MS);
+      }
       await ports.flush();
-      return step.focus && here.has(step.focus) ? { focus: step.focus } : {};
+      return step.focus && here.has(step.focus) && (!comeSet.has(step.focus) || restored.has(step.focus)) ? { focus: step.focus } : {};
     }),
     /** Everything back to where it was before anything was arranged. False: there was nothing to do. */
     restore: (windows: readonly Window[]) => alone(async (): Promise<boolean> => {
+      pendingRollback = undefined;
       await known.look(windows);
       const screens = await ports.screens(), step: Step = { moved: [], hid: [], shown: [], was: ports.workspace() };
       const list = windows.flatMap(w => { const before = known.of(w.id)?.before, area = before && visible(before, screens); return before && area ? [{ id: w.id, from: w.frame, to: displays.regionOf(before, screens) ? before : displays.inside(before, area) }] : []; });
@@ -398,12 +479,13 @@ export function keeper(ports: Ports) {
     }),
     /** Every hidden window back, where it is, and no workspace shown. */
     showAll: (windows: readonly Window[]) => alone(async () => {
+      pendingRollback = undefined;
       took({ moved: [], hid: [], shown: await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id)), was: ports.workspace() });
       await ports.setWorkspace(undefined);
     }),
     /** It is turned off: every hidden window is back, those that were set aside too. The workspace stays the one for when it is on
      * again, and so does what was hidden (B32). Whatever is under way hides and moves nothing from now on, until `load`. */
-    release(): Promise<void> { const had = on; on = false; return alone(async () => { if (had) await ports.show(); began = undefined; seen.clear(); coming.clear(); twice.clear(); }); },
+    release(): Promise<void> { const had = on; on = false; return alone(async () => { pendingRollback = undefined; if (had) await ports.show(); began = undefined; seen.clear(); coming.clear(); twice.clear(); }); },
     /** Hidden or brought back by themselves, such as a window that is set aside (B26). */
     away: (ids: readonly string[], windows: readonly Window[], hiding: 'auto' | 'minimize' = 'auto', { undo = false, wanted = () => true }: { undo?: boolean; wanted?: () => boolean } = {}) => alone(async () => { const hid = wanted() ? await hide(windows, ids, hiding) : []; if (undo) took({ moved: [], hid, shown: [], was: ports.workspace() }); return hid; }),
     back: (ids: readonly string[], windows: readonly Window[]) => alone(() => back(windows, ids)),
@@ -450,6 +532,7 @@ export function keeper(ports: Ports) {
     /** The workspace that is shown is no more, and with it goes what could be taken back: that would lead into it again. */
     ended: (workspace: string, windows: readonly Window[]) => alone(async () => {
       if (ports.workspace()?.id !== workspace) return;
+      pendingRollback = undefined;
       history.length = 0; joint = undefined;
       await back(windows, windows.filter(w => w.parked && !stashed(w)).map(w => w.id));
       await ports.setWorkspace(undefined);

@@ -89,3 +89,34 @@ test('when activate fails after show, rollback restores old windows and workspac
     assert.equal(front(t), 'md', 'focus stays on the window the user picked');
   });
 });
+
+test('when rollback show also fails with application_busy, visible window stays on screen and retries cleanly once error clears (mac & windows)', async () => {
+  for (const system of ['mac', 'windows']) {
+    const oneEach = saved(USE, undefined, 'w1');
+    oneEach['wm.workspace.w1'].openMissing = false;
+    oneEach['wm.workspace.w2'].openMissing = false;
+    await plugin({
+      system,
+      storage: oneEach,
+      windows: [
+        { id: 'vs1', title: 'app.tsx — medeo', application: 'VS Code', application_id: 'com.microsoft.VSCode', application_path: '/Applications/VS Code.app', bundle_id: 'com.microsoft.VSCode', frame: { x: 100, y: 100, width: 800, height: 600 }, display_id: '1', minimized: false, fullscreen: false, hidden: false, parked: false, focused: true, role: 'standard', document_key: '', class_name: '', space: 'here' },
+        { id: 'wx', title: '产品群', application: '微信', application_id: 'com.tencent.xinWeChat', application_path: '/Applications/微信.app', bundle_id: 'com.tencent.xinWeChat', frame: { x: 100, y: 100, width: 800, height: 600 }, display_id: '1', minimized: false, fullscreen: false, hidden: true, parked: true, focused: false, role: 'standard', document_key: '', class_name: '', space: 'here' },
+      ],
+    }, async t => {
+      await shown(t);
+      assert.equal(seen(t), 'vs1');
+      t.medeo.fail['activate:wx'] = 'window_not_focused';
+      t.medeo.fail['show:vs1'] = 'application_busy';
+      t.medeo.fail['activate:vs1'] = 'application_busy';
+      t.fromSide({ type: 'workspace', id: 'w2' });
+      await until(() => t.toastText() === '没有切换成功，请再试一次', `${system}: failure toast`);
+      // Must NOT hide wx when vs1 failed to come back: desktop never drops to 0 visible windows.
+      assert.equal(seen(t), 'wx', `${system}: wx stays visible when vs1 rollback fails`);
+      // Once application_busy clears and windows signal arrives, pending rollback retries and restores vs1.
+      delete t.medeo.fail['show:vs1'];
+      delete t.medeo.fail['activate:vs1'];
+      t.medeo.signal('windows');
+      await until(() => seen(t) === 'vs1' && t.side().workspace === 'w1', `${system}: vs1 recovered on retry`, 3000);
+    });
+  }
+});

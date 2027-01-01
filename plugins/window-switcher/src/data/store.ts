@@ -113,11 +113,12 @@ export function store(disk: Disk) {
       return load();
     },
     /** Idempotently brings over any 0.3.0 account records that were not readable on first start (or belong to a newly signed-in
-     * account), without overwriting edits or resurrecting deletions made in the new version. */
-    async backfill(context: Omit<Context, 'catalog'> & { catalog?: Catalog }, device: Device, read: OldAccountRead, accountKey?: string): Promise<{ kept: Kept; added: number; status: OldAccountStatus }> {
+     * account), merging changes against the initial local migration baseline so unedited fields match direct migration while
+     * preserving all new-version edits and deletions. */
+    async backfill(context: Omit<Context, 'catalog'> & { catalog?: Catalog }, device: Device, read: OldAccountRead, accountKey?: string): Promise<{ kept: Kept; added: number; changed: number; nowChanged: boolean; status: OldAccountStatus }> {
       if (locked) throw Error('storage_failed');
       const before = await load();
-      if (!before.state) return { kept: before, added: 0, status: read.status === 'ready' ? 'done' : read.status };
+      if (!before.state) return { kept: before, added: 0, changed: 0, nowChanged: false, status: read.status === 'ready' ? 'done' : read.status };
       const prev = before.state.imported.account ?? { status: 'waiting' as const }, marks = [...prev.marks ?? []], checked = [...prev.checked ?? []];
       const nextChecked = accountKey && !checked.includes(accountKey) ? [...checked, accountKey] : checked;
       const saveAccount = async (next: NonNullable<State['imported']['account']>) => {
@@ -127,57 +128,146 @@ export function store(disk: Disk) {
       };
       if (read.status !== 'ready') {
         const kept = await saveAccount({ ...prev, status: read.status, ...(marks.length ? { marks } : {}), ...(checked.length ? { checked } : {}) });
-        return { kept, added: 0, status: read.status };
+        return { kept, added: 0, changed: 0, nowChanged: false, status: read.status };
       }
       const nextMarks = read.account && !marks.includes(read.account) ? [...marks, read.account] : marks;
       const stored = await legacy.values(key => disk.get(key)), merged = legacy.withAccount(stored, read.records);
       const doneAccount: NonNullable<State['imported']['account']> = { status: 'done', ...(nextMarks.length ? { marks: nextMarks } : {}), ...(nextChecked.length ? { checked: nextChecked } : {}) };
-      if (!legacy.isThere(merged)) return { kept: await saveAccount(doneAccount), added: 0, status: 'done' };
+      if (!legacy.isThere(merged)) return { kept: await saveAccount(doneAccount), added: 0, changed: 0, nowChanged: false, status: 'done' };
       const old = legacy.parse(merged), made = convert(old, context), lost = missing(old, made);
       if (lost.length) throw Error(`lost: ${lost.join(', ')}`);
+      // When reconciling the first unread 0.3.0 account against untouched local 0.3.0 keys, `base` is the exact
+      // output of the initial local-only migration so we can 3-way merge renames, edits and deletions cleanly.
+      const reconcileBase = prev.status !== 'done' && legacy.isThere(stored) ? convert(legacy.parse(stored), context) : undefined;
+      const sameBoxCore = (a: Shared['workspaces'][number]['containers'][number], b: Shared['workspaces'][number]['containers'][number]) =>
+        a.name === b.name && a.icon === b.icon && a.priority === b.priority && a.capacity === b.capacity && a.overflow === b.overflow && same(a.rules, b.rules) && same(a.windows, b.windows) && same(a.urls, b.urls);
+      const sameSpaceCore = (a: Shared['workspaces'][number], b: Shared['workspaces'][number]) =>
+        a.name === b.name && a.icon === b.icon && same(a.hotkey, b.hotkey) && a.openMissing === b.openMissing && a.trashed === b.trashed
+        && a.containers.length === b.containers.length && a.containers.every((c, i) => c.id === b.containers[i].id && sameBoxCore(c, b.containers[i]));
 
-      const already = new Set(before.state.imported.ids), addedBoxes = new Set<string>(), addedSpaces = new Set<string>();
-      let workspaces = [...before.shared.workspaces], added = 0;
-      const maxOrder = () => workspaces.length ? Math.max(...workspaces.map(w => w.order)) : 0;
-      for (const w of made.shared.workspaces) {
-        const existing = workspaces.find(o => o.id === w.id);
-        if (already.has(`w-${w.id}`)) {
-          // Already imported before: never resurrect if deleted/trashed, and never overwrite user edits;
-          // only append containers that were never imported before.
-          if (!existing || existing.trashed !== undefined) continue;
-          const freshBoxes = w.containers.filter(c => !already.has(`c-${c.id}`) && !existing.containers.some(e => e.id === c.id));
-          const room = Math.max(0, parse.LIMITS.containers - existing.containers.length), take = freshBoxes.slice(0, room);
-          if (!take.length) continue;
-          let order = existing.containers.length ? Math.max(...existing.containers.map(c => c.order)) : 0;
-          const appended = take.map(c => { addedBoxes.add(c.id); added++; return { ...c, order: ++order }; });
-          workspaces = workspaces.map(o => o.id === existing.id ? { ...o, containers: [...o.containers, ...appended] } : o);
-        } else if (existing) {
-          if (existing.trashed !== undefined) continue;
-          const freshBoxes = w.containers.filter(c => !already.has(`c-${c.id}`) && !existing.containers.some(e => e.id === c.id));
-          const room = Math.max(0, parse.LIMITS.containers - existing.containers.length), take = freshBoxes.slice(0, room);
-          if (!take.length) continue;
-          let order = existing.containers.length ? Math.max(...existing.containers.map(c => c.order)) : 0;
-          const appended = take.map(c => { addedBoxes.add(c.id); added++; return { ...c, order: ++order }; });
-          workspaces = workspaces.map(o => o.id === existing.id ? { ...o, containers: [...o.containers, ...appended] } : o);
-        } else if (ws.active(workspaces).length < parse.LIMITS.workspaces) {
-          const taken = new Set(ws.active(workspaces).map(o => fold(o.name)));
-          const name = w.id === REST && taken.has(fold(w.name)) ? ws.freeName([...taken], context.name) : w.name;
-          workspaces.push({ ...w, name, order: maxOrder() + 1 });
-          addedSpaces.add(w.id); for (const c of w.containers) addedBoxes.add(c.id); added++;
+      const already = new Set(before.state.imported.ids), addedBoxes = new Set<string>(), removedBoxes = new Set<string>(), addedSpaces = new Set<string>(), removedSpaces = new Set<string>();
+      const baseSpaces = new Map((reconcileBase?.shared.workspaces ?? []).map(w => [w.id, w]));
+      const targetSpaces = new Map(made.shared.workspaces.map(w => [w.id, w]));
+      let workspaces: Shared['workspaces'] = [], added = 0, changed = 0;
+
+      // 1. Reconcile existing workspaces against `base` and `target`.
+      for (const cW of before.shared.workspaces) {
+        const bW = baseSpaces.get(cW.id), tW = targetSpaces.get(cW.id);
+        if (bW && !tW) {
+          // Deleted in 0.3.0 account: remove only if untouched since initial migration.
+          if (sameSpaceCore(cW, bW)) { removedSpaces.add(cW.id); for (const c of cW.containers) removedBoxes.add(c.id); changed++; continue; }
+          workspaces.push(cW);
+          continue;
+        }
+        if (!tW || cW.trashed !== undefined) {
+          workspaces.push(cW);
+          continue;
+        }
+        if (bW) {
+          // Present in base, current, and target: 3-way merge scalar fields and containers.
+          const pick = <K extends 'name' | 'icon' | 'order' | 'hotkey' | 'openMissing'>(k: K) => !same(tW[k], bW[k]) && same(cW[k], bW[k]) ? tW[k] : cW[k];
+          const bBoxes = new Map(bW.containers.map(c => [c.id, c])), tBoxes = new Map(tW.containers.map(c => [c.id, c]));
+          let containers: Shared['workspaces'][number]['containers'] = [];
+          for (const cC of cW.containers) {
+            const bC = bBoxes.get(cC.id), tC = tBoxes.get(cC.id);
+            if (bC && !tC) {
+              if (sameBoxCore(cC, bC)) { removedBoxes.add(cC.id); changed++; continue; }
+              containers.push(cC);
+              continue;
+            }
+            if (bC && tC) {
+              const pickBox = <K extends 'name' | 'icon' | 'order' | 'priority' | 'capacity' | 'overflow' | 'rules' | 'urls'>(k: K) => !same(tC[k], bC[k]) && same(cC[k], bC[k]) ? tC[k] : cC[k];
+              const mergedBox = {
+                ...cC,
+                name: pickBox('name'), icon: pickBox('icon'), order: pickBox('order'), priority: pickBox('priority'),
+                capacity: pickBox('capacity'), overflow: pickBox('overflow'), rules: pickBox('rules'), urls: pickBox('urls'),
+              };
+              if (!same(mergedBox, cC)) changed++;
+              containers.push(mergedBox);
+              continue;
+            }
+            containers.push(cC);
+          }
+          // Append containers newly introduced by 0.3.0 cloud (never previously imported).
+          const freshBoxes = tW.containers.filter(c => !already.has(`c-${c.id}`) && !containers.some(e => e.id === c.id));
+          const room = Math.max(0, parse.LIMITS.containers - containers.length), take = freshBoxes.slice(0, room);
+          if (take.length) {
+            let order = containers.length ? Math.max(...containers.map(c => c.order)) : 0;
+            for (const c of take) {
+              addedBoxes.add(c.id); added++; changed++;
+              containers.push({ ...c, order: bBoxes.size === 0 ? c.order : ++order });
+            }
+          }
+          // Keep target container ordering when containers match target's order values cleanly.
+          if (containers.length > 1 && containers.every(c => tBoxes.has(c.id) && (!bBoxes.has(c.id) || same(c.order, tBoxes.get(c.id)!.order)))) {
+            containers = [...containers].sort((a, b) => a.order - b.order);
+          }
+          const nextW = { ...cW, name: pick('name'), icon: pick('icon'), order: pick('order'), hotkey: pick('hotkey'), openMissing: pick('openMissing'), containers };
+          if (!same(nextW, cW)) changed++;
+          workspaces.push(nextW);
+        } else {
+          // Existing workspace not in local baseline: only append never-imported containers.
+          const freshBoxes = tW.containers.filter(c => !already.has(`c-${c.id}`) && !cW.containers.some(e => e.id === c.id));
+          const room = Math.max(0, parse.LIMITS.containers - cW.containers.length), take = freshBoxes.slice(0, room);
+          if (!take.length) { workspaces.push(cW); continue; }
+          let order = cW.containers.length ? Math.max(...cW.containers.map(c => c.order)) : 0;
+          const appended = take.map(c => { addedBoxes.add(c.id); added++; changed++; return { ...c, order: ++order }; });
+          workspaces.push({ ...cW, containers: [...cW.containers, ...appended] });
         }
       }
-      const apps = [...before.shared.apps];
-      for (const a of made.shared.apps) if (!already.has(`a-${a.id}`) && !apps.some(e => e.id === a.id) && apps.length < parse.LIMITS.apps) apps.push(a);
+
+      // 2. Add workspaces newly introduced by 0.3.0 cloud (never previously imported).
+      const maxOrder = () => workspaces.length ? Math.max(...workspaces.map(w => w.order)) : 0;
+      for (const tW of made.shared.workspaces) {
+        if (already.has(`w-${tW.id}`) || workspaces.some(o => o.id === tW.id)) continue;
+        if (ws.active(workspaces).length >= parse.LIMITS.workspaces) break;
+        const taken = new Set(ws.active(workspaces).map(o => fold(o.name)));
+        const name = tW.id === REST && taken.has(fold(tW.name)) ? ws.freeName([...taken], context.name) : tW.name;
+        workspaces.push({ ...tW, name, order: maxOrder() + 1 });
+        addedSpaces.add(tW.id); for (const c of tW.containers) addedBoxes.add(c.id); added++; changed++;
+      }
+
+      // 3. Reconcile apps and learned abbreviations.
+      const baseApps = new Map((reconcileBase?.shared.apps ?? []).map(a => [a.id, a])), targetApps = new Map(made.shared.apps.map(a => [a.id, a]));
+      const apps: Shared['apps'] = [];
+      for (const cA of before.shared.apps) {
+        const bA = baseApps.get(cA.id), tA = targetApps.get(cA.id);
+        if (bA && !tA && same(cA, bA)) { changed++; continue; }
+        if (bA && tA) {
+          const pickA = <K extends 'names' | 'mac' | 'windows' | 'category' | 'show' | 'move' | 'pauseKeys' | 'instead'>(k: K) => !same(tA[k], bA[k]) && same(cA[k], bA[k]) ? tA[k] : cA[k];
+          const mergedApp = {
+            ...cA,
+            ...(pickA('names') !== undefined ? { names: pickA('names') } : {}),
+            ...(pickA('mac') !== undefined ? { mac: pickA('mac') } : {}),
+            ...(pickA('windows') !== undefined ? { windows: pickA('windows') } : {}),
+            ...(pickA('category') !== undefined ? { category: pickA('category') } : {}),
+            show: pickA('show'), move: pickA('move'), pauseKeys: pickA('pauseKeys'),
+            ...(pickA('instead') !== undefined ? { instead: pickA('instead') } : {}),
+          };
+          if (!same(mergedApp, cA)) changed++;
+          apps.push(mergedApp);
+          continue;
+        }
+        apps.push(cA);
+      }
+      for (const a of made.shared.apps) if (!already.has(`a-${a.id}`) && !apps.some(e => e.id === a.id) && apps.length < parse.LIMITS.apps) { apps.push(a); added++; changed++; }
+
       const learned = [...before.shared.learned];
-      for (const l of made.shared.learned) if (!learned.some(e => e.text === l.text) && learned.length < parse.LIMITS.learned) learned.push(l);
+      for (const l of made.shared.learned) if (!learned.some(e => e.text === l.text) && learned.length < parse.LIMITS.learned) { learned.push(l); changed++; }
       const nextShared: Shared = { ...before.shared, workspaces, apps, learned };
       const nextFiles: Files = { ...before.files };
+      for (const cid of removedBoxes) if (reconcileBase && same(nextFiles[cid], reconcileBase.files[cid])) delete nextFiles[cid];
       for (const cid of addedBoxes) if (made.files[cid] && !(cid in nextFiles)) nextFiles[cid] = made.files[cid];
       const nextBindings = [...before.bindings, ...made.bindings.filter(b => !before.bindings.some(e => e.id === b.id))];
-      // Merge display layouts only for newly added workspaces or containers so user edits stay intact.
+
+      // Merge display layouts for newly added workspaces/containers and remove layouts of deleted ones.
       let nextDisplays = before.displays;
-      if (addedSpaces.size || addedBoxes.size) {
-        const configs = before.displays.configurations.map(c => ({ ...c, layouts: { ...c.layouts } })), screens = { ...before.displays.screens };
+      if (addedSpaces.size || addedBoxes.size || removedSpaces.size || removedBoxes.size) {
+        const configs = before.displays.configurations.map(c => ({ ...c, layouts: Object.fromEntries(Object.entries(c.layouts).map(([wid, l]) => [wid, { ...l }])) })), screens = { ...before.displays.screens };
+        for (const c of configs) {
+          for (const wid of removedSpaces) delete c.layouts[wid];
+          for (const layout of Object.values(c.layouts)) for (const cid of removedBoxes) delete layout[cid];
+        }
         for (const mc of made.displays.configurations) {
           let target = configs.find(c => c.id === mc.id);
           const relevant: typeof mc.layouts = {};
@@ -194,22 +284,34 @@ export function store(disk: Disk) {
         }
         nextDisplays = { configurations: configs, screens };
       }
+
+      // Keep `wm.now` consistent when the active workspace was updated or removed by 0.3.0 backfill.
+      let nextNow = before.now, nowChanged = false;
+      if (before.now.workspace) {
+        const updatedSpace = workspaces.find(w => w.id === before.now.workspace);
+        if (!updatedSpace) { nextNow = { ...before.now, workspace: null, definition: undefined }; nowChanged = true; }
+        else if (before.now.definition && baseSpaces.has(updatedSpace.id) && same(before.now.definition, baseSpaces.get(updatedSpace.id)) && !same(updatedSpace, before.now.definition)) {
+          nextNow = { ...before.now, definition: updatedSpace }; nowChanged = true;
+        }
+      }
+
       if (!same(nextBindings, before.bindings)) await saveBindings(nextBindings);
       if (!same(nextFiles, before.files)) await save('wm.files', nextFiles);
       if (!same(nextDisplays, before.displays)) await saveDevice(device, nextDisplays);
       if (!same(nextShared, before.shared)) await saveShared(nextShared);
+      if (nowChanged) await save('wm.now', nextNow);
       const allIds = [...new Set([...before.state.imported.ids, ...made.state.imported.ids])];
       const nextState: State = {
         ...before.state, ...(made.state.prints && !before.state.prints ? { prints: made.state.prints } : {}),
         imported: {
           at: before.state.imported.at,
-          containers: Math.max(before.state.imported.containers, made.state.imported.containers),
-          workspaces: Math.max(before.state.imported.workspaces, made.state.imported.workspaces),
+          containers: prev.status !== 'done' ? made.state.imported.containers : Math.max(before.state.imported.containers, made.state.imported.containers),
+          workspaces: prev.status !== 'done' ? made.state.imported.workspaces : Math.max(before.state.imported.workspaces, made.state.imported.workspaces),
           skipped: made.state.imported.skipped, ids: allIds, account: doneAccount,
         },
       };
       await save('wm.state', nextState);
-      return { kept: await load(), added, status: 'done' };
+      return { kept: await load(), added, changed, nowChanged, status: 'done' };
     },
   };
 }

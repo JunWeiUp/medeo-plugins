@@ -64,3 +64,35 @@ test('explicitly turned off never wakes or takes over keys on background start, 
     await until(() => t.kept('wm.here').on === true && chords(t)[0] === 'Command+Tab', 're-enabled by Host');
   });
 });
+
+test('permissions notification or platform.state stale_instance never wakes or takes over keys when Host is off (mac & windows)', async () => {
+  for (const system of ['mac', 'windows']) {
+    // Path A: Host off (`keep_running=false`, `turned_on=false`), stale local `wm.here.on=true`, intro opened via command, then `permissions` signal fires.
+    await plugin({ system, keepsRunning: false, turnedOn: false, startReason: 'command', storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+      await intro(t);
+      assert.equal(step(t), 'intro');
+      t.medeo.signal('permissions');
+      await sleep(300);
+      assert.ok(quiet(t), `${system} permissions signal while Host off must not read windows or register keys`);
+    });
+    // Path B: Host declares `platform.state` but it fails with `stale_instance` -> must stay off and retry rather than falling back to local `wm.here.on=true`.
+    await plugin({ system, keepsRunning: false, turnedOn: false, startReason: 'command', fail: { 'platform.state': 'stale_instance' }, storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+      await sleep(600);
+      assert.ok(quiet(t), `${system} failing platform.state must not read windows or register keys`);
+      t.medeo.signal('permissions');
+      await sleep(250);
+      assert.ok(quiet(t), `${system} permissions signal while platform.state failing stays quiet`);
+      // Once Host recovers with `keep_running=false`, still quiet.
+      delete t.medeo.fail['platform.state'];
+      await sleep(200);
+      assert.ok(quiet(t), `${system} stays quiet after platform.state recovers off`);
+    });
+  }
+  // When `platform.state` recovers with `keep_running=true`, scheduled retry wakes normally.
+  await plugin({ keepsRunning: true, turnedOn: true, startReason: 'startup', fail: { 'platform.state': 'stale_instance' }, storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+    await sleep(500);
+    assert.ok(quiet(t), 'quiet while platform.state is failing');
+    delete t.medeo.fail['platform.state'];
+    await until(() => chords(t)[0] === 'Command+Tab', 'wakes once platform.state recovers with keep_running=true', 5000);
+  });
+});

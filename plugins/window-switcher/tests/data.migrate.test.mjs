@@ -166,3 +166,38 @@ test('cloud-only 0.3.0 records with empty local storage are imported on first ru
   const laterDone = await s2.backfill(ctx, dev, { status: 'ready', records: entries(later.account), account: later.account.account.mark }, 'acct-2');
   assert.deepEqual(names(laterDone.kept), { 写方案: ['查', '写'], 回家: ['写', '记'], '工作区 1': ['Claude'] });
 });
+
+test('late 0.3.0 cloud rename and deletion match direct migration when unedited, while preserving new-version edits', async () => {
+  const { storage } = await old('device-a'), later = await old('device-b-later'), ctx = context(), dev = { id: 'mac3', name: 'Mac', system: 'mac', seen: 1 };
+  const lookId = storage.containers.containers[0].id;
+  // Variant 1: remote 0.3.0 renamed 「查」 -> REMOTE_RENAME.
+  const renamedAccount = structuredClone(later.account);
+  renamedAccount[`c-${lookId}`].name = 'REMOTE_RENAME';
+  const directRename = await memory(storage).migrate({}, entries(renamedAccount));
+  const m1 = memory(storage), s1 = m1.store();
+  await s1.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  const lateRename = await s1.backfill(ctx, dev, { status: 'ready', records: entries(renamedAccount), account: renamedAccount.account.mark }, 'acct-r');
+  assert.deepEqual(names(lateRename.kept), names(directRename));
+  assert.equal(boxOf(lateRename.kept, '写方案', 'REMOTE_RENAME')?.name, 'REMOTE_RENAME');
+
+  // Variant 2: remote 0.3.0 deleted 「查」.
+  const deletedAccount = structuredClone(later.account);
+  delete deletedAccount[`c-${lookId}`];
+  const directDelete = await memory(storage).migrate({}, entries(deletedAccount));
+  const m2 = memory(storage), s2 = m2.store();
+  await s2.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  const lateDelete = await s2.backfill(ctx, dev, { status: 'ready', records: entries(deletedAccount), account: deletedAccount.account.mark }, 'acct-d');
+  assert.deepEqual(names(lateDelete.kept), names(directDelete));
+  assert.equal(boxOf(lateDelete.kept, '写方案', '查'), undefined);
+
+  // Variant 3: user edited 「查」 -> 「我的查」 in the new version before remote rename/delete arrived -> new-version edit wins.
+  const m3 = memory(storage), s3 = m3.store();
+  const first3 = await s3.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  const editedShared = {
+    ...first3.shared,
+    workspaces: first3.shared.workspaces.map(w => ({ ...w, containers: w.containers.map(c => c.name === '查' ? { ...c, name: '我的查' } : c) })),
+  };
+  await s3.saveShared(editedShared);
+  const latePreserved = await s3.backfill(ctx, dev, { status: 'ready', records: entries(deletedAccount), account: deletedAccount.account.mark }, 'acct-p');
+  assert.deepEqual(names(latePreserved.kept), { 写方案: ['我的查', '写'], 回家: ['写', '记'], '工作区 1': ['Claude'] });
+});
