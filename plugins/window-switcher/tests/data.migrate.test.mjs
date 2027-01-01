@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { LAP, WIDE, context, entries, memory, old } from './data.mjs';
 import * as displays from '../src/data/displays.ts';
 import * as legacy from '../src/data/legacy.ts';
+import * as ws from '../src/data/workspaces.ts';
+import { spaceKeys } from '../src/keyboard.ts';
+import { here as freshHere } from '../src/defaults.ts';
 
 const names = kept => Object.fromEntries(kept.shared.workspaces.map(w => [w.name, w.containers.map(c => c.name)]));
 const boxOf = (kept, workspace, name) => kept.shared.workspaces.find(w => w.name === workspace).containers.find(c => c.name === name);
@@ -200,4 +203,140 @@ test('late 0.3.0 cloud rename and deletion match direct migration when unedited,
   await s3.saveShared(editedShared);
   const latePreserved = await s3.backfill(ctx, dev, { status: 'ready', records: entries(deletedAccount), account: deletedAccount.account.mark }, 'acct-p');
   assert.deepEqual(names(latePreserved.kept), { 写方案: ['我的查', '写'], 回家: ['写', '记'], '工作区 1': ['Claude'] });
+});
+
+test('late 0.3.0 backfill preserves target workspace & container order (front/middle/end) and default hotkeys unless user reordered', async () => {
+  const { storage } = await old('device-a'), later = await old('device-b-later'), ctx = context(), dev = { id: 'mac4', name: 'Mac', system: 'mac', seen: 1 };
+  const writeW = 'w-acbfd592-6cf6-49dc-ad8f-48e808216b15', homeW = 'w-88d4d62b-5432-471e-88e1-328c18c1e392';
+  const lookId = '88a94db9-5f90-4172-a3d5-02343ba98899', claudeId = 'e028fd8d-be1f-483c-b044-647835b8f1fe';
+
+  // Case 1: Remote puts 回家 ahead of 写方案 (order 0 vs 1), adds Claude to 写方案 at slot 1 and moves 查 to slot 3.
+  const reorderedAccount = structuredClone(later.account);
+  reorderedAccount[homeW].order = 0;
+  reorderedAccount[writeW].order = 1;
+  reorderedAccount[writeW].containers = [claudeId, lookId, 'b74f18d4-05ef-41d8-b11a-e8ad2be4bbad'];
+  reorderedAccount[`c-${claudeId}`].slot = 1;
+  reorderedAccount[`c-${lookId}`].slot = 3;
+
+  const direct = await memory(storage).migrate({}, entries(reorderedAccount));
+  const m = memory(storage), s = m.store();
+  await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  const filled = await s.backfill(ctx, dev, { status: 'ready', records: entries(reorderedAccount), account: reorderedAccount.account.mark }, 'acct-ord');
+
+  const orderedNames = kept => ws.active(kept.shared.workspaces).map(w => [w.name, w.order, w.containers.map(c => [c.name, c.order])]);
+  assert.deepEqual(orderedNames(filled.kept), orderedNames(direct));
+  assert.deepEqual(filled.kept.shared.workspaces.map(w => w.id), direct.shared.workspaces.map(w => w.id));
+  assert.deepEqual(m.map.get('wm.index').workspaces, direct.shared.workspaces.map(w => w.id));
+  for (const sys of ['mac', 'windows']) {
+    assert.deepEqual([...spaceKeys(freshHere(), sys, filled.kept.shared.workspaces)], [...spaceKeys(freshHere(), sys, direct.shared.workspaces)]);
+  }
+  assert.equal(ws.active(filled.kept.shared.workspaces)[0].name, '回家');
+  assert.deepEqual(ws.active(filled.kept.shared.workspaces)[1].containers.map(c => c.name), ['Claude', '写', '查']);
+
+  // Case 2: Remote inserts a new workspace in the middle between two existing workspaces.
+  const midStorage = structuredClone(later.storage);
+  const midAccount = structuredClone(later.account);
+  midAccount['w-middle-ws'] = { name: '中间工作区', containers: [claudeId], order: 0.5 };
+  const directMid = await memory(midStorage).migrate({}, entries(midAccount));
+  const mMid = memory(midStorage), sMid = mMid.store();
+  await sMid.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  const filledMid = await sMid.backfill(ctx, dev, { status: 'ready', records: entries(midAccount), account: midAccount.account.mark }, 'acct-mid');
+  assert.deepEqual(orderedNames(filledMid.kept), orderedNames(directMid));
+  assert.deepEqual(ws.active(filledMid.kept.shared.workspaces).map(w => w.name), ['写方案', '中间工作区', '回家']);
+
+  // Case 3: User reordered workspaces & containers in the new version -> user's order is preserved.
+  const mUser = memory(midStorage), sUser = mUser.store();
+  const firstUser = await sUser.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  const writeId = firstUser.shared.workspaces.find(w => w.name === '写方案').id;
+  const homeId = firstUser.shared.workspaces.find(w => w.name === '回家').id;
+  const lookBox = boxOf(firstUser, '写方案', '查').id, writeBox = boxOf(firstUser, '写方案', '写').id;
+  let editedSpaces = ws.move(firstUser.shared.workspaces, homeId, writeId);
+  editedSpaces = ws.moveContainer(editedSpaces, writeId, writeBox, lookBox);
+  await sUser.saveShared({ ...firstUser.shared, workspaces: editedSpaces });
+  const filledUser = await sUser.backfill(ctx, dev, { status: 'ready', records: entries(reorderedAccount), account: reorderedAccount.account.mark }, 'acct-user');
+  const activeUser = ws.active(filledUser.kept.shared.workspaces);
+  assert.equal(activeUser[0].name, '回家');
+  assert.equal(activeUser[1].name, '写方案');
+  // User put 写 before 查 -> stays before 查, newly added Claude appends after.
+  assert.deepEqual(activeUser[1].containers.map(c => c.name), ['写', '查', 'Claude']);
+});
+
+test('late 0.3.0 backfill never resurrects forgotten learned abbreviations across sync, retry, restart, or re-teaching', async () => {
+  const stored = await old('workspaces'), ctx = context(), dev = { id: 'mac5', name: 'Mac', system: 'mac', seen: 1 };
+  const m = memory(stored), s = m.store();
+  const first = await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+  assert.deepEqual(first.shared.learned.map(l => l.text).sort(), ['cl', 'me']);
+
+  // User forgets `me` while waiting for 0.3.0 account.
+  await s.saveShared({ ...first.shared, learned: first.shared.learned.filter(l => l.text !== 'me') });
+
+  // Account becomes ready with empty records -> `me` must NOT come back.
+  const done = await s.backfill(ctx, dev, { status: 'ready', records: [] }, 'acct-empty');
+  assert.deepEqual(done.kept.shared.learned.map(l => l.text), ['cl']);
+  assert.equal(done.changed, 0);
+
+  // Manual retry / second account backfill / restart -> `me` still never returns.
+  const retry = await s.backfill(ctx, dev, { status: 'ready', records: [] }, 'acct-empty-2');
+  assert.deepEqual(retry.kept.shared.learned.map(l => l.text), ['cl']);
+  const reloaded = await m.store().load();
+  assert.deepEqual(reloaded.shared.learned.map(l => l.text), ['cl']);
+
+  // User later re-teaches `me` for a different app -> preserved cleanly across another backfill.
+  await s.saveShared({ ...reloaded.shared, learned: [...reloaded.shared.learned, { text: 'me', app: 'chrome', at: 999 }] });
+  const afterReteach = await s.backfill(ctx, dev, { status: 'ready', records: [] }, 'acct-empty-3');
+  assert.deepEqual(afterReteach.kept.shared.learned.find(l => l.text === 'me')?.app, 'chrome');
+});
+
+test('late 0.3.0 backfill protects containers & workspaces edited only via attachments, layouts, or order from remote deletion', async () => {
+  const { storage } = await old('device-a'), later = await old('device-b-later'), ctx = context(), dev = { id: 'mac6', name: 'Mac', system: 'mac', seen: 1 };
+  const lookId = '88a94db9-5f90-4172-a3d5-02343ba98899', writeW = 'w-acbfd592-6cf6-49dc-ad8f-48e808216b15';
+  const deletedLook = structuredClone(later.account);
+  delete deletedLook[`c-${lookId}`];
+  const deletedSpace = structuredClone(later.account);
+  delete deletedSpace[writeW];
+
+  // 1. Attachment-only edit on 查 -> container & wm.files stay protected when remote deletes 查 or whole 写方案.
+  for (const [label, remote] of [['delete-box', deletedLook], ['delete-space', deletedSpace]]) {
+    const m = memory(storage), s = m.store();
+    const first = await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+    const box = boxOf(first, '写方案', '查');
+    const attached = [{ id: 'f-review', kind: 'folder', name: 'review-test' }];
+    await s.saveFiles({ ...first.files, [box.id]: attached });
+    const res = await s.backfill(ctx, dev, { status: 'ready', records: entries(remote), account: remote.account.mark }, `acct-f-${label}`);
+    assert.ok(boxOf(res.kept, '写方案', '查'), `${label}: attachment-edited 查 must remain`);
+    assert.deepEqual(res.kept.files[box.id], attached, `${label}: wm.files entry must remain attached`);
+  }
+
+  // 2. Layout-only edit on 查 -> container & saved layout stay protected when remote deletes 查 or whole 写方案.
+  for (const [label, remote] of [['delete-box', deletedLook], ['delete-space', deletedSpace]]) {
+    const m = memory(storage), s = m.store();
+    const first = await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+    const space = first.shared.workspaces.find(w => w.name === '写方案'), box = boxOf(first, '写方案', '查');
+    const left25 = { display: displays.keysOf([LAP])[0].key, area: [0, 0, 0.25, 1] };
+    const nextDisplays = displays.put(first.displays, [LAP], space.id, { [box.id]: left25 }, 500, () => 'Lap');
+    await s.saveDevice(dev, nextDisplays);
+    const res = await s.backfill(ctx, dev, { status: 'ready', records: entries(remote), account: remote.account.mark }, `acct-l-${label}`);
+    assert.ok(boxOf(res.kept, '写方案', '查'), `${label}: layout-edited 查 must remain`);
+    const reg = displays.regionsFor(res.kept.displays, [LAP], res.kept.shared.workspaces.find(w => w.id === space.id)).regions[box.id];
+    assert.deepEqual(reg?.area, [0, 0, 0.25, 1], `${label}: saved left-25% layout must remain`);
+  }
+
+  // 3. Order-only edit on 查 (moving 写 before 查) -> protected when remote deletes 查.
+  {
+    const m = memory(storage), s = m.store();
+    const first = await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+    const space = first.shared.workspaces.find(w => w.name === '写方案');
+    const reordered = ws.moveContainer(first.shared.workspaces, space.id, boxOf(first, '写方案', '写').id, boxOf(first, '写方案', '查').id);
+    await s.saveShared({ ...first.shared, workspaces: reordered });
+    const res = await s.backfill(ctx, dev, { status: 'ready', records: entries(deletedLook), account: deletedLook.account.mark }, 'acct-o');
+    assert.ok(boxOf(res.kept, '写方案', '查'), 'order-edited 查 must remain');
+  }
+
+  // 4. Unedited 查 is still cleanly deleted (along with untouched files/layouts).
+  {
+    const m = memory(storage), s = m.store();
+    await s.migrate(ctx, dev, async () => ({ status: 'waiting' }));
+    const res = await s.backfill(ctx, dev, { status: 'ready', records: entries(deletedLook), account: deletedLook.account.mark }, 'acct-clean');
+    assert.equal(boxOf(res.kept, '写方案', '查'), undefined, 'unedited 查 is deleted cleanly');
+  }
 });

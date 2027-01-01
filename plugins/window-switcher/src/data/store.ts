@@ -136,14 +136,95 @@ export function store(disk: Disk) {
       if (!legacy.isThere(merged)) return { kept: await saveAccount(doneAccount), added: 0, changed: 0, nowChanged: false, status: 'done' };
       const old = legacy.parse(merged), made = convert(old, context), lost = missing(old, made);
       if (lost.length) throw Error(`lost: ${lost.join(', ')}`);
-      // When reconciling the first unread 0.3.0 account against untouched local 0.3.0 keys, `base` is the exact
-      // output of the initial local-only migration so we can 3-way merge renames, edits and deletions cleanly.
-      const reconcileBase = prev.status !== 'done' && legacy.isThere(stored) ? convert(legacy.parse(stored), context) : undefined;
+      // When reconciling the first unread 0.3.0 account against untouched local 0.3.0 keys, `reconcileBase` is the exact
+      // output of the initial local-only migration so we can 3-way merge renames, edits, ordering and deletions cleanly.
+      const localMigration = legacy.isThere(stored) ? convert(legacy.parse(stored), context) : undefined;
+      const reconcileBase = prev.status !== 'done' ? localMigration : undefined;
+      const boxLayouts = (all: Displays, wId: string, cId: string) =>
+        all.configurations
+          .flatMap(c => {
+            const layout = c.layouts[wId];
+            if (!layout || !(cId in layout)) return [];
+            const raw = layout[cId];
+            const norm = raw === null ? null : [all.screens[c.id]?.[raw[0]] ?? '', raw[1], raw[2], raw[3], raw[4]];
+            return [[c.id, norm] as const];
+          })
+          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      const spaceLayouts = (all: Displays, wId: string) =>
+        all.configurations
+          .flatMap(c => {
+            const layout = c.layouts[wId];
+            if (!layout || !Object.keys(layout).length) return [];
+            const entries = Object.entries(layout)
+              .map(([cid, raw]) => [cid, raw === null ? null : [all.screens[c.id]?.[raw[0]] ?? '', raw[1], raw[2], raw[3], raw[4]]] as const)
+              .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+            return [[c.id, entries] as const];
+          })
+          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      const orderFlipped = <T extends { id: string; order: number }>(cur: readonly T[], base: readonly T[], id: string): boolean => {
+        const cList = parse.byOrder([...cur]), bList = parse.byOrder([...base]);
+        const cAt = new Map(cList.map((x, i) => [x.id, i])), bAt = new Map(bList.map((x, i) => [x.id, i]));
+        const ci = cAt.get(id), bi = bAt.get(id);
+        if (ci === undefined || bi === undefined) return false;
+        for (const [other, obi] of bAt) {
+          if (other === id) continue;
+          const oci = cAt.get(other);
+          if (oci !== undefined && (ci < oci) !== (bi < obi)) return true;
+        }
+        return false;
+      };
+      const userReordered = <T extends { id: string; order: number }>(cur: readonly T[], base: readonly T[]): boolean => {
+        if (!base.length) return false;
+        const cList = parse.byOrder([...cur]), bList = parse.byOrder([...base]);
+        const bMap = new Map(bList.map(x => [x.id, x]));
+        const sharedInBase = bList.filter(x => cList.some(c => c.id === x.id)).map(x => x.id);
+        const sharedInCur = cList.filter(x => bMap.has(x.id)).map(x => x.id);
+        if (!same(sharedInCur, sharedInBase)) return true;
+        if (cList.some(c => { const b = bMap.get(c.id); return !!b && c.order !== b.order; })) return true;
+        const surviving = bList.filter(x => cList.some(c => c.id === x.id));
+        const maxBase = surviving.length ? Math.max(...surviving.map(x => x.order)) : -Infinity;
+        return cList.some(c => !bMap.has(c.id) && c.order <= maxBase);
+      };
+      const mergeOrdered = <T extends { id: string; order: number }>(
+        items: readonly T[],
+        targetMap: ReadonlyMap<string, { order: number }>,
+        baseList: readonly { id: string; order: number }[],
+      ): T[] => {
+        const ordered = parse.byOrder(items.filter(x => targetMap.has(x.id)));
+        const baseIndex = new Map(parse.byOrder([...baseList]).map((x, i) => [x.id, i]));
+        for (const x of parse.byOrder(items.filter(x => !targetMap.has(x.id) && baseIndex.has(x.id)))) {
+          const bi = baseIndex.get(x.id)!;
+          const at = ordered.findIndex(o => { const oi = baseIndex.get(o.id); return oi !== undefined && oi > bi; });
+          if (at >= 0) ordered.splice(at, 0, x);
+          else ordered.push(x);
+        }
+        ordered.push(...parse.byOrder(items.filter(x => !targetMap.has(x.id) && !baseIndex.has(x.id))));
+        return ordered.every(x => targetMap.has(x.id)) ? ordered : ordered.map((x, i) => ({ ...x, order: i + 1 }));
+      };
       const sameBoxCore = (a: Shared['workspaces'][number]['containers'][number], b: Shared['workspaces'][number]['containers'][number]) =>
         a.name === b.name && a.icon === b.icon && a.priority === b.priority && a.capacity === b.capacity && a.overflow === b.overflow && same(a.rules, b.rules) && same(a.windows, b.windows) && same(a.urls, b.urls);
-      const sameSpaceCore = (a: Shared['workspaces'][number], b: Shared['workspaces'][number]) =>
-        a.name === b.name && a.icon === b.icon && same(a.hotkey, b.hotkey) && a.openMissing === b.openMissing && a.trashed === b.trashed
-        && a.containers.length === b.containers.length && a.containers.every((c, i) => c.id === b.containers[i].id && sameBoxCore(c, b.containers[i]));
+      const baseDisplays = reconcileBase?.displays ?? displays.NONE;
+      const boxEdited = (wId: string, cC: Shared['workspaces'][number]['containers'][number], bC: Shared['workspaces'][number]['containers'][number], flipped: boolean) =>
+        !sameBoxCore(cC, bC)
+        || cC.order !== bC.order
+        || flipped
+        || !same(before.files[cC.id] ?? [], reconcileBase?.files[cC.id] ?? [])
+        || !same(boxLayouts(before.displays, wId, cC.id), boxLayouts(baseDisplays, wId, cC.id));
+      const baseActiveSpaces = ws.active(reconcileBase?.shared.workspaces ?? []);
+      const curActiveSpaces = ws.active(before.shared.workspaces);
+      const reorderedSpaces = !!reconcileBase && userReordered(curActiveSpaces, baseActiveSpaces);
+      const alignTargetSpaces = (!!reconcileBase && !reorderedSpaces) || before.shared.workspaces.length === 0;
+      const spaceEdited = (cW: Shared['workspaces'][number], bW: Shared['workspaces'][number]) =>
+        cW.name !== bW.name
+        || cW.icon !== bW.icon
+        || cW.order !== bW.order
+        || orderFlipped(curActiveSpaces, baseActiveSpaces, cW.id)
+        || !same(cW.hotkey, bW.hotkey)
+        || cW.openMissing !== bW.openMissing
+        || cW.trashed !== bW.trashed
+        || cW.containers.length !== bW.containers.length
+        || cW.containers.some((c, i) => c.id !== bW.containers[i].id || boxEdited(cW.id, c, bW.containers[i], orderFlipped(cW.containers, bW.containers, c.id)))
+        || !same(spaceLayouts(before.displays, cW.id), spaceLayouts(baseDisplays, cW.id));
 
       const already = new Set(before.state.imported.ids), addedBoxes = new Set<string>(), removedBoxes = new Set<string>(), addedSpaces = new Set<string>(), removedSpaces = new Set<string>();
       const baseSpaces = new Map((reconcileBase?.shared.workspaces ?? []).map(w => [w.id, w]));
@@ -154,8 +235,8 @@ export function store(disk: Disk) {
       for (const cW of before.shared.workspaces) {
         const bW = baseSpaces.get(cW.id), tW = targetSpaces.get(cW.id);
         if (bW && !tW) {
-          // Deleted in 0.3.0 account: remove only if untouched since initial migration.
-          if (sameSpaceCore(cW, bW)) { removedSpaces.add(cW.id); for (const c of cW.containers) removedBoxes.add(c.id); changed++; continue; }
+          // Deleted in 0.3.0 account: remove only if untouched since initial migration (including files, layouts & order).
+          if (!spaceEdited(cW, bW)) { removedSpaces.add(cW.id); for (const c of cW.containers) removedBoxes.add(c.id); changed++; continue; }
           workspaces.push(cW);
           continue;
         }
@@ -164,22 +245,23 @@ export function store(disk: Disk) {
           continue;
         }
         if (bW) {
-          // Present in base, current, and target: 3-way merge scalar fields and containers.
-          const pick = <K extends 'name' | 'icon' | 'order' | 'hotkey' | 'openMissing'>(k: K) => !same(tW[k], bW[k]) && same(cW[k], bW[k]) ? tW[k] : cW[k];
+          // Present in base, current, and target: 3-way merge scalar fields, containers, and ordering.
+          const pick = <K extends 'name' | 'icon' | 'hotkey' | 'openMissing'>(k: K) => !same(tW[k], bW[k]) && same(cW[k], bW[k]) ? tW[k] : cW[k];
           const bBoxes = new Map(bW.containers.map(c => [c.id, c])), tBoxes = new Map(tW.containers.map(c => [c.id, c]));
+          const reorderedBoxes = userReordered(cW.containers, bW.containers);
           let containers: Shared['workspaces'][number]['containers'] = [];
           for (const cC of cW.containers) {
             const bC = bBoxes.get(cC.id), tC = tBoxes.get(cC.id);
             if (bC && !tC) {
-              if (sameBoxCore(cC, bC)) { removedBoxes.add(cC.id); changed++; continue; }
+              if (!boxEdited(cW.id, cC, bC, orderFlipped(cW.containers, bW.containers, cC.id))) { removedBoxes.add(cC.id); changed++; continue; }
               containers.push(cC);
               continue;
             }
             if (bC && tC) {
-              const pickBox = <K extends 'name' | 'icon' | 'order' | 'priority' | 'capacity' | 'overflow' | 'rules' | 'urls'>(k: K) => !same(tC[k], bC[k]) && same(cC[k], bC[k]) ? tC[k] : cC[k];
+              const pickBox = <K extends 'name' | 'icon' | 'priority' | 'capacity' | 'overflow' | 'rules' | 'urls'>(k: K) => !same(tC[k], bC[k]) && same(cC[k], bC[k]) ? tC[k] : cC[k];
               const mergedBox = {
                 ...cC,
-                name: pickBox('name'), icon: pickBox('icon'), order: pickBox('order'), priority: pickBox('priority'),
+                name: pickBox('name'), icon: pickBox('icon'), order: reorderedBoxes ? cC.order : tC.order, priority: pickBox('priority'),
                 capacity: pickBox('capacity'), overflow: pickBox('overflow'), rules: pickBox('rules'), urls: pickBox('urls'),
               };
               if (!same(mergedBox, cC)) changed++;
@@ -188,21 +270,18 @@ export function store(disk: Disk) {
             }
             containers.push(cC);
           }
-          // Append containers newly introduced by 0.3.0 cloud (never previously imported).
+          // Add containers newly introduced by 0.3.0 cloud (never previously imported).
           const freshBoxes = tW.containers.filter(c => !already.has(`c-${c.id}`) && !containers.some(e => e.id === c.id));
           const room = Math.max(0, parse.LIMITS.containers - containers.length), take = freshBoxes.slice(0, room);
           if (take.length) {
             let order = containers.length ? Math.max(...containers.map(c => c.order)) : 0;
             for (const c of take) {
               addedBoxes.add(c.id); added++; changed++;
-              containers.push({ ...c, order: bBoxes.size === 0 ? c.order : ++order });
+              containers.push({ ...c, order: !reorderedBoxes || bBoxes.size === 0 ? c.order : ++order });
             }
           }
-          // Keep target container ordering when containers match target's order values cleanly.
-          if (containers.length > 1 && containers.every(c => tBoxes.has(c.id) && (!bBoxes.has(c.id) || same(c.order, tBoxes.get(c.id)!.order)))) {
-            containers = [...containers].sort((a, b) => a.order - b.order);
-          }
-          const nextW = { ...cW, name: pick('name'), icon: pick('icon'), order: pick('order'), hotkey: pick('hotkey'), openMissing: pick('openMissing'), containers };
+          containers = !reorderedBoxes ? mergeOrdered(containers, tBoxes, bW.containers) : parse.byOrder(containers);
+          const nextW = { ...cW, name: pick('name'), icon: pick('icon'), order: reorderedSpaces ? cW.order : tW.order, hotkey: pick('hotkey'), openMissing: pick('openMissing'), containers };
           if (!same(nextW, cW)) changed++;
           workspaces.push(nextW);
         } else {
@@ -212,7 +291,7 @@ export function store(disk: Disk) {
           if (!take.length) { workspaces.push(cW); continue; }
           let order = cW.containers.length ? Math.max(...cW.containers.map(c => c.order)) : 0;
           const appended = take.map(c => { addedBoxes.add(c.id); added++; changed++; return { ...c, order: ++order }; });
-          workspaces.push({ ...cW, containers: [...cW.containers, ...appended] });
+          workspaces.push({ ...cW, containers: parse.byOrder([...cW.containers, ...appended]) });
         }
       }
 
@@ -223,11 +302,18 @@ export function store(disk: Disk) {
         if (ws.active(workspaces).length >= parse.LIMITS.workspaces) break;
         const taken = new Set(ws.active(workspaces).map(o => fold(o.name)));
         const name = tW.id === REST && taken.has(fold(tW.name)) ? ws.freeName([...taken], context.name) : tW.name;
-        workspaces.push({ ...tW, name, order: maxOrder() + 1 });
+        workspaces.push({ ...tW, name, order: alignTargetSpaces ? tW.order : maxOrder() + 1 });
         addedSpaces.add(tW.id); for (const c of tW.containers) addedBoxes.add(c.id); added++; changed++;
       }
+      const activeSpaces = workspaces.filter(w => w.trashed === undefined);
+      const trashedSpaces = workspaces.filter(w => w.trashed !== undefined);
+      workspaces = [
+        ...(alignTargetSpaces ? mergeOrdered(activeSpaces, targetSpaces, baseActiveSpaces) : parse.byOrder(activeSpaces)),
+        ...trashedSpaces,
+      ];
+      if (!same(workspaces, before.shared.workspaces) && changed === 0) changed++;
 
-      // 3. Reconcile apps and learned abbreviations.
+      // 3. Reconcile apps and learned abbreviations (0.3.0 `choices` are local-only: never resurrect forgotten ones).
       const baseApps = new Map((reconcileBase?.shared.apps ?? []).map(a => [a.id, a])), targetApps = new Map(made.shared.apps.map(a => [a.id, a]));
       const apps: Shared['apps'] = [];
       for (const cA of before.shared.apps) {
@@ -252,13 +338,33 @@ export function store(disk: Disk) {
       }
       for (const a of made.shared.apps) if (!already.has(`a-${a.id}`) && !apps.some(e => e.id === a.id) && apps.length < parse.LIMITS.apps) { apps.push(a); added++; changed++; }
 
-      const learned = [...before.shared.learned];
-      for (const l of made.shared.learned) if (!learned.some(e => e.text === l.text) && learned.length < parse.LIMITS.learned) { learned.push(l); changed++; }
+      const localLearnedTexts = new Set((localMigration?.shared.learned ?? []).map(l => l.text));
+      const baseLearned = new Map((reconcileBase?.shared.learned ?? []).map(l => [l.text, l]));
+      const targetLearned = new Map(made.shared.learned.map(l => [l.text, l]));
+      const learned = before.shared.learned.map(cL => {
+        const bL = baseLearned.get(cL.text), tL = targetLearned.get(cL.text);
+        if (bL && tL && !cL.window && cL.app === bL.app && tL.app !== bL.app) { changed++; return { ...cL, app: tL.app }; }
+        return cL;
+      });
+      for (const l of made.shared.learned) {
+        if (!localLearnedTexts.has(l.text) && !learned.some(e => e.text === l.text) && learned.length < parse.LIMITS.learned) { learned.push(l); changed++; }
+      }
       const nextShared: Shared = { ...before.shared, workspaces, apps, learned };
       const nextFiles: Files = { ...before.files };
       for (const cid of removedBoxes) if (reconcileBase && same(nextFiles[cid], reconcileBase.files[cid])) delete nextFiles[cid];
       for (const cid of addedBoxes) if (made.files[cid] && !(cid in nextFiles)) nextFiles[cid] = made.files[cid];
-      const nextBindings = [...before.bindings, ...made.bindings.filter(b => !before.bindings.some(e => e.id === b.id))];
+      const localBindingIds = new Set((localMigration?.bindings ?? []).map(b => b.id));
+      const madeBindings = new Map(made.bindings.map(b => [b.id, b]));
+      const nextBindings = [
+        ...before.bindings.map(b => {
+          if (!addedSpaces.size) return b;
+          const m = madeBindings.get(b.id);
+          if (!m) return b;
+          const extraPlaces = Object.entries(m.places).filter(([wid]) => addedSpaces.has(wid) && !(wid in b.places));
+          return extraPlaces.length ? { ...b, places: { ...b.places, ...Object.fromEntries(extraPlaces) } } : b;
+        }),
+        ...made.bindings.filter(b => !localBindingIds.has(b.id) && !before.bindings.some(e => e.id === b.id)),
+      ];
 
       // Merge display layouts for newly added workspaces/containers and remove layouts of deleted ones.
       let nextDisplays = before.displays;

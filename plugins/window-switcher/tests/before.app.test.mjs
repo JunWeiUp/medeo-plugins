@@ -100,3 +100,130 @@ test('late 0.3.0 cloud rename and deletion do not upload stale local names while
     });
   }
 });
+
+test('late 0.3.0 backfill rebinds default workspace hotkeys and container order on both mac and windows', async () => {
+  const a = await old('device-a'), b = await old('device-b-later');
+  const writeW = 'w-acbfd592-6cf6-49dc-ad8f-48e808216b15', homeW = 'w-88d4d62b-5432-471e-88e1-328c18c1e392';
+  const lookId = '88a94db9-5f90-4172-a3d5-02343ba98899', claudeId = 'e028fd8d-be1f-483c-b044-647835b8f1fe';
+  const legacyRecords = structuredClone(b.account);
+  legacyRecords[homeW].order = 0;
+  legacyRecords[writeW].order = 1;
+  legacyRecords[writeW].containers = [claudeId, lookId, 'b74f18d4-05ef-41d8-b11a-e8ad2be4bbad'];
+  legacyRecords[`c-${claudeId}`].slot = 1;
+  legacyRecords[`c-${lookId}`].slot = 3;
+
+  for (const [system, key1, key2] of [['mac', 'Control+Alt+1', 'Control+Alt+2'], ['windows', 'Command+Control+1', 'Command+Control+2']]) {
+    await plugin({
+      system,
+      storage: { ...structuredClone(a.storage), 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+      account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+    }, async t => {
+      for (const [k, v] of Object.entries(legacyRecords)) t.medeo.account.records.set(k, v);
+      t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+      t.medeo.signal('sync');
+      const col = () => t.medeo.account.collections?.workspaces ?? new Map();
+      await until(() => t.kept('wm.state')?.imported?.account?.status === 'done' && col().size > 0, `${system}: backfilled and synced`);
+      const index = t.kept('wm.index').workspaces;
+      const spaces = index.map(id => t.kept(`wm.workspace.${id}`));
+      assert.deepEqual(spaces.map(w => w.name), ['回家', '写方案']);
+      assert.deepEqual(spaces[1].containers.map(c => c.name), ['Claude', '写', '查']);
+      await until(() => {
+        const c1 = t.medeo.watch?.chords.find(c => c.keys === key1);
+        const c2 = t.medeo.watch?.chords.find(c => c.keys === key2);
+        return c1?.id === `space-${spaces[0].id}` && c2?.id === `space-${spaces[1].id}`;
+      }, `${system}: default hotkeys target 回家 (#1) and 写方案 (#2)`);
+      // Uploaded `w-*` records must match the exact target order.
+      assert.equal(col().get(`w-${spaces[0].id}`)?.order, 1);
+      assert.equal(col().get(`w-${spaces[1].id}`)?.order, 2);
+    });
+  }
+});
+
+test('forgetting a migrated learned abbreviation while 0.3.0 account is waiting does not resurrect or upload it on mac and windows', async () => {
+  for (const system of ['mac', 'windows']) {
+    const stored = await old('workspaces');
+    const medeo = await plugin({
+      system,
+      storage: { ...stored, 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+      account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+    }, async t => {
+      void t.command('settings');
+      await until(() => t.view()?.learned?.some(l => l.text === 'me'), `${system}: settings loaded with me`);
+      t.fromHome({ type: 'forget', text: 'me' });
+      await until(() => !t.view().learned.some(l => l.text === 'me') && t.kept('wm.learned').length === 1, `${system}: me forgotten`);
+      // Old account finishes with empty records and signals sync.
+      t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+      t.medeo.signal('sync');
+      const col = () => t.medeo.account.collections?.workspaces ?? new Map();
+      await until(() => t.kept('wm.state')?.imported?.account?.status === 'done' && col().size > 0, `${system}: synced after empty backfill`);
+      assert.deepEqual(t.kept('wm.learned').map(l => l.text), ['cl'], `${system}: me must not be resurrected on disk`);
+      assert.deepEqual(t.view().learned.map(l => l.text), ['cl'], `${system}: me must not be resurrected in settings`);
+      const uploadedFields = [...col().entries()].filter(([k]) => k.startsWith('k-')).flatMap(([, f]) => Object.keys(f));
+      assert.ok(!uploadedFields.includes('t_6d65'), `${system}: forgotten me (t_6d65) must not upload to new account`);
+    });
+    // Restarting with the persisted storage must still keep `me` forgotten.
+    await plugin({
+      system,
+      storage: medeo.storage,
+      account: { records: new Map(), legacyState: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 } },
+    }, async t => {
+      await sleep(100);
+      assert.deepEqual(t.kept('wm.learned').map(l => l.text), ['cl'], `${system}: me stays forgotten after restart`);
+    });
+  }
+});
+
+test('attaching a file or saving a layout on a container while 0.3.0 account is waiting protects it from remote deletion on mac and windows', async () => {
+  const a = await old('device-a'), b = await old('device-b-later');
+  const lookId = '88a94db9-5f90-4172-a3d5-02343ba98899';
+  const deletedLook = structuredClone(b.account);
+  delete deletedLook[`c-${lookId}`];
+
+  for (const system of ['mac', 'windows']) {
+    // 1. Attachment-only edit via editor `attach` action.
+    await plugin({
+      system,
+      storage: { ...structuredClone(a.storage), 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+      account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+    }, async t => {
+      void t.command('settings');
+      await until(() => t.view()?.spaces?.at?.boxes?.some(box => box.name === '查'), `${system}: editor loaded`);
+      const spaceId = t.view().spaces.at.id, boxId = t.view().spaces.at.boxes.find(box => box.name === '查').id;
+      t.fromHome({ type: 'edit', id: spaceId, box: boxId, change: { what: 'attach', target: { id: 'f-review', kind: 'folder', name: 'review-test' } } });
+      await until(() => t.kept('wm.files')?.[boxId]?.some(f => f.name === 'review-test'), `${system}: attachment saved`);
+      for (const [k, v] of Object.entries(deletedLook)) t.medeo.account.records.set(k, v);
+      t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+      t.medeo.signal('sync');
+      await until(() => t.kept('wm.state')?.imported?.account?.status === 'done', `${system}: backfilled`);
+      const savedSpace = t.kept(`wm.workspace.${spaceId}`);
+      assert.ok(savedSpace.containers.some(c => c.id === boxId && c.name === '查'), `${system}: attachment-edited 查 stays`);
+      assert.equal(t.kept('wm.files')[boxId]?.[0]?.name, 'review-test', `${system}: attachment stays linked`);
+    });
+
+    // 2. Layout-only edit via layout sheet `layout` confirmation.
+    await plugin({
+      system,
+      storage: { ...structuredClone(a.storage), 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+      account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+    }, async t => {
+      const spaceId = t.kept('wm.index').workspaces[0], boxId = t.kept(`wm.workspace.${spaceId}`).containers.find(c => c.name === '查').id;
+      await t.slide();
+      t.fromSide({ type: 'workspace', id: spaceId });
+      await until(() => t.sheet()?.kind === 'layout' || t.kept('wm.now')?.workspace === spaceId, `${system}: workspace activated or layout sheet open`);
+      if (t.sheet()?.kind !== 'layout') {
+        t.fromSide({ type: 'layout' });
+        await until(() => t.sheet()?.kind === 'layout', `${system}: layout sheet open`);
+      }
+      const displayKey = t.sheet().shapes[0].key;
+      t.fromSheet({ type: 'layout', regions: { ...t.sheet().suggested, [boxId]: { display: displayKey, area: [0, 0, 0.25, 1] } } });
+      await until(() => t.kept('wm.device')?.configurations?.some(c => c.layouts?.[spaceId]?.[boxId]?.[3] === 25), `${system}: left-25% layout saved`);
+      for (const [k, v] of Object.entries(deletedLook)) t.medeo.account.records.set(k, v);
+      t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+      t.medeo.signal('sync');
+      await until(() => t.kept('wm.state')?.imported?.account?.status === 'done', `${system}: backfilled after layout edit`);
+      const savedSpace = t.kept(`wm.workspace.${spaceId}`);
+      assert.ok(savedSpace.containers.some(c => c.id === boxId && c.name === '查'), `${system}: layout-edited 查 stays`);
+      assert.ok(t.kept('wm.device').configurations.some(c => c.layouts?.[spaceId]?.[boxId]?.[3] === 25), `${system}: layout stays saved`);
+    });
+  }
+});
