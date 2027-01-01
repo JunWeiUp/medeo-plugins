@@ -177,14 +177,18 @@ export function spaces(ports: Ports) {
     // What tells it from others is found out now: its app may quit next.
     ports.look(0);
     windows.place(w, space.id, { container, by: 'hand', at: ports.now() });
+    windows.settle([w]);
     ports.fresh(container === null ? undefined : row.id);
     await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, b.qualifier ? container : null), true);
-    const list = (await ports.read()).windows, keep = ports.keep(), next = kept.now.definition ?? space;
-    const done = box && keep.on() ? await keep.bring(box.id, [w.id], list, next).catch(ports.failed('bring')) : undefined;
-    if (done) ports.changed();
+    const list = (await ports.read()).windows, keep = ports.keep();
+    // Assigning a window to a group only records its membership (R12: do not move it across screens);
+    // if it was hidden by Medeo, bring it back in place without changing its frame.
+    const parked = !!box && keep.on() && !row.stash && !!list.find(o => o.id === w.id)?.parked;
+    const shown = parked ? await keep.back([w.id], list).catch(error => { ports.failed('bring')(error); return [] as string[]; }) : [];
+    if (shown.length) ports.changed();
     ports.say({
       text: !box ? tr('assigned.none', { window: nameOf(row) }) : what ? tr('assigned.that', { what, app: row.name, name: box.name }) : tr('assigned.toast', { window: nameOf(row), name: box.name }),
-      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner), true); if (done?.moved) await undo(); if (row.stash) { await setAside(w, true); await ports.refresh(); } } }],
+      actions: [{ id: 'undo', label: tr('toast.undo'), run: async () => { ports.fresh(undefined); windows.place(w, space.id, was); await edit(space.id, all => ws.putWindow(all, space.id, { id: b.id, app: b.app }, owner), true); if (shown.length) { await keep.away(shown, (await ports.read()).windows, ports.hiding() === 'minimize' ? 'minimize' : 'auto').catch(ports.failed('undo')); ports.changed(); } if (row.stash) { await setAside(w, true); await ports.refresh(); } } }],
     });
     ports.draw();
   }

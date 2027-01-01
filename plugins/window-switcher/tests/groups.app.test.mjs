@@ -17,8 +17,22 @@ test('out of its group: it belongs to none, and stays so though a rule says othe
   await shown(t); t.fromSide({ type: 'assign', id: 'cl', container: null }); await until(() => group(t, '未分配').includes('cl'), 'it to leave'); await until(() => t.toastText(), 'the line'); assert.equal(t.toastText(), '「Claude 方案评审」不再属于哪一组'); await sleep(500); assert.deepEqual(group(t, '问 AI').filter(id => id === 'cl'), []);
   t.press('undo'); await until(() => group(t, '问 AI').includes('cl'), 'it to come back');
 }));
-test('it goes to the place of its group, and back when that is undone', () => plugin(USE({ 'wm.here': { ...USE().storage['wm.here'], laid: ['w1'] } }), async t => {
-  await shown(t); const was = t.medeo.windows.find(w => w.id === 'zs').frame; t.fromSide({ type: 'assign', id: 'zs', container: 'write' }); await until(() => t.medeo.windows.find(w => w.id === 'zs').frame.width === 813, 'it to move'); await until(() => t.toastText(), 'the line'); t.press('undo'); await until(() => t.medeo.windows.find(w => w.id === 'zs').frame.x === was.x, 'it to go back'); assert.deepEqual(t.medeo.windows.find(w => w.id === 'zs').frame, was); await until(() => group(t, '未分配').includes('zs'), 'it to belong to none again');
+test('dragging a row into a group on another display remembers its group without moving the window across screens (R12, user feedback)', () => plugin({
+  screens: [SCREEN('1'), SCREEN('2', 1500)],
+  windows: DESK().map(w => w.id === 'zs' ? { ...w, display_id: '2', frame: { x: 1620, y: 120, width: 900, height: 640 } } : w),
+  storage: { ...USE().storage, 'wm.here': { ...USE().storage['wm.here'], laid: ['w1'] } },
+}, async t => {
+  await shown(t);
+  const was = structuredClone(t.medeo.windows.find(w => w.id === 'zs').frame);
+  t.fromSide({ type: 'assign', id: 'zs', container: 'write' });
+  await until(() => group(t, '写').includes('zs'), 'the row to move into 写');
+  await until(() => t.toastText(), 'the line');
+  await sleep(150);
+  assert.equal(t.medeo.count('window_management.set_frames'), 0, 'assigning via sidebar drag must not move or switch screens');
+  assert.deepEqual(t.medeo.windows.find(w => w.id === 'zs').frame, was);
+  t.press('undo');
+  await until(() => group(t, '未分配').includes('zs'), 'it to belong to none again');
+  assert.deepEqual(t.medeo.windows.find(w => w.id === 'zs').frame, was);
 }));
 test('a window itself is dragged onto a group of the sidebar: the group lights up, and the window belongs there (B20, plan 7.4)', () => plugin({ ...USE(), ...TWO, storage: saved({ sides: { u1: { group: 'use', range: 'all', pinned: true }, u2: { group: 'use', range: 'all', pinned: true } } }, undefined, 'w1') }, async t => {
   await shown(t, 2); assert.equal(t.medeo.edges.drops, undefined, 'nowhere to drop it yet'); t.fromSide({ type: 'zones', zones: [{ group: 'ai', top: 44, height: 90 }, { group: 'write', top: 134, height: 90 }, { group: 'rest', top: 224, height: 300 }] }, 2);
