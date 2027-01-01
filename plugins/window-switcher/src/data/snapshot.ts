@@ -51,9 +51,16 @@ function most(values: readonly (string | undefined)[]): string | undefined {
 /** `windows`: those to be saved, the one used last first. The groups come from left to right. */
 export function snapshot<W extends Known>(windows: readonly W[], { screens, book, locale }: Sight): Draft<W>[] {
   const all = displays.keysOf(screens), on = (w: W) => displays.regionOf(w.frame, screens)?.display, used = all.filter(k => windows.some(w => on(w) === k.key));
-  let groups = used.flatMap(({ key, screen: { frame: f } }) => columns(windows.filter(w => on(w) === key), f.height > f.width).map(windows => ({ key, windows })));
+  // Side-by-side columns count first on every display (portrait monitors included); only when all windows share one horizontal span do
+  // stacked rows split vertically.
+  let groups: { key: string; axis: 'x' | 'y'; windows: W[] }[] = used.flatMap(({ key }): { key: string; axis: 'x' | 'y'; windows: W[] }[] => {
+    const mine = windows.filter(w => on(w) === key), byX = columns(mine, false);
+    if (byX.length > 1) return byX.map(windows => ({ key, axis: 'x', windows }));
+    const byY = columns(mine, true);
+    return byY.length > 1 ? byY.map(windows => ({ key, axis: 'y', windows })) : byX.map(windows => ({ key, axis: 'x', windows }));
+  });
   const kindOf = (w: W) => book.category(book.ofWindow(w)) ?? `app:${book.ofWindow(w)}`;
-  if (groups.length === 1 && new Set(windows.map(kindOf)).size > 1) groups = [...new Set(groups[0].windows.map(kindOf))].map(kind => ({ key: groups[0].key, windows: groups[0].windows.filter(w => kindOf(w) === kind) }));
+  if (groups.length === 1 && new Set(windows.map(kindOf)).size > 1) groups = [...new Set(groups[0].windows.map(kindOf))].map(kind => ({ key: groups[0].key, axis: groups[0].axis, windows: groups[0].windows.filter(w => kindOf(w) === kind) }));
   // What is too much goes along with the last one.
   while (groups.length > LIMITS.containers) { const last = groups.pop()!; groups.at(-1)!.windows.push(...last.windows); }
   for (const g of groups) g.windows.sort((a, b) => windows.indexOf(a) - windows.indexOf(b));
@@ -83,8 +90,10 @@ export function snapshot<W extends Known>(windows: readonly W[], { screens, book
     const side = sideOf(region.area), index = neighbours.indexOf(g), display = place(g.key);
     return {
       windows: g.windows, name: name(g.windows), rules: rules.slice(0, LIMITS.rules), own, region, parts, ...(display ? { display } : {}),
-      // Next to each other they are the left one, the right one, and those between them, however wide each is.
-      side: neighbours.length > 1 && !['all', 'top', 'bottom'].includes(side) ? index === 0 ? 'left' : index === neighbours.length - 1 ? 'right' : 'middle' : side,
+      // Next to each other they are left/middle/right; stacked vertically they are top/middle/bottom.
+      side: g.axis === 'y'
+        ? (neighbours.length > 1 && !['all', 'left', 'right'].includes(side) ? index === 0 ? 'top' : index === neighbours.length - 1 ? 'bottom' : 'middle' : side)
+        : (neighbours.length > 1 && !['all', 'top', 'bottom'].includes(side) ? index === 0 ? 'left' : index === neighbours.length - 1 ? 'right' : 'middle' : side),
       priority: book.categories.find(c => c.id === most(g.windows.map(w => book.category(book.ofWindow(w)))))?.priority ?? 'side',
     };
   });

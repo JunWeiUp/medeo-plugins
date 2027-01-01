@@ -44,6 +44,22 @@ test('no more groups than a workspace has room for, and no window gets lost', ()
   const screens = Array.from({ length: 14 }, (_, i) => SCREEN(String(i), i * 1500)), drafts = shot(screens.map((_, i) => W(`w${i}`, 'VS Code', i * 1500, 1500)), screens);
   assert.deepEqual([drafts.length, drafts.flatMap(d => d.windows).length], [12, 14]);
 });
+test('three side-by-side columns stay three columns on portrait displays too, while stacked full-width rows split vertically', () => {
+  const arranged = (width, height) => [
+    W('vs1', 'VS Code', Math.round(width * 0.30), Math.round(width * 0.40), 40, height - 40, { focused: true }),
+    W('gpt', 'ChatGPT', 0, Math.round(width * 0.30), 40, Math.round((height - 40) * 0.49)),
+    W('cl', 'Claude', 0, Math.round(width * 0.30), 40 + Math.round((height - 40) * 0.50), Math.round((height - 40) * 0.50)),
+    W('ob', 'Obsidian', Math.round(width * 0.31), Math.round(width * 0.38), 50, height - 80),
+    W('ch1', 'Google Chrome', Math.round(width * 0.70), Math.round(width * 0.30), 40, height - 40),
+    W('ch2', 'Google Chrome', Math.round(width * 0.70), Math.round(width * 0.30), 40, height - 40),
+  ];
+  for (const [w, h] of [[1440, 900], [1080, 1920], [1280, 2377]]) {
+    const drafts = shot(arranged(w, h), [SCREEN('1', 0, w, h)]);
+    assert.deepEqual(said(drafts), [['问 AI', 'left', 'gpt,cl'], ['写', 'middle', 'vs1,ob'], ['查', 'right', 'ch1,ch2']], `${w}x${h}`);
+  }
+  const stacked = [W('a', 'ChatGPT', 0, 1080, 40, 600), W('b', 'VS Code', 0, 1080, 660, 600, { focused: true }), W('c', 'Google Chrome', 0, 1080, 1280, 600)];
+  assert.deepEqual(said(shot(stacked, [SCREEN('1', 0, 1080, 1920)])), [['问 AI', 'top', 'a'], ['写', 'middle', 'b'], ['查', 'bottom', 'c']]);
+});
 test('hardly used is what came a short while ago and was in front for a moment only; what was there at the start is not', () => {
   let clock = 0; const use = usage(() => clock), windows = (...ids) => ids.map((id, i) => ({ id, focused: i === 0 }));
   use.look(windows('a', 'b')); clock = 5 * 60_000; use.look(windows('t', 'a', 'b')); clock += 20_000; use.look(windows('a', 't', 'b'));

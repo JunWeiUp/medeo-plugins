@@ -6,7 +6,7 @@ import { plugin, sleep, until } from './host.mjs';
 const step = t => t.home()?.step, closed = t => !t.medeo.opened.has('home'), chords = t => t.medeo.watch?.chords.map(c => c.keys) ?? [];
 /** Nothing of the user's windows was read, and nothing is watched. */
 const quiet = t => ['window_management.list', 'window_management.apps', 'window_management.keys'].every(m => !t.medeo.count(m)) && !(t.medeo.edges?.edges ?? []).length;
-const fresh = (more = {}) => ({ storage: {}, ...more });
+const fresh = (more = {}) => ({ storage: {}, keepsRunning: false, startReason: 'command', ...more });
 const intro = async t => { void t.command('settings'); await until(() => t.shows('home') && step(t) === 'intro', 'the introduction'); };
 
 test('it says what it does before anything is read; one click and one permission later the sidebar comes by itself (SM1, WF-1, R1, R15)', () => plugin(fresh({ trusted: false }), async t => {
@@ -27,4 +27,40 @@ test('without the permission it stays at that step, also after a restart, and go
     t.medeo.trusted = true; t.medeo.signal('permissions'); await until(() => t.shows('side-1') && t.side().first, 'the sidebar');
   });
 });
-test('installed by hand and started by itself it asks first', () => plugin(fresh({ able: { arrange: true, apps: true, keys: true } }), async t => { await until(() => t.shows('home') && step(t) === 'intro', 'the introduction'); assert.ok(quiet(t)); assert.equal(t.home().keeps, false); }));
+test('installed by hand and started by itself it asks first', () => plugin(fresh({ keepsRunning: true, startReason: 'startup', able: { arrange: true, apps: true, keys: true } }), async t => { await until(() => t.shows('home') && step(t) === 'intro', 'the introduction'); assert.ok(quiet(t)); assert.equal(t.home().keeps, false); }));
+
+test('explicitly turned off never wakes or takes over keys on background start, launcher search, slow start, or recover (mac & windows)', async () => {
+  for (const system of ['mac', 'windows']) {
+    for (const extra of [
+      { keepsRunning: false, startReason: 'launcher' },
+      { keepsRunning: false, startReason: 'command' },
+      { keepsRunning: true, startReason: 'recover' },
+      { keepsRunning: false, able: { arrange: true, apps: true, keys: true, act: true, input: true, launch: true, catalog: true, keepRunning: true, platformState: false } },
+    ]) {
+      await plugin({ system, storage: { 'wm.here': { on: false, takeover: true, told: ['intro'] } }, ...extra }, async t => {
+        await sleep(2300);
+        assert.equal(t.kept('wm.here').on, false, `${system} ${JSON.stringify(extra)}: on stayed false`);
+        assert.ok(quiet(t), `${system} ${JSON.stringify(extra)}: nothing read or watched`);
+      });
+    }
+  }
+  // Slow start on fresh builtin install never auto-opens or reads windows while waiting for a command.
+  await plugin(fresh(), async t => {
+    await sleep(2300);
+    assert.ok(quiet(t));
+    assert.ok(closed(t));
+    await intro(t);
+    assert.equal(step(t), 'intro');
+  });
+  // Disabled in Host while wm.here.on was true: stays off and opening settings offers turning it back on.
+  await plugin({ keepsRunning: false, startReason: 'command', storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first'] } } }, async t => {
+    await sleep(120);
+    assert.ok(quiet(t));
+    await intro(t);
+    assert.equal(step(t), 'intro');
+  });
+  // Explicit re-enable from Host (`start_reason: 'enable'`) turns it back on cleanly.
+  await plugin({ keepsRunning: true, startReason: 'enable', storage: { 'wm.here': { on: false, takeover: true, told: ['intro', 'first'] } } }, async t => {
+    await until(() => t.kept('wm.here').on === true && chords(t)[0] === 'Command+Tab', 're-enabled by Host');
+  });
+});

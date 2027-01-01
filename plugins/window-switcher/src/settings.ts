@@ -37,7 +37,7 @@ export interface Ports {
   icons(): ReadonlyMap<string, string>;
   /** A window by what lasts of it. */
   known(binding: string): boolean;
-  chip(): Chip | undefined; denied(): boolean; trackpad(): 'on' | 'off' | 'missing' | undefined; synced(): Synced | undefined;
+  chip(): Chip | undefined; denied(): boolean; trackpad(): 'on' | 'off' | 'missing' | undefined; synced(): Synced | undefined; migration(): SettingsView['migration'];
   say(said: Said): void; post(message: ToHome): void;
   change: (make: Parameters<Keeping['change']>[0]) => Promise<unknown>; set(more: Partial<Here>): Promise<unknown>;
 }
@@ -97,6 +97,7 @@ export function settings(ports: Ports) {
       } } : {}),
       ...(able.arrange ? { reposition: here.reposition } : {}), ...(able.apps ? { edge: { fullscreen: here.fullscreen, ...(system === 'mac' ? { trackpad: trackpad === 'missing' ? 'missing' as const : here.trackpad } : {}) } } : {}),
       ...(synced ? { sync: { on: synced.enabled, status: synced.status, at: synced.last_synced_at, refused: synced.refused.length } } : {}),
+      ...(ports.migration() ? { migration: ports.migration() } : {}),
       apps,
       ignored: [...shared.apps.filter(s => !s.show).map(s => ({ id: `app:${s.id}`, name: label(s.id), icon: icon.get(s.id) ?? '', count: count(s.id) })), ...shared.ignore.map(r => ({ id: r.id, name: r.app ? label(r.app) : '', icon: r.app ? icon.get(r.app) ?? '' : '', title: r.title, count: count(r.app, r.title) }))],
       learned: [...shared.learned].sort((a, b) => a.text < b.text ? -1 : 1).map(l => { const row = meant(rows, l.text, shared.learned, ports.known); return { text: l.text, name: label(l.app), icon: icon.get(l.app) ?? '', ...(row ? { title: row.title } : {}) }; }),

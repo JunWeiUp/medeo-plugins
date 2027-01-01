@@ -44,7 +44,7 @@ const RULES = {
   'storage.sync_put': a => only(a, 'items', 'collection') && collection(a) && list(a.items, 100, record), 'storage.sync_list': a => only(a, 'after', 'collection') && collection(a) && optional(a.after, k => text(k, 64)),
   'applications.list': a => only(a, 'refresh') && flags(a, 'refresh'), 'applications.state': none, 'applications.icons': a => only(a, 'ids') && list(a.ids, 24, i => text(i, 64), 0), 'applications.pick': a => only(a, 'kind') && (a.kind === 'file' || a.kind === 'folder'),
   'applications.launch': a => only(a, 'id', 'activate') && text(a.id, 80) && flags(a, 'activate'), 'applications.open': a => only(a, 'id', 'targets', 'activate') && text(a.id, 80) && list(a.targets, 8, t => typeof t === 'string', 0) && flags(a, 'activate'),
-  'applications.catalog': a => only(a, 'offset') && optional(a.offset, n => count(n, 0, 16 * 1024 * 1024)), 'platform.keep_running': a => only(a, 'on') && typeof a.on === 'boolean',
+  'applications.catalog': a => only(a, 'offset') && optional(a.offset, n => count(n, 0, 16 * 1024 * 1024)), 'platform.keep_running': a => only(a, 'on') && typeof a.on === 'boolean', 'platform.state': none,
   'system.info': none, 'system.running': a => only(a, 'rules') && list(a.rules, 16, r => only(r, 'name', 'path_contains') && (r.name ?? r.path_contains) !== undefined && [r.name, r.path_contains].every(t => optional(t, v => text(v, 64) && v.trim() !== ''))),
 };
 /** Undefined when Medeo would take it; else what it would say. */

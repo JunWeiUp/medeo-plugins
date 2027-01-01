@@ -43,3 +43,49 @@ test('a superseded workspace switch whose in-flight activate fails does not show
   await sleep(120);
   assert.notEqual(t.toastText(), '没有切换成功，请再试一次');
 }));
+
+test('when target windows fail to restore on mac or windows, old workspace windows stay visible and active workspace stays unchanged', async () => {
+  for (const system of ['mac', 'windows']) {
+    await plugin(with_({ system }, null), async t => {
+      await shown(t);
+      t.fromSide({ type: 'workspace', id: 'w1' });
+      await until(() => seen(t) === WRITE, 'w1 visible');
+      t.medeo.fail['show:wx'] = 'application_busy';
+      t.medeo.fail['show:md'] = 'application_busy';
+      t.medeo.fail['activate:wx'] = 'application_busy';
+      t.medeo.fail['activate:md'] = 'application_busy';
+      t.fromSide({ type: 'workspace', id: 'w2' });
+      await until(() => t.toastText() === '没有切换成功，请再试一次', `${system}: failure toast`);
+      assert.equal(seen(t), WRITE, `${system}: all 6 w1 windows stay visible`);
+      assert.equal(t.side().workspace, 'w1', `${system}: active workspace stays w1`);
+    });
+  }
+});
+
+test('when activate fails after show, rollback restores old windows and workspace while preserving a window the user selected meanwhile', async () => {
+  // Pure rollback when nobody selected another window.
+  await plugin(with_({}, null), async t => {
+    await shown(t);
+    t.fromSide({ type: 'workspace', id: 'w1' });
+    await until(() => seen(t) === WRITE, 'w1 visible');
+    t.medeo.fail['activate:wx'] = 'application_busy';
+    t.fromSide({ type: 'workspace', id: 'w2' });
+    await until(() => t.toastText() === '没有切换成功，请再试一次', 'failure toast');
+    await until(() => seen(t) === WRITE && t.side().workspace === 'w1', 'rolled back to w1');
+  });
+  // User focuses a window while activate is failing: rollback brings back w1 without hiding or stealing focus from that window.
+  await plugin(with_({}, null), async t => {
+    await shown(t);
+    t.fromSide({ type: 'workspace', id: 'w1' });
+    await until(() => seen(t) === WRITE && front(t) === 'vs1', 'w1 visible and focused');
+    t.medeo.switchMs = 80;
+    t.medeo.fail['activate:wx'] = 'application_busy';
+    t.fromSide({ type: 'workspace', id: 'w2' });
+    await until(() => t.medeo.windows.find(w => w.id === 'md' && !w.parked), 'md unparked');
+    t.medeo.front('md');
+    await until(() => t.toastText() === '没有切换成功，请再试一次', 'failure toast');
+    await until(() => t.side().workspace === 'w1', 'workspace restored to w1');
+    assert.ok(seen(t).includes('vs1') && seen(t).includes('md'), 'old windows restored and user-focused window kept visible');
+    assert.equal(front(t), 'md', 'focus stays on the window the user picked');
+  });
+});

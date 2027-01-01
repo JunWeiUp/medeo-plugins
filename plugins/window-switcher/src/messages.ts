@@ -184,6 +184,8 @@ export interface SettingsView {
   };
   reposition?: boolean; edge?: { fullscreen: boolean; trackpad?: boolean | 'missing' };
   sync?: { on: boolean; status: 'off' | 'signed_out' | 'waiting' | 'up_to_date' | 'needs_confirmation'; at: number | null; refused: number };
+  /** Pending or failed 0.3.0 account import, or unreadable 0.3.0 items left untouched. */
+  migration?: { status: 'failed' | 'waiting' | 'signed_out' | 'off' | 'skipped'; skipped?: number; retry?: true };
   apps: { id: string; name: string; icon: string; show: boolean; move: boolean; pause: boolean }[];
   /** A whole app has the id `app:<id>`. */
   ignored: { id: string; name: string; icon: string; title?: string; count: number }[];
@@ -218,4 +220,4 @@ export type FromHome = { from: 'home' } & (
   | { type: 'preview'; app: string | null; text: string; into?: string } | { type: 'ignore'; app: string | null; text: string } | { type: 'listed'; id: string }
   | { type: 'forget'; text: string }
   /** Syncing was turned on or off; the page has asked Medeo itself, as only a window may. */
-  | { type: 'sync' } | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' });
+  | { type: 'sync' } | { type: 'migrate-retry' } | { type: 'chip'; what: 'use' | 'go' | 'unpause' | 'reposition' });

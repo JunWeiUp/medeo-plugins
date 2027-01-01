@@ -16,7 +16,7 @@ export const COLLECTION = 'workspaces';
 type Kind = 'w-' | 'c-' | 'a-' | 'g-' | 'k-' | 'd-' | 'y-';
 const kindOf = (key: string) => key.slice(0, 2) as Kind;
 const FIELDS: Record<Exclude<Kind, 'k-'>, readonly string[]> = {
-  'w-': ['name', 'icon', 'order', 'mac', 'windows', 'open_missing', 'trashed'], 'c-': ['workspace', 'name', 'icon', 'order', 'priority', 'capacity', 'overflow', 'rules', 'windows', 'urls'],
+  'w-': ['name', 'icon', 'order', 'open_missing', 'trashed'], 'c-': ['workspace', 'name', 'icon', 'order', 'priority', 'capacity', 'overflow', 'rules', 'windows', 'urls'],
   'a-': ['names', 'mac', 'windows', 'category', 'show', 'move', 'pause_keys', 'instead'], 'g-': ['app', 'title'], 'd-': ['name', 'system', 'seen'], 'y-': ['name', 'used', 'displays'],
 };
 /** A field this version knows. One of a later version stays as it is, here and there. */
@@ -38,7 +38,8 @@ export interface Own { device: Device; displays: Displays }
 export function toRecords(shared: Shared, own?: Own): Map<string, Fields> {
   const out = new Map<string, Fields>(), set = (key: string, fields: Fields) => { out.set(key, { ...out.get(key), ...filled(fields) }); };
   for (const w of shared.workspaces) {
-    set(`w-${w.id}`, { name: w.name, icon: w.icon, order: w.order, mac: w.hotkey.mac, windows: w.hotkey.windows, open_missing: w.openMissing, trashed: w.trashed });
+    // Workspace hotkeys stay on this computer (sync.what / plan 5 #11); never upload `mac` or `windows` keys.
+    set(`w-${w.id}`, { name: w.name, icon: w.icon, order: w.order, open_missing: w.openMissing, trashed: w.trashed });
     for (const c of w.containers) set(`c-${c.id}`, { workspace: w.id, name: c.name, icon: c.icon, order: c.order, priority: c.priority, capacity: c.capacity, overflow: c.overflow, rules: c.rules, windows: c.windows, urls: c.urls });
   }
   for (const a of shared.apps) set(`a-${a.id}`, { names: a.names, mac: a.mac, windows: a.windows, category: a.category, show: a.show, move: a.move, pause_keys: a.pauseKeys, instead: a.instead });
@@ -58,7 +59,8 @@ export function fromRecords(records: ReadonlyMap<string, Fields>, have: Shared):
   const of = (kind: Kind) => [...records].filter(([key]) => kindOf(key) === kind).map(([key, f]) => ({ id: key.slice(2), f }));
   const mineFirst = <T extends { id: string }>(all: T[], mine: readonly { id: string }[]) => { const at = new Map(mine.map((m, i) => [m.id, i])); return [...all].sort((a, b) => (at.get(a.id) ?? Infinity) - (at.get(b.id) ?? Infinity) || (a.id < b.id ? -1 : 1)); };
   const boxes = of('c-').map(({ id, f }) => ({ workspace: f.workspace, box: { ...f, id } }));
-  const workspaces = mineFirst(of('w-').flatMap(({ id, f }) => parse.workspace({ id, name: f.name, icon: f.icon, order: f.order, hotkey: { mac: f.mac, windows: f.windows }, openMissing: f.open_missing, trashed: f.trashed }, boxes.filter(b => b.workspace === id).map(b => b.box)) ?? []), have.workspaces);
+  const localHotkey = (id: string) => have.workspaces.find(h => h.id === id)?.hotkey ?? { mac: null, windows: null };
+  const workspaces = mineFirst(of('w-').flatMap(({ id, f }) => parse.workspace({ id, name: f.name, icon: f.icon, order: f.order, hotkey: localHotkey(id), openMissing: f.open_missing, trashed: f.trashed }, boxes.filter(b => b.workspace === id).map(b => b.box)) ?? []), have.workspaces);
   let room = parse.LIMITS.workspaces - workspaces.filter(w => w.trashed === undefined && have.workspaces.some(h => h.id === w.id)).length;
   const kept = workspaces.filter(w => w.trashed !== undefined || have.workspaces.some(h => h.id === w.id) || room-- > 0);
   const apps = mineFirst(of('a-').flatMap(({ id, f }) => parse.app({ id, names: f.names, mac: f.mac, windows: f.windows, category: f.category, show: f.show, move: f.move, pauseKeys: f.pause_keys, instead: f.instead }) ?? []), have.apps);

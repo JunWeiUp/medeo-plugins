@@ -13,8 +13,8 @@ export function fakeMedeo(options = {}) {
   const listeners = new Set(), done = result => ({ id: 'op', status: 'completed', result, released: true }), pause = ms => new Promise(r => setTimeout(r, ms));
   const settle = make => async args => { try { return done(await make(args ?? {})); } catch (error) { return { id: 'op', status: 'failed', error: error.message, released: true }; } };
   const m = {
-    system: 'mac', state: 'ready', windows: DESK(), bare: [], badges: {}, screens: [SCREEN('1')], pointer: { x: 700, y: 500, modifiers: [], idle_ms: 60_000 }, revision: 1, running: [], locale: 'zh-CN', catalogs: {}, name: '办公室的 Mac', table: undefined, keepsRunning: true, trusted: true,
-    able: { arrange: true, apps: true, keys: true, act: true, input: true, launch: true, catalog: true, keepRunning: true }, account: undefined,
+    system: 'mac', state: 'ready', windows: DESK(), bare: [], badges: {}, screens: [SCREEN('1')], pointer: { x: 700, y: 500, modifiers: [], idle_ms: 60_000 }, revision: 1, running: [], locale: 'zh-CN', catalogs: {}, name: '办公室的 Mac', table: undefined, keepsRunning: true, turnedOn: undefined, startReason: undefined, trusted: true,
+    able: { arrange: true, apps: true, keys: true, act: true, input: true, launch: true, catalog: true, keepRunning: true, platformState: true }, account: undefined,
     /** What goes wrong: a method, or a method and a window or an app, by its error. `asks`: windows whose app wants to save first. */
     fail: {}, asks: new Set(), smallest: 0, /** How long it takes until a window of ours is open, time after time; and until it is known where the pointer is. */ opening: {}, pointerMs: 0,
     /** Apps by name: what is installed (all that have an id here, unless it says so), the titles of the windows each opens, and how many
@@ -66,7 +66,7 @@ export function fakeMedeo(options = {}) {
         { permission: 'window_management', available_methods: ['status', 'request', 'focused', 'set_frame', 'screens', 'pointer', 'list', 'activate', 'icons', 'edges', 'edge_events', ...Object.entries(names).flatMap(([k, list]) => m.able[k] ? list : [])].map(n => `window_management.${n}`) },
         { permission: 'storage', available_methods: ['get', 'set', 'remove', ...m.account ? ['sync_state', 'sync_enable', 'sync_put', 'sync_list'] : []].map(n => `storage.${n}`) },
         { permission: 'applications', available_methods: ['list', 'state', 'icons', 'pick', 'open', ...m.able.launch ? ['launch'] : [], ...m.able.catalog ? ['catalog'] : []].map(n => `applications.${n}`) },
-        { permission: 'app_windows', available_methods: m.able.keepRunning ? ['platform.keep_running'] : [] },
+        { permission: 'app_windows', available_methods: [...m.able.keepRunning ? ['platform.keep_running'] : [], ...m.able.platformState ? ['platform.state'] : []] },
       ];
     },
     'i18n.catalog': () => m.catalogs[m.locale] ?? {}, 'i18n.state': () => ({ preference: 'system', locale: m.locale, system_locale: m.locale, catalog_locale: m.locale, direction: 'ltr' }), 'i18n.t': ({ key }) => m.catalogs[m.locale]?.[key] ?? key,
@@ -99,7 +99,9 @@ export function fakeMedeo(options = {}) {
     'windows.open': async args => { const ms = m.opening[args.id]?.shift(); if (ms) await pause(ms); wrong('windows.open', args.id); const had = m.opened.get(args.id); if (!had && m.opened.size >= 24) throw new Error('invalid_argument'); m.opened.set(args.id, { ...had, ...args, visible: true }); m.onOpen?.(m.opened.get(args.id), !had); return { id: args.id }; },
     'windows.hide': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); w.visible = false; m.onHide?.(w); return null; }, 'windows.close': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); m.opened.delete(id); m.onClose?.(w); return null; },
     'windows.focus': ({ id }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); w.visible = true; return null; }, 'windows.setBounds': ({ id, bounds }) => { const w = m.opened.get(id); if (!w) throw new Error('resource_missing'); w.bounds = bounds; m.onBounds?.(w); return null; }, 'windows.list': () => [...m.opened.values()].map(({ id, title, visible }) => ({ id, title, visible })),
-    'platform.keep_running': ({ on }) => { wrong('platform.keep_running'); m.keepsRunning = on; return { on }; }, 'applications.catalog': () => m.table ? { sequence: m.table.sequence, data: JSON.stringify(m.table), next: null } : null,
+    'platform.keep_running': ({ on }) => { wrong('platform.keep_running'); m.keepsRunning = on; m.turnedOn = on; return { on }; },
+    'platform.state': () => { wrong('platform.state'); return { keep_running: m.keepsRunning, turned_on: m.turnedOn ?? m.keepsRunning, start_reason: m.startReason ?? (m.keepsRunning ? 'startup' : 'command') }; },
+    'applications.catalog': () => m.table ? { sequence: m.table.sequence, data: JSON.stringify(m.table), next: null } : null,
     'applications.list': () => { const entries = (m.installed ?? Object.keys(IDS)).map(app => ({ id: `a-${app}`, title: app, path: `/Applications/${app}.app`, bundle_id: idOf(app), application_id: idOf(app) })); return { status: 'ready', error: null, incomplete: false, total: entries.length, entries }; },
     'applications.state': () => ({ status: 'ready', error: null, launch: m.launched ? { ...m.launched } : null }), 'applications.icons': ({ ids }) => ({ icons: Object.fromEntries(ids.map(id => [id, `data:image/png;base64,${m.icon ? m.icon(idOf(id.slice(2))) : 'aWNvbg=='}`])), pending: 0 }),
     /** What the user picks in the dialog of the system, one after the other; nothing: it is closed. */
@@ -110,9 +112,10 @@ export function fakeMedeo(options = {}) {
     const a = m.account; a.records ??= new Map(); a.gone ??= new Set(); a.state = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5, ...a.state };
     const box = c => c ? (a.collections ??= {})[c] ??= new Map() : a.records;
     Object.assign(m.handlers, {
-      'storage.sync_state': () => ({ ...a.state }), 'storage.sync_enable': ({ enabled }) => { a.state = { ...a.state, enabled, status: enabled ? 'up_to_date' : 'off' }; signal('sync'); return { ...a.state }; },
-      'storage.sync_list': ({ collection }) => ({ items: [...box(collection)].sort(([x], [y]) => x < y ? -1 : 1).map(([id, fields]) => ({ id, fields: structuredClone(fields) })), next: null }),
-      'storage.sync_put': ({ items, collection }) => { const all = box(collection); for (const i of items) { const key = `${collection}/${i.id}`; if (i.deleted) { all.delete(i.id); a.gone.add(key); } else if (!(i.create && (all.has(i.id) || a.gone.has(key)))) all.set(i.id, Object.fromEntries(Object.entries({ ...all.get(i.id), ...structuredClone(i.fields) }).filter(([, v]) => v !== null))); } return { ...a.state }; },
+      'storage.sync_state': ({ collection } = {}) => { wrong('storage.sync_state', collection ?? ''); return { ...(collection ? a.state : (a.legacyState ?? a.state)) }; },
+      'storage.sync_enable': ({ enabled }) => { a.state = { ...a.state, enabled, status: enabled ? 'up_to_date' : 'off' }; if (a.legacyState) a.legacyState = { ...a.legacyState, enabled, status: enabled ? 'up_to_date' : 'off' }; signal('sync'); return { ...a.state }; },
+      'storage.sync_list': ({ collection } = {}) => { wrong('storage.sync_list', collection ?? ''); return { items: [...box(collection)].sort(([x], [y]) => x < y ? -1 : 1).map(([id, fields]) => ({ id, fields: structuredClone(fields) })), next: null }; },
+      'storage.sync_put': ({ items, collection }) => { wrong('storage.sync_put', collection ?? ''); const all = box(collection); for (const i of items) { const key = `${collection}/${i.id}`; if (i.deleted) { all.delete(i.id); a.gone.add(key); } else if (!(i.create && (all.has(i.id) || a.gone.has(key)))) all.set(i.id, Object.fromEntries(Object.entries({ ...all.get(i.id), ...structuredClone(i.fields) }).filter(([, v]) => v !== null))); } return { ...a.state }; },
     });
   }
   for (const [name, handler] of Object.entries(m.handlers)) m.handlers[name] = async args => { m.calls.push([name, args]); const { ...copy } = args ?? {}, no = refusal(name, copy); if (no) { m.invalid.push([name, no, JSON.stringify(copy).slice(0, 400)]); throw new Error(no); } return handler(copy); };

@@ -126,3 +126,43 @@ test('the name in another language is a parameter, not a string in here', async 
   const kept = await memory(await old('containers')).migrate(context({ name: n => `Workspace ${n}` }));
   assert.equal(kept.shared.workspaces[0].name, 'Workspace 1');
 });
+
+test('0.3.0 cloud records unavailable on first run are backfilled later without clobbering new edits or deletions', async () => {
+  const { storage } = await old('device-a'), later = await old('device-b-later'), m = memory(storage), s = m.store(), ctx = context();
+  // First run: cloud read fails (or cache is waiting) -> local data migrates and account stays pending.
+  const first = await s.migrate(ctx, { id: 'mac1', name: 'Mac', system: 'mac', seen: 1 }, async () => ({ status: 'failed' }));
+  assert.deepEqual(names(first), { 写方案: ['查', '写'] });
+  assert.equal(first.state.imported.account.status, 'failed');
+  // User edits the migrated workspace, deletes container 写, and creates a brand-new workspace in the new version.
+  const [writeSpace] = first.shared.workspaces;
+  const edited = {
+    ...first.shared,
+    workspaces: [
+      { ...writeSpace, name: '写新方案', containers: writeSpace.containers.filter(c => c.name !== '写') },
+      { id: 'own1', name: '自己建的', icon: '', order: 2, hotkey: { mac: null, windows: null }, openMissing: true, containers: [] },
+    ],
+  };
+  await s.saveShared(edited);
+  // Later, cloud read succeeds with device-b-later records: missing 0.3.0 workspaces come in, new edits/deletions stay protected.
+  const filled = await s.backfill(ctx, { id: 'mac1', name: 'Mac', system: 'mac', seen: 2 }, { status: 'ready', records: entries(later.account), account: later.account.account.mark }, 'acct-1');
+  assert.equal(filled.status, 'done');
+  assert.ok(filled.added >= 2);
+  assert.deepEqual(names(filled.kept), { 写新方案: ['查'], 自己建的: [], 回家: ['写', '记'], '工作区 1': ['Claude'] });
+  // Running backfill a second time is a no-op and never resurrects deleted items.
+  const again = await s.backfill(ctx, { id: 'mac1', name: 'Mac', system: 'mac', seen: 3 }, { status: 'ready', records: entries(later.account), account: later.account.account.mark }, 'acct-1');
+  assert.equal(again.added, 0);
+  assert.deepEqual(names(again.kept), { 写新方案: ['查'], 自己建的: [], 回家: ['写', '记'], '工作区 1': ['Claude'] });
+});
+
+test('cloud-only 0.3.0 records with empty local storage are imported on first run or after signing in', async () => {
+  const later = await old('device-b-later'), ctx = context(), dev = { id: 'mac2', name: 'Mac', system: 'mac', seen: 1 };
+  // Immediate import when signed in and ready.
+  const m1 = memory({}), direct = await m1.store().migrate(ctx, dev, async () => ({ status: 'ready', records: entries(later.account), account: later.account.account.mark }));
+  assert.deepEqual(names(direct), { 写方案: ['查', '写'], 回家: ['写', '记'], '工作区 1': ['Claude'] });
+  assert.equal(direct.state.imported.account.status, 'done');
+  // Signed out on first start, then signed in later: backfill brings all cloud-only 0.3.0 records.
+  const m2 = memory({}), s2 = m2.store(), empty = await s2.migrate(ctx, dev, async () => ({ status: 'signed_out' }));
+  assert.deepEqual([names(empty), empty.state.imported.account.status], [{}, 'signed_out']);
+  const laterDone = await s2.backfill(ctx, dev, { status: 'ready', records: entries(later.account), account: later.account.account.mark }, 'acct-2');
+  assert.deepEqual(names(laterDone.kept), { 写方案: ['查', '写'], 回家: ['写', '记'], '工作区 1': ['Claude'] });
+});

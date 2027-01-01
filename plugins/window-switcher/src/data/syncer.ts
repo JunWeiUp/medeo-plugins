@@ -58,6 +58,8 @@ export function syncer(ports: Ports, disk: Disk) {
     /** This Medeo can do it. */
     on: () => on,
     state: (): Now => now,
+    /** The mark of the account that last synced, or empty when none has yet. */
+    account: () => base.account,
     /** The other computers, as the account had them the last time. */
     devices: () => records.otherDevices(devices, ports.own().device.id),
     async load(able: boolean): Promise<void> {
@@ -82,13 +84,18 @@ export function syncer(ports: Ports, disk: Disk) {
       const done = records.reconcile(records.toRecords(before, own), base, remote, { device: own.device.id, imported: ports.imported(), mark: ports.id() });
       const refused = await send(done.items), last = done.info(refused);
       if (last) for (const id of await send([last])) refused.add(id);
+      // If the account changed or sync was turned off while this round was in flight, do not apply or advance `base`.
+      const latest = await ports.call<State>('sync_state', {});
+      now = { ...now, ...latest };
+      if (latest.status === 'off' && base.account) await keep(records.NONE);
+      if (!latest.enabled || latest.last_synced_at === null) { now = { ...now, left: 0, refused: [] }; return false; }
       const { shared, left } = records.fromRecords(done.merged, before), changed = shared.workspaces !== before.workspaces || shared.apps !== before.apps || shared.ignore !== before.ignore || shared.learned !== before.learned;
       // Somebody changed something here while the account was asked: the next round has both.
       if (ports.shared() !== before) return false;
       if (changed) await ports.apply(shared);
       devices = remote;
       await keep(done.base(records.toRecords(shared, own), refused));
-      now = { ...now, ...(done.items.length || last ? await ports.call<State>('sync_state', {}) : {}), left, refused: [...refused].map(id => records.nameOf(id, shared)).filter(Boolean) };
+      now = { ...now, left, refused: [...refused].map(id => records.nameOf(id, shared)).filter(Boolean) };
       return changed;
     },
   };

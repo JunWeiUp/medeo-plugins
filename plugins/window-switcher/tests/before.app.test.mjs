@@ -19,3 +19,55 @@ test('whoever had 0.3.0 finds it on: the new sidebar at once, but ⌘Tab only on
 test('and says yes there: ⌘Tab is ours', async () => plugin({ storage: await old('workspaces') }, async t => {
   await until(() => step(t) === 'intro', 'the introduction'); t.fromHome({ type: 'on' }); await until(() => closed(t) && chords(t)[0] === 'Command+Tab' && t.side()?.first, 'it to be ours'); assert.ok(t.kept('wm.index').workspaces.length, 'the workspaces are there');
 }));
+
+test('failed or waiting 0.3.0 account read shows visible retry in settings and backfills on restart or retry', async () => {
+  const a = await old('device-a'), b = await old('device-b-later');
+  const legacyMap = new Map(Object.entries(structuredClone(b.account)));
+  // First start: reading legacy account fails -> local 写方案 imported, failure visible in settings & toast.
+  const medeo = await plugin({
+    storage: { ...a.storage, 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+    account: { records: legacyMap, state: { enabled: true, status: 'up_to_date', last_synced_at: 5 } },
+    fail: { 'storage.sync_list:': 'storage_failed' },
+  }, async t => {
+    await until(() => t.toastText()?.includes('旧版本'), 'failure toast');
+    assert.deepEqual(t.toast().buttons.map(b => b.id), ['migrate-retry']);
+    void t.command('settings');
+    await until(() => t.view()?.migration?.status === 'failed' && t.view()?.migration?.retry === true, 'migration failure in settings');
+    assert.deepEqual(t.kept('wm.index').workspaces.length, 1);
+  });
+  // Second start: cloud read succeeds -> backfill automatically adds 回家 and 工作区 1, and clears the error notice.
+  await plugin({
+    storage: medeo.storage,
+    account: { records: legacyMap, state: { enabled: true, status: 'up_to_date', last_synced_at: 5 } },
+  }, async t => {
+    await until(() => t.kept('wm.index').workspaces.length === 3, 'backfilled on restart');
+    void t.command('settings');
+    await until(() => t.view() && t.view().migration === undefined, 'migration notice cleared');
+  });
+});
+
+test('waiting cache on first start and cloud-only 0.3.0 data are backfilled when sync becomes ready', async () => {
+  const b = await old('device-b-later');
+  const legacyMap = new Map(Object.entries(structuredClone(b.account)));
+  await plugin({
+    storage: { 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } },
+    account: { records: new Map(), legacyState: { enabled: true, status: 'waiting', pending: false, last_synced_at: null }, state: { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 5 } },
+  }, async t => {
+    assert.equal(t.kept('wm.index').workspaces.length, 0);
+    // Cloud finishes syncing 0.3.0 records and emits sync signal.
+    for (const [k, v] of legacyMap) t.medeo.account.records.set(k, v);
+    t.medeo.account.legacyState = { enabled: true, status: 'up_to_date', pending: false, last_synced_at: 10 };
+    t.medeo.signal('sync');
+    await until(() => t.kept('wm.index').workspaces.length === 3, 'cloud-only 0.3.0 records imported');
+  });
+});
+
+test('skipped broken 0.3.0 entries surface a visible notice in settings', async () => {
+  const stored = await old('workspaces');
+  stored.containers.containers[1] = { id: 'broken' }; stored.layouts.version = 9;
+  await plugin({ storage: { ...stored, 'wm.here': { on: true, takeover: true, told: ['intro', 'first', 'letters'] } } }, async t => {
+    await until(() => t.toastText()?.includes('没读出来'), 'skipped toast');
+    void t.command('settings');
+    await until(() => t.view()?.migration?.status === 'skipped' && t.view()?.migration?.skipped === 2, 'skipped notice in settings');
+  });
+});

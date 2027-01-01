@@ -6,7 +6,7 @@ import { plugin, sleep, until } from './host.mjs';
 const step = t => t.home()?.step, closed = t => !t.medeo.opened.has('home'), chords = t => t.medeo.watch?.chords.map(c => c.keys) ?? [];
 /** Nothing of the user's windows was read, and nothing is watched. */
 const quiet = t => ['window_management.list', 'window_management.apps', 'window_management.keys'].every(m => !t.medeo.count(m)) && !(t.medeo.edges?.edges ?? []).length;
-const fresh = (more = {}) => ({ storage: {}, ...more });
+const fresh = (more = {}) => ({ storage: {}, keepsRunning: false, startReason: 'command', ...more });
 const intro = async t => { void t.command('settings'); await until(() => t.shows('home') && step(t) === 'intro', 'the introduction'); };
 
 test('Contexts runs: whose shortcuts? With ours it is asked to quit first (SM3, J2, figure 7)', () => plugin(fresh({ running: ['Contexts'] }), async t => {

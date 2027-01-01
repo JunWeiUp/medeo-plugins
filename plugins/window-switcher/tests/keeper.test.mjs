@@ -306,3 +306,13 @@ test('while the user drags a window nothing else moves (R12)', async () => {
   const w = await two({ spaces: BOTH }); await w.go('w1'); await w.wait(1500); await w.quit('Webby'); w.dragging = true; const docs = w.open('Webby', 'Docs', { frame: F(5) }); await w.wait(3000); assert.deepEqual(docs.frame, F(5));
   w.dragging = false; await w.wait(1000); assert.deepEqual(docs.frame, L);
 });
+test('when every target window fails to come back, nothing of the current workspace is hidden and active workspace stays unchanged', async () => {
+  const w = await two();
+  await w.go('w1');
+  assert.deepEqual([w.current(), w.hid()], ['w1', ['inbox', 'todo', 'x.ts']]);
+  w.calls.length = 0;
+  w.refuse = { Devy: 'application_busy' };
+  await assert.rejects(w.go('w2'), /application_busy/);
+  assert.deepEqual([w.current(), w.hid()], ['w1', ['inbox', 'todo', 'x.ts']]);
+  assert.ok(!w.calls.some(([n]) => n === 'hide'), 'old workspace windows were never hidden');
+});

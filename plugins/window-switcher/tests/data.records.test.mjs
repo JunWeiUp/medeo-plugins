@@ -33,7 +33,7 @@ export function account(start = {}) {
 export async function device(cloud, stored = {}, { id = 'mac1', name = 'Mac', oldRecords = [] } = {}) {
   const m = memory(stored), s = m.store(), me = { ...DEVICE, id, name }, it = { m, log: [] };
   Object.assign(it, await s.migrate({ now: 1_800_000_000_000, system: 'mac', screens: [LAP], name: n => `工作区 ${n}`, displays: n => `${n} 块屏` }, me, async () => oldRecords));
-  it.sync = syncer({ id: () => `mark-${id}`, call: cloud.call, shared: () => it.shared, own: () => ({ device: it.device, displays: it.displays }), imported: () => it.state.imported.ids, apply: async next => { it.log.push('apply'); if (it.fail) throw new Error('storage_failed'); await s.saveShared(next); it.shared = next; } }, m.disk);
+  it.sync = syncer({ id: () => `mark-${id}`, call: (method, args) => cloud.call(method, args), shared: () => it.shared, own: () => ({ device: it.device, displays: it.displays }), imported: () => it.state.imported.ids, apply: async next => { it.log.push('apply'); if (it.fail) throw new Error('storage_failed'); await s.saveShared(next); it.shared = next; } }, m.disk);
   await it.sync.load(true);
   it.change = make => { it.shared = { ...it.shared, ...make(it.shared) }; };
   it.names = () => Object.fromEntries(ws.active(it.shared.workspaces).map(w => [w.name, w.containers.map(c => c.name)]));
@@ -189,4 +189,37 @@ test('sixteen shelves for letters, short prints, and never more than Medeo takes
   assert.deepEqual(records.fromRecords(made, { workspaces: [], apps: [], ignore: [], learned: [] }).shared.learned.map(l => l.text).sort(), learned.map(l => l.text).sort());
   const items = Array.from({ length: 230 }, (_, i) => ({ id: `a-${i}`, fields: { names: ['x'.repeat(200)] } }));
   assert.ok(records.parts(items).every(p => p.length <= 100 && JSON.stringify(p).length < 64 * 1024));
+});
+
+test('workspace custom hotkeys stay local and migrated hotkeys survive remote sync', async () => {
+  const cloud = account(), a = await device(cloud, await old('workspaces')), b = await device(cloud, {}, { id: 'pc1', name: 'PC' });
+  assert.equal(a.space('写方案').hotkey.mac, 'Control+Alt+1');
+  await a.sync.round();
+  const uploaded = cloud.records.get(`w-${a.space('写方案').id}`);
+  assert.equal(uploaded.mac, undefined, 'mac hotkey is not uploaded');
+  assert.equal(uploaded.windows, undefined, 'windows hotkey is not uploaded');
+  await b.sync.round();
+  assert.deepEqual(b.space('写方案').hotkey, { mac: null, windows: null }, 'other device gets no hotkey from cloud');
+  // B renames the workspace; A syncs the rename and keeps its migrated local hotkey.
+  b.change(spaces(all => ws.rename(all, b.space('写方案').id, '方案')));
+  await b.sync.round(); await a.sync.round();
+  assert.equal(a.space('方案').hotkey.mac, 'Control+Alt+1');
+});
+
+test('switching account mid-sync round does not apply stale data or advance base', async () => {
+  const cloud = account(), a = await device(cloud);
+  a.change(spaces(all => ws.create(all, '一', [box('x')])));
+  await a.sync.round();
+  // Simulate account switch turning sync off between sync_list and the post-round sync_state check.
+  const orig = cloud.call;
+  let calls = 0;
+  cloud.call = async (method, args) => {
+    const res = await orig(method, args);
+    if (method === 'sync_list' && ++calls === 1) Object.assign(cloud.state, { enabled: false, status: 'off' });
+    return res;
+  };
+  cloud.records.set('w-other', { name: '别的账号', order: 2 });
+  assert.equal(await a.sync.round(), false);
+  assert.equal(a.space('别的账号'), undefined, 'stale remote workspace not applied after sync went off');
+  assert.equal(a.sync.account(), '', 'base cleared when sync went off mid-round');
 });

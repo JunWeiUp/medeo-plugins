@@ -77,13 +77,15 @@ const spaces = spacesPage({ tr, locale: t.locale, tell, paint: () => paint(), ho
 const pages: Record<Tab, (v: SettingsView) => Node[]> = {
   spaces: v => spaces.draw(v),
   common(v) {
-    const k = v.keys, s = v.sync, line = !s ? '' : !s.on ? tr('sync.off') : s.status === 'signed_out' ? tr('sync.signed_out') : s.status === 'needs_confirmation' ? tr('sync.asks') : s.status === 'up_to_date' && s.at ? tr('sync.done', { time: new Intl.DateTimeFormat(t.locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(s.at) }) : tr('sync.waiting');
+    const k = v.keys, s = v.sync, m = v.migration, line = !s ? '' : !s.on ? tr('sync.off') : s.status === 'signed_out' ? tr('sync.signed_out') : s.status === 'needs_confirmation' ? tr('sync.asks') : s.status === 'up_to_date' && s.at ? tr('sync.done', { time: new Intl.DateTimeFormat(t.locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(s.at) }) : tr('sync.waiting');
+    const migrateLines = !m ? [] : [...(m.status === 'skipped' ? [] : [tr(`migrate.${m.status}`)]), ...(m.skipped ? [tr('migrate.skipped', { n: m.skipped })] : [])];
     return rows(
       k && row(tr(`set.takeover.${v.system}`), k.takeover ? tr('set.takeover.on', k.usual) : tr('set.takeover.off', { ...k.usual, free: k.free.switch, freeApp: k.free.app }), toggle(k.takeover, 'takeover', tr(`set.takeover.${v.system}`), on => tell({ type: 'set', what: 'takeover', on }))),
       v.reposition !== undefined && row(tr('set.reposition'), tr(v.reposition ? 'set.reposition.on' : 'set.reposition.off'), toggle(v.reposition, 'reposition', tr('set.reposition'), on => tell({ type: 'set', what: 'reposition', on }))),
       v.edge && row(tr('set.fullscreen'), tr('set.fullscreen.detail'), toggle(v.edge.fullscreen, 'fullscreen', tr('set.fullscreen'), on => tell({ type: 'set', what: 'fullscreen', on }))),
       v.edge?.trackpad !== undefined && row(tr('set.trackpad'), tr(v.edge.trackpad === 'missing' ? 'set.trackpad.missing' : 'set.trackpad.detail'), toggle(v.edge.trackpad === true, 'trackpad', tr('set.trackpad'), on => tell({ type: 'set', what: 'trackpad', on }), v.edge.trackpad === 'missing')),
       s && row(tr('set.sync'), [line, ...(s.on && s.refused ? [tr('sync.refused', { n: s.refused })] : []), tr('sync.what')], s.on && s.status === 'needs_confirmation' && small(tr('sync.confirm'), 'sync-confirm', () => void sync(true)), toggle(s.on, 'sync', tr('set.sync'), on => void sync(on), busy)),
+      m && row(tr('migrate.title'), migrateLines, m.retry && small(tr('migrate.retry'), 'migrate-retry', () => tell({ type: 'migrate-retry' }))),
       el('div', { class: 'last' }, small(tr('set.off'), 'off', turnOff), el('small', {}, tr('set.off.detail'))), ...said(),
     );
   },

@@ -29,8 +29,8 @@ import { layouts as layoutsOf } from './layouts.ts';
 import { launching as launchingOf, type Item as Opening } from './launch.ts';
 import { launchpad } from './launchpad.ts';
 import { canLearn, letters, meant, teach } from './learned.ts';
-import type { Brought, Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SideView, SpaceView, ToAll } from './messages.ts';
-import { ableTo, code, downloaded, known, native, oldRecords, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type Window, type WindowFrame } from './native.ts';
+import type { Brought, Chip, Deed, FromHome, FromLaunch, FromPanel, FromSheet, FromSide, FromToast, PanelKind, SettingsView, SideView, SpaceView, ToAll } from './messages.ts';
+import { ableTo, code, downloaded, known, native, oldAccount, type Able, type DropEvent, type EdgeOptions, type ManagedScreen, type PlatformState, type Window, type WindowFrame } from './native.ts';
 import { numbers as numbersOfKeys } from './numbers.ts';
 import { offers as offersOf } from './offers.ts';
 import { panels as panelsOf, type Item, type Listing } from './panel.ts';
@@ -59,11 +59,12 @@ const ICONS = 24;
 /** Whoever asks for something does so at once; started without that, Medeo keeps us running. Looked again for the permission so often. */
 const ASKED_MS = 2000, GRANT_MS = 3000;
 const CONTEXTS = { name: 'Contexts', id: 'com.contextsformac.Contexts' };
-const NOTHING: Able = { arrange: false, apps: false, keys: false, act: false, input: false, sync: false, launch: false, catalog: false, keepRunning: false };
+const NOTHING: Able = { arrange: false, apps: false, keys: false, act: false, input: false, sync: false, launch: false, catalog: false, keepRunning: false, platformState: false };
 
 export function run(context: PluginContext) {
   const now = () => Date.now(), texts = textsOf(), tr = texts.tr, timers = new Set<ReturnType<typeof setTimeout>>();
   let stopped = false, able = NOTHING, system: System = /Windows/.test(navigator.userAgent) ? 'windows' : 'mac', hiding: Hiding = 'auto', started = false, asked = false, contextsThere = false, pad: 'on' | 'off' | 'missing' | undefined, seen = false;
+  let hostState: PlatformState | undefined, hostEnabled: boolean | undefined, hadLegacy = false, failedMigrateTold = false;
   const warn = (what: string) => (error: unknown) => { if (!stopped) console.warn(what, code(error)); }, pause = (ms: number) => new Promise<void>(done => { after(ms, done); });
   function after(ms: number, job: () => void): () => void { const timer = setTimeout(() => { timers.delete(timer); if (!stopped) job(); }, ms); timers.add(timer); return () => { clearTimeout(timer); timers.delete(timer); }; }
   /** Runs it once after a while, however often it is asked for until then; a shorter wait counts. */
@@ -464,10 +465,65 @@ export function run(context: PluginContext) {
     id: () => freshId(), call: (method, args) => capabilities.invoke(`storage.${method}`, { ...args, collection: COLLECTION }), shared: () => kept.shared, own: () => ({ device: kept.device!, displays: kept.displays }), imported: () => kept.state?.imported.ids ?? [],
     apply: next => kept.put('shared', next),
   }, storage);
+  let backfilling: Promise<unknown> = Promise.resolve();
+  const migrateContext = (screens: readonly ManagedScreen[]) => ({ now: now(), system, screens, catalog, name: (n: number) => tr('workspace.default', { n }), displays: (n: number, there?: readonly ManagedScreen[]) => there ? setName(there) : countName(n) });
+  function migrationView(): SettingsView['migration'] {
+    const imp = kept.state?.imported;
+    if (!imp) return undefined;
+    const skipped = imp.skipped.containers + imp.skipped.parts.length, acc = imp.account?.status;
+    if (acc === 'failed') return { status: 'failed', ...(skipped ? { skipped } : {}), retry: true };
+    if ((acc === 'waiting' || acc === 'signed_out' || acc === 'off') && able.sync && (hadLegacy || imp.containers > 0 || imp.workspaces > 0)) return { status: acc, ...(skipped ? { skipped } : {}), retry: true };
+    if (skipped > 0) return { status: 'skipped', skipped, ...(able.sync ? { retry: true } : {}) };
+    return undefined;
+  }
+  function needsBackfill(): boolean {
+    if (!able.sync || !kept.state || disk.locked()) return false;
+    const acc = kept.state.imported.account;
+    if (!acc || acc.status !== 'done') return true;
+    const current = syncing.account();
+    return !!current && !(acc.checked ?? []).includes(current);
+  }
+  function backfill(manual = false): Promise<void> {
+    const job = backfilling.then(async () => {
+      if (!able.sync || !kept.state || !kept.device || stopped || disk.locked()) return;
+      if (windows) await flush().catch(warn('windows'));
+      await kept.flush().catch(warn('write'));
+      const read = await oldAccount(), screens = await desk.screens().catch(() => []);
+      const result = await disk.backfill(migrateContext(screens), kept.device, read, syncing.account() || undefined);
+      kept.applyBackfill(result.kept);
+      if (result.added > 0) syncSoon(0);
+      draw();
+      if (manual) {
+        if (result.status === 'done') say({ text: tr(result.added > 0 ? 'migrate.ok' : 'migrate.ok.none') });
+        else if (result.status === 'failed') say({ text: tr('migrate.failed'), actions: [{ id: 'migrate-retry', label: tr('migrate.retry'), run: () => void backfill(true) }] });
+        else say({ text: tr(`migrate.${result.status}`) });
+      } else if (started && result.status === 'failed' && !failedMigrateTold) {
+        failedMigrateTold = true;
+        say({ text: tr('migrate.failed'), actions: [{ id: 'migrate-retry', label: tr('migrate.retry'), run: () => void backfill(true) }] });
+      }
+    }).catch(warn('migrate'));
+    backfilling = job;
+    return job;
+  }
+  function noticeMigration(): void {
+    const imp = kept.state?.imported;
+    if (!imp) return;
+    if (imp.account?.status === 'failed' && !failedMigrateTold) {
+      failedMigrateTold = true;
+      say({ text: tr('migrate.failed'), actions: [{ id: 'migrate-retry', label: tr('migrate.retry'), run: () => void backfill(true) }] });
+    }
+    const skipped = imp.skipped.containers + imp.skipped.parts.length;
+    if (skipped > 0 && !told('migrate-skipped')) {
+      tellOnce('migrate-skipped');
+      say({ text: tr('migrate.skipped', { n: skipped }), actions: [{ id: 'settings', label: tr('toast.settings'), run: () => home.show('common') }] });
+    }
+  }
   let rounds: Promise<unknown> = Promise.resolve();
   const syncSoon = soon(() => rounds = rounds.then(async () => {
     if (!syncing.on()) return;
+    if (needsBackfill()) await backfill();
     if (await syncing.round()) { await trash.sweep(); draw(); }
+    if (needsBackfill()) await backfill();
     home.update();
     if (syncing.state().status === 'signed_out') syncSoon(SIGNED_OUT_MS);
   }).catch(warn('sync')), 'sync');
@@ -547,10 +603,10 @@ export function run(context: PluginContext) {
     return all.length && from ? { from, workspaces: all.map(w => ({ name: w.name, icon: w.icon, groups: w.containers.length })) } : undefined;
   }
   const home = homeOf({
-    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area, state: () => !kept.here.on ? 'off' : started ? 'on' : 'waiting', brought, granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
+    system: () => system, keeps: () => able.keepRunning, post: m => void channel.post(m).catch(() => {}), area, state: () => !kept.here.on || hostEnabled === false ? 'off' : started ? 'on' : 'waiting', brought, granted, contexts, after, failed: warn('home'), settings: () => settings.view(),
     open: (bounds, quiet) => appWindows.open({ id: 'home', entry: 'ui/home.html', title: tr('plugin.name'), width: bounds.width, height: bounds.height, bounds, resizable: false, ...(quiet ? { panel: true, transparent: true, movable: false, hide_on_blur: false, focusable: false } : {}) }),
     close: () => appWindows.close('home').catch(() => {}),
-    async begin(ours) { const { keysOff: _, ...rest } = kept.here; contextsThere = !ours; await kept.put('here', { ...rest, on: true, takeover: true, ...(ours ? {} : { keysOff: { asked: false } }), told: [...new Set([...rest.told, 'intro'])] }); },
+    async begin(ours) { const { keysOff: _, ...rest } = kept.here; hostEnabled = true; contextsThere = !ours; await kept.put('here', { ...rest, on: true, takeover: true, ...(ours ? {} : { keysOff: { asked: false } }), told: [...new Set([...rest.told, 'intro'])] }); },
     async ready(first, quit) {
       if (started) await keys.retry(); else await turn(true);
       contextsSoon(CONTEXTS_MS);
@@ -566,13 +622,14 @@ export function run(context: PluginContext) {
     icons: more, offers, choose: app => void choosing.open(app, () => draw()).catch(warn('choose')),
   });
   const settings = settingsOf({
-    spaces: () => editing.view(), edit: spaces.edit, kept, keys, system: () => system, able: () => able, book: books, locale: () => texts.locale(), tr, icons: () => desk.icons, known: id => !!windows.byId(id), chip: chipNow, denied: () => desk.now().state === 'denied', trackpad: () => pad, synced: () => syncing.on() ? syncing.state() : undefined, say, post: m => void channel.post(m).catch(() => {}), change, set,
+    spaces: () => editing.view(), edit: spaces.edit, kept, keys, system: () => system, able: () => able, book: books, locale: () => texts.locale(), tr, icons: () => desk.icons, known: id => !!windows.byId(id), chip: chipNow, denied: () => desk.now().state === 'denied', trackpad: () => pad, synced: () => syncing.on() ? syncing.state() : undefined, migration: migrationView, say, post: m => void channel.post(m).catch(() => {}), change, set,
     all: allRows,
   });
   async function fromHome(m: FromHome): Promise<void> {
     if (m.type === 'hello') sendIcons();
     if (m.type === 'off') return turnOff();
     if (m.type === 'sync') { syncSoon(0); return; }
+    if (m.type === 'migrate-retry') { await backfill(true); return; }
     if (m.type === 'chip') { await chipAsked(m.what); return; }
     if (m.type === 'hello' || m.type === 'later' || m.type === 'on' || m.type === 'contexts' || m.type === 'tab') return home.heard(m);
     if (started) await (m.type === 'space' || m.type === 'edit' || m.type === 'restore' || m.type === 'purge' || m.type === 'seek' || (m.type === 'preview' && m.into) ? editing : settings).heard(m);
@@ -580,7 +637,7 @@ export function run(context: PluginContext) {
   /** Hidden windows come back, the keys are the system's again, and nothing is watched any more (B32, R17). */
   async function turnOff(): Promise<void> {
     // What is under way ends first: it would hide and move windows that are back already.
-    started = false; switching.moved(); launch.end(); panel.close(); toast.away(); void sheet.close();
+    started = false; hostEnabled = false; switching.moved(); launch.end(); panel.close(); toast.away(); void sheet.close();
     await Promise.all([set({ on: false }), keep.on() ? keep.release().catch(warn('off')) : undefined]);
     await turn(false); await home.off();
   }
@@ -588,14 +645,17 @@ export function run(context: PluginContext) {
   // -------------------------------------------------------------- from start to end
   async function load(): Promise<void> {
     able = await ableTo(); await texts.load();
+    hostState = able.platformState ? await native.platformState().catch(() => undefined) : undefined;
+    hostEnabled = hostState?.keep_running;
     const info = await machine.info().catch(() => undefined) as { platform?: string; device_name?: string } | undefined;
     if (info?.platform) system = info.platform === 'win32' ? 'windows' : 'mac';
     const values = await config.all().catch(() => ({} as Record<string, unknown>)); hiding = values.hide === 'minimize' || values.hide === 'off' ? values.hide : 'auto';
     const table = able.catalog ? newer(await downloaded().catch(() => undefined)) : undefined;
     if (table) catalog = table;
     const screens = await desk.screens().catch(() => []), before = await disk.load();
+    hadLegacy = await disk.old().catch(() => false);
     const device: Device = before.device ? { ...before.device, seen: now(), ...(info?.device_name ? { name: info.device_name } : {}) } : newDevice(info?.device_name ?? tr('device.name'), system, now(), freshId());
-    const all = await disk.migrate({ now: now(), system, screens, catalog, name: n => tr('workspace.default', { n }), displays: (n, there) => there ? setName(there) : countName(n) }, device, async () => able.sync ? oldRecords() : []);
+    const all = await disk.migrate(migrateContext(screens), device, async () => able.sync ? oldAccount() : { status: 'off' });
     kept.setDevice(device); kept.fill(all);
     // How it is now is how it was shown: from here on what another device changes waits (R14).
     const space = kept.now.definition ? undefined : ws.find(kept.shared.workspaces, kept.now.workspace);
@@ -620,12 +680,13 @@ export function run(context: PluginContext) {
   /** Turned on before. Whoever has never given the permission is still at that step, and has no sidebar (table 7-4). */
   async function wake(): Promise<void> { if (kept.here.takeover === undefined || kept.here.told.includes('first') || await granted().catch(() => false)) { await turn(true); contextsSoon(0); } else grantSoon(GRANT_MS); }
   /** Nobody has asked for anything: Medeo keeps us running. That is so for whoever had 0.3.0, and for a plugin that was installed by
-   * hand. The first has the new sidebar at once, but ⌘Tab only once they say so; the other is asked before anything is read. */
+   * hand. The first has the new sidebar at once, but ⌘Tab only once they say so; the other is asked before anything is read.
+   * Never overrides an explicit `on === false`. */
   async function byItself(): Promise<void> {
-    if (stopped || asked || started) return;
-    const had = await disk.old().catch(() => false);
+    if (stopped || asked || started || kept.here.on === false) return;
+    const had = hadLegacy || await disk.old().catch(() => false);
     if (kept.here.on === undefined && !had) await synced();
-    if (stopped || asked || started) return;
+    if (stopped || asked || started || (kept.here.on as boolean | undefined) === false) return;
     if (kept.here.on === undefined && !had) { await home.introduce(); return; }
     await set({ on: true }); await wake();
     if (kept.here.takeover === undefined && !kept.here.told.includes('intro')) { void set({ told: [...kept.here.told, 'intro'] }); await home.introduce(); }
@@ -635,7 +696,7 @@ export function run(context: PluginContext) {
     if (on && !keep.on()) await keep.load(able.arrange);
     if (on) { await Promise.all([desk.windows(), desk.apps().catch(() => [])]); if (desk.now().state === 'ready') seeing(); lookSoon(0); }
     await side.turn(on);
-    if (on) void icons().catch(warn('icons'));
+    if (on) { void icons().catch(warn('icons')); noticeMigration(); }
     if (able.keys) await keys.turn(on);
   }
   /** What the account has is here, or nobody knows how long that will take. */
@@ -647,8 +708,21 @@ export function run(context: PluginContext) {
       try { await load(); break; } catch (error) { warn(`start ${attempt}`)(error); if (/permission_denied/.test(code(error))) return; }
     }
     if (stopped || !windows) return;
-    if (kept.here.on) await wake(); else if (kept.here.on === undefined || able.keepRunning) after(ASKED_MS, () => void byItself().catch(warn('start')));
     await syncing.load(able.sync); syncSoon(0);
+    if (hostState) {
+      if (kept.here.on === false) {
+        // Explicit off always takes priority, except when the user explicitly re-enabled the plugin in Medeo.
+        if (hostState.keep_running && hostState.start_reason === 'enable') { hostEnabled = true; await set({ on: true }); await wake(); }
+      } else if (kept.here.on === true) {
+        if (hostState.keep_running) await wake();
+      } else if (hostState.keep_running && (hostState.start_reason === 'startup' || hostState.start_reason === 'enable' || hostState.start_reason === 'install' || hostState.start_reason === 'recover')) {
+        after(0, () => void byItself().catch(warn('start')));
+      }
+    } else {
+      // Older Medeo without `platform.state`: explicit off still wins; never infer consent when `on === false`.
+      if (kept.here.on === true) await wake();
+      else if (kept.here.on === undefined) after(ASKED_MS, () => void byItself().catch(warn('start')));
+    }
   })().catch(warn('start'));
 
   const on = (dispose: () => void) => { context.subscriptions.push({ dispose }); };
@@ -694,13 +768,15 @@ export function run(context: PluginContext) {
   context.subscriptions.push(launcher.provide({
     async search(query, { scoped, limit }) {
       await ready;
-      if (!started || (!query.trim() && !scoped)) return [];
+      if (!started || kept.here.on === false || (!query.trim() && !scoped)) return [];
       const all = await list('find');
       if (!all) return [];
       const found = query.trim() ? find(all.pool, query, meant(all.pool, query, kept.shared.learned, id => !!windows.byId(id))) : all.pool;
       return found.slice(0, scoped ? limit : Math.min(limit, 6)).map(r => ({ id: r.id, title: r.title || r.name, subtitle: r.name, ...(r.window?.application_path ? { icon: { file: r.window.application_path } } : {}), actions: [{ id: 'switch', title: tr('launcher.switch') }] }));
     },
     async action(id, _action, { query }) {
+      await ready;
+      if (!started || kept.here.on === false) return { close: true };
       const all = await list('find'), item = all?.pool.find(r => r.id === id);
       if (!item) return { toast: tr('error.resource_missing'), refresh: true };
       if (query.trim() && find(all!.pool, query)[0] !== item) learn(query, item);

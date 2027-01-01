@@ -43,6 +43,11 @@ export function keeping(ports: Ports) {
     get shared() { return values.shared; }, get displays() { return values.displays; }, get here() { return values.here; }, get now() { return values.now; }, get files() { return values.files; },
     get device() { return device; }, get state() { return state; },
     fill(kept: Kept): void { Object.assign(values, { shared: kept.shared, displays: kept.displays, here: kept.here, now: kept.now, files: kept.files }); device = kept.device ?? device; state = kept.state; for (const name of ['shared', 'displays', 'here', 'now', 'files'] as const) tell(name); },
+    /** Updates data brought in by a late 0.3.0 account backfill without touching live `here` or `now`. */
+    applyBackfill(kept: Kept): void {
+      values.shared = kept.shared; values.displays = kept.displays; values.files = kept.files; state = kept.state;
+      for (const name of ['shared', 'displays', 'files'] as const) tell(name);
+    },
     setDevice(next: Device): void { device = next; },
     put,
     change: (make: (shared: Shared) => Partial<Shared>): Promise<void> => put('shared', { ...values.shared, ...make(values.shared) }),

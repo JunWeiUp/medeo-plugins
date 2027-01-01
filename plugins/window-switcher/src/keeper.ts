@@ -56,9 +56,9 @@ export interface Ports {
   flush(): Promise<void>;
 }
 /** Everything one step did. `came`: when these windows had come back by themselves. */
-interface Step { moved: Move[]; hid: string[]; shown: string[]; was: Workspace | undefined; focus?: string; came?: number }
+interface Step { token?: number; moved: Move[]; hid: string[]; shown: string[]; was: Workspace | undefined; focus?: string; came?: number }
 /** What there is to tell about it. `shown`: windows that were out of sight and are back. */
-export interface Done { focus?: string; moved: number; hid: number; shown?: number; suggested: boolean; stubborn: string[] }
+export interface Done { token?: number; focus?: string; moved: number; hid: number; shown?: number; suggested: boolean; stubborn: string[] }
 const STEPS = 10;
 /** Whoever drags a window has let it go by then. A window that is in view this long was brought back by the user: before that it may
  * be Medeo that ends and shows all of them. */
@@ -67,9 +67,15 @@ const DRAG_MS = 500, BACK_MS = 5000;
 const TOGETHER_MS = 10_000;
 
 export function keeper(ports: Ports) {
-  const known = ports.windows, history: Step[] = [], seen = new Map<string, number>();
+  const known = ports.windows, history: Step[] = [], seen = new Map<string, number>(), steps = new Map<number, Step>();
+  let stepSeq = 0;
   /** `other`: another set of displays was there in between, and the system may have moved windows to them. */
   let shape = '', other = false, on = false, work: Promise<unknown> = Promise.resolve(), joint: Step | undefined, began: number | undefined;
+  const rememberStep = (step: Step) => {
+    if (step.token === undefined) return;
+    steps.set(step.token, { ...step, moved: step.moved.map(m => ({ ...m })), hid: [...step.hid], shown: [...step.shown] });
+    if (steps.size > STEPS) steps.delete(steps.keys().next().value!);
+  };
   /** One thing after the other: a look at the windows must not see half of a switch. */
   const alone = <T>(job: () => Promise<T>): Promise<T> => { const next = work.then(job); work = next.catch(() => {}); return next; };
   /** Steps that belong together are undone together: a window goes back to where it was before the first one. */
@@ -249,30 +255,74 @@ export function keeper(ports: Ports) {
       await known.look(windows);
       const screens = await ports.screens(), was = ports.workspace(), main = new Set(workspace.containers.filter(c => c.priority === 'main').map(c => c.id));
       shape = shapeOf(screens);
-      const { goal, suggested } = areas(screens, workspace);
-      const todo = plan({ windows, placed: ports.assigned(windows, workspace), containers: new Set(workspace.containers.map(c => c.id)), main, goal, ...(keep ? { keep } : {}), leave: ports.leave, aside: ports.aside, loose, unsure: known.unsure });
+      const { goal, suggested } = areas(screens, workspace), placed = ports.assigned(windows, workspace), boxes = new Set(workspace.containers.map(c => c.id));
+      const todo = plan({ windows, placed, containers: boxes, main, goal, ...(keep ? { keep } : {}), leave: ports.leave, aside: ports.aside, loose, unsure: known.unsure });
       if (!todo) return undefined;
-      const step: Step = { moved: [], hid: [], shown: [], was, focus: windows.find(w => w.focused)?.id };
-      await ports.setWorkspace(workspace);
-      known.settle(only ? windows.filter(w => only.has(w.id)) : windows);
+      const mine = windows.filter(w => boxes.has(placed.get(w.id)?.container ?? '') && !ports.aside(w));
+      const alreadyVisible = new Set(mine.filter(w => !w.parked && !asleep(w)).map(w => w.id));
+      const token = ++stepSeq, step: Step = { token, moved: [], hid: [], shown: [], was, focus: windows.find(w => w.focused)?.id };
+      let commit = false;
       try {
         const { moved, stubborn } = await arrange(windows, ports.repositions() ? todo.place.filter(m => !only || only.has(m.id)) : [], screens, true);
         step.moved = moved;
         const come = [...new Set([...todo.show, ...(focus && windows.some(w => w.id === focus && w.parked) ? [focus] : [])])];
+        const restored = new Set<string>();
         if (come.length) {
-          const rows = await bringBack(windows, come);
-          step.shown = rows.filter(r => r.by).map(r => r.id);
+          const rows = await bringBack(windows, come), failedShow = rows.filter(r => r.error);
+          for (const r of rows) if (!r.error) restored.add(r.id);
+          step.shown = rows.filter(r => !r.error && r.by).map(r => r.id);
+          // At least one target window must be confirmed visible before changing workspace or hiding old windows.
+          const visibleCount = alreadyVisible.size + come.filter(id => restored.has(id)).length;
+          if (visibleCount === 0) {
+            if (step.moved.length) {
+              const reverted = await put(step.moved.map(m => ({ id: m.id, from: m.to, to: m.from })), []);
+              for (const { id, to } of reverted.moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
+            }
+            throw new Error(failedShow[0]?.error ?? 'application_busy');
+          }
           // A hidden window takes its place only when it is back: until then Medeo says what was asked for, not what the app allows.
-          const off = moved.filter(m => rows.some(r => r.id === m.id && r.frame && !displays.close(r.frame, m.to))).map(m => todo.place.find(p => p.id === m.id)!);
+          const off = moved.filter(m => rows.some(r => !r.error && r.id === m.id && r.frame && !displays.close(r.frame, m.to))).map(m => todo.place.find(p => p.id === m.id)!);
           const late = await arrange(windows, off, screens, false);
           step.moved = moved.map(m => late.moved.find(l => l.id === m.id) ?? m);
           stubborn.push(...late.stubborn.filter(app => !stubborn.includes(app)));
         }
-        // Somebody who went on to a window meanwhile keeps it.
+        // Somebody who went on to another switch or window meanwhile keeps it; do not clobber workspace or hide old windows.
+        if (!wanted()) {
+          if (step.moved.length || step.shown.length) { commit = true; rememberStep(step); }
+          return undefined;
+        }
+        await ports.setWorkspace(workspace);
+        known.settle(only ? windows.filter(w => only.has(w.id)) : windows);
         if (hiding !== 'off' && wanted()) step.hid = await hide(windows, todo.hide.filter(id => id !== focus && (!only || only.has(id))), hiding);
         coming.clear();
-        return { focus: focus && windows.some(w => w.id === focus) ? focus : todo.focus, moved: step.moved.length, hid: step.hid.length, shown: step.shown.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
-      } finally { took(step); void ports.flush().catch(() => {}); }
+        commit = true; rememberStep(step);
+        const usable = (id: string | undefined) => !!id && windows.some(w => w.id === id) && (!come.includes(id) || restored.has(id));
+        const fallback = mine.find(w => alreadyVisible.has(w.id) || restored.has(w.id))?.id;
+        const nextFocus = usable(focus) ? focus! : usable(todo.focus) ? todo.focus : fallback ?? todo.focus;
+        return { token, focus: nextFocus, moved: step.moved.length, hid: step.hid.length, shown: step.shown.length, suggested: moved.length > 0 && suggested.length > 0, stubborn };
+      } finally { if (commit) took(step); void ports.flush().catch(() => {}); }
+    }),
+    /** Rolls back a specific `show` step whose follow-up activation failed: restores hidden windows and active workspace while preserving
+     * any window the user focused in the meantime. */
+    rollback: (token: number, windows: readonly Window[]) => alone(async (): Promise<{ focus?: string }> => {
+      const step = steps.get(token);
+      if (!step) return {};
+      steps.delete(token);
+      const at = history.findIndex(s => s.token === token);
+      if (at >= 0) history.splice(at, 1);
+      if (joint?.token === token) joint = undefined;
+      for (const { id } of step.moved) twice.delete(id);
+      const here = new Map(windows.map(w => [w.id, w])), active = windows.find(w => w.focused)?.id;
+      const { moved } = await put(step.moved.filter(m => here.has(m.id) && displays.close(here.get(m.id)!.frame, m.to)).map(m => ({ id: m.id, from: m.to, to: m.from })), []);
+      for (const { id, to } of moved) { const b = known.of(id); if (b) known.edit(b, b.before && displays.close(b.before, to) ? { before: undefined, at: undefined } : { at: to }); }
+      const come = step.hid.filter(id => here.get(id)?.parked);
+      // Never re-hide a window that the user selected in the meantime.
+      const away = step.shown.filter(id => id !== active && here.has(id) && !here.get(id)!.parked && !asleep(here.get(id)!));
+      if (come.length) await back(windows, come);
+      if (away.length) await hide(windows, away, 'auto');
+      if (step.was?.id !== ports.workspace()?.id) await ports.setWorkspace(step.was);
+      await ports.flush();
+      return !active && step.focus && here.has(step.focus) ? { focus: step.focus } : {};
     }),
     /** Windows that came because their app was opened for this container, to the place it has. */
     bring: (container: string, ids: readonly string[], windows: readonly Window[], workspace: Workspace) => alone(async (): Promise<Done> => {

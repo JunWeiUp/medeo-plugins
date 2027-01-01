@@ -53,6 +53,12 @@ export interface Hidden { id: string; by?: 'application' | 'corner' | 'minimize'
 export interface Placed { id: string; frame?: WindowFrame; resized?: boolean; error?: string }
 
 /** What this Medeo can do. */
+export type StartReason = 'startup' | 'command' | 'launcher' | 'open' | 'wake' | 'recover' | 'enable' | 'install';
+export interface PlatformState { keep_running: boolean; turned_on: boolean; start_reason: StartReason }
+export type OldAccountRead =
+  | { status: 'ready'; records: readonly { id: string; fields: Record<string, unknown> }[]; account?: string }
+  | { status: 'waiting' | 'signed_out' | 'off' | 'failed' };
+
 export interface Able {
   /** Hide windows and put many of them into place. */
   arrange: boolean;
@@ -61,8 +67,8 @@ export interface Able {
   keys: boolean; act: boolean; input: boolean;
   /** Records of the account; whether in a collection of their own is found out by asking. */
   sync: boolean;
-  /** Open an app, also without going to it; a newer table of apps; whether Medeo keeps this plugin running. */
-  launch: boolean; catalog: boolean; keepRunning: boolean;
+  /** Open an app, also without going to it; a newer table of apps; whether Medeo keeps this plugin running, and its live state. */
+  launch: boolean; catalog: boolean; keepRunning: boolean; platformState: boolean;
 }
 export async function ableTo(): Promise<Able> {
   // Before Medeo commits a newly-booted instance, capabilities.list fails with stale_instance:
@@ -72,7 +78,7 @@ export async function ableTo(): Promise<Able> {
   const has = (...methods: string[]) => methods.every(m => have.has(m)), own = (...names: string[]) => has(...names.map(n => `window_management.${n}`));
   return {
     arrange: own('set_frames', 'hide', 'show'), apps: own('apps'), keys: own('keys', 'key_events', 'key_ack'), act: own('act'), input: own('input_source'),
-    sync: has('storage.sync_state', 'storage.sync_enable', 'storage.sync_put', 'storage.sync_list'), launch: has('applications.launch'), catalog: has('applications.catalog'), keepRunning: has('platform.keep_running'),
+    sync: has('storage.sync_state', 'storage.sync_enable', 'storage.sync_put', 'storage.sync_list'), launch: has('applications.launch'), catalog: has('applications.catalog'), keepRunning: has('platform.keep_running'), platformState: has('platform.state'),
   };
 }
 
@@ -118,6 +124,8 @@ export const native = {
   launched: async () => { const { launch } = await applications.state(); return { launch }; },
   /** Of installed apps, by the ids `installed` gives; those that are still being drawn are left out. */
   appIcons: async (ids: string[]) => { const { icons, pending } = await applications.icons(ids); return { icons, pending }; },
+  /** Authoritative live Host state for this official plugin. */
+  platformState: () => capabilities.invoke<PlatformState>('platform.state'),
 };
 export type Native = typeof native;
 /** The newer table of apps, as Medeo has downloaded and checked it; undefined when it never has. */
@@ -140,6 +148,19 @@ export async function oldRecords(): Promise<{ id: string; fields: Record<string,
     if (!page.next || page.next === after) return out;
     after = page.next;
   }
+}
+/** Reads 0.3.0 account records while distinguishing not-ready, signed-out, off, failed and confirmed empty. */
+export async function oldAccount(): Promise<OldAccountRead> {
+  let state: { enabled: boolean; status: string; last_synced_at: number | null };
+  try { state = await capabilities.invoke('storage.sync_state', {}); } catch { return { status: 'failed' }; }
+  if (state.status === 'signed_out') return { status: 'signed_out' };
+  if (!state.enabled || state.status === 'off') return { status: 'off' };
+  if (state.last_synced_at === null) return { status: 'waiting' };
+  try {
+    const records = await oldRecords();
+    const mark = records.find(r => r.id === 'account')?.fields.mark;
+    return { status: 'ready', records, ...(typeof mark === 'string' && mark ? { account: mark } : {}) };
+  } catch { return { status: 'failed' }; }
 }
 export const code = (error: unknown): string => (error instanceof Error ? error.message : String(error)) || 'failed';
 /** The first of these an error names. */

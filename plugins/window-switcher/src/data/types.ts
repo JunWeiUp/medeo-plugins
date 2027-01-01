@@ -163,6 +163,7 @@ export interface Now {
 export interface Target { id: string; kind: 'file' | 'folder'; name: string }
 /** By container. Medeo keeps the paths and gives ids for them that are good here only. */
 export type Files = Record<string, Target[]>;
+export type OldAccountStatus = 'waiting' | 'signed_out' | 'off' | 'failed' | 'done';
 /** `wm.state`: there is one as soon as everything of 0.3.0 was taken over, or there was nothing. */
 export interface State {
   format: 1;
@@ -172,6 +173,8 @@ export interface State {
     skipped: { containers: number; parts: string[] };
     /** The records that came out of it, by which another device knows not to bring them back once they were deleted. */
     ids: string[];
+    /** Status of bringing over 0.3.0 records from the account: retried per account until confirmed read or empty. */
+    account?: { status: OldAccountStatus; marks?: string[]; checked?: string[] };
   };
   /** Prints of titles 0.3.0 had learned letters for, until the window is seen again. */
   prints?: { salt: string; titles: Record<string, string> };
