@@ -1,0 +1,12 @@
+/* One2X's toast in its inverse form (@one2x/ui Toast, variant "inverse"). The margin is `MARGIN` in src/toast.ts, for the shadow. */
+html, body { height: 100%; background: transparent; overflow: hidden; user-select: none; cursor: default; }
+#toast { position: absolute; left: 0; top: 0; margin: 24px; display: flex; align-items: center; gap: var(--space-s1); width: max-content; max-width: 640px; min-height: 40px; padding: 0 var(--space-s2) 0 var(--space-s4);
+  border-radius: var(--shape-radius-12); background: var(--color-surface-inverse-surface); color: var(--color-surface-inverse-on-surface); box-shadow: 0 6px 18px light-dark(rgba(0,0,0,.22), rgba(0,0,0,.5));
+  opacity: 0; transform: translateY(6px); transition: opacity .14s linear, transform .14s ease-out; }
+#toast.in { opacity: 1; transform: none; }
+.text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: var(--space-s2) var(--space-s2) var(--space-s2) 0; overflow-wrap: anywhere; }
+.text b { font-weight: 700; }
+#toast button { flex: none; min-height: 28px; height: 28px; margin: 0; padding: 0 var(--space-s2); border: 0; border-radius: var(--shape-radius-8); background: none; color: inherit; font-weight: var(--type-label-large-prominent-weight); }
+#toast button:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+#toast button:focus-visible { outline-color: currentColor; outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }

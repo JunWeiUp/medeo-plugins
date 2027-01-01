@@ -1,0 +1,134 @@
+{
+ "containers": {
+  "version": 1,
+  "containers": [
+   {
+    "id": "75b6d0fc-e1f5-4afc-a367-765000d11cde",
+    "slot": 1,
+    "name": "查",
+    "rules": [
+     {
+      "app": "Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "afed6e59-7f23-48ee-a254-9fd975f9da2d",
+    "slot": 2,
+    "name": "medeo",
+    "rules": [
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ],
+      "title": "medeo"
+     }
+    ]
+   },
+   {
+    "id": "eb093503-41d5-4af3-9b8b-5d364f1d76a9",
+    "slot": 3,
+    "name": "微信",
+    "rules": [
+     {
+      "app": "微信",
+      "ids": [
+       "com.tencent.xinWeChat"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "6b0db715-aae8-44f1-bf9c-069f82b0478f",
+    "slot": 5,
+    "name": "Acme Notes",
+    "rules": [
+     {
+      "app": "Acme Notes",
+      "ids": [
+       "com.acme.notes"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "containers.backup": {
+  "version": 1,
+  "containers": [
+   {
+    "id": "75b6d0fc-e1f5-4afc-a367-765000d11cde",
+    "slot": 1,
+    "name": "查",
+    "rules": [
+     {
+      "app": "Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "afed6e59-7f23-48ee-a254-9fd975f9da2d",
+    "slot": 2,
+    "name": "medeo",
+    "rules": [
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ],
+      "title": "medeo"
+     }
+    ]
+   },
+   {
+    "id": "eb093503-41d5-4af3-9b8b-5d364f1d76a9",
+    "slot": 3,
+    "name": "微信",
+    "rules": [
+     {
+      "app": "微信",
+      "ids": [
+       "com.tencent.xinWeChat"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "6b0db715-aae8-44f1-bf9c-069f82b0478f",
+    "slot": 5,
+    "name": "Acme Notes",
+    "rules": [
+     {
+      "app": "Acme Notes",
+      "ids": [
+       "com.acme.notes"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "choices": {
+  "version": 2,
+  "salt": "2a7be862-f351-4b8d-abf6-646b3ccdd10f",
+  "choices": [
+   {
+    "text": "secret 工资",
+    "app": "com.google.chrome",
+    "print": "2dde29a52ea04cbd"
+   },
+   {
+    "text": "me",
+    "app": "com.microsoft.vscode",
+    "print": "2d383d6db6791b1a"
+   }
+  ]
+ }
+}

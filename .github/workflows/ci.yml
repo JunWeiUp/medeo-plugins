@@ -38,7 +38,7 @@ jobs:
           path: dist/*.medeoplugin
           retention-days: 7
 
-  # The rules by which Window Switcher knows windows again are played back on Windows as well (tests/recordings). `verify` does it
+  # The rules by which Window Management knows windows again are played back on Windows as well (tests/recordings). `verify` does it
   # on Linux, `verify-macos` on macOS.
   replay-windows:
     runs-on: windows-latest

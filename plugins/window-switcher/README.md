@@ -1,110 +1,185 @@
-# Window Switcher
+# Window Management
 
-See the windows of every app at the side of the screen, and switch to exactly the one you want — not just to its app.
+A sidebar at the left edge of the screen lists every open window. Click one, press ⌘Tab, or type two or three letters, and you are in exactly the window you want, not just in its app.
 
-## Three ways in
+Needs Medeo 0.1.94 or later, on macOS or Windows.
 
-- **The edge of the screen.** Rest the pointer at the left side of any display and the list slides out, grouped by app. Click a window to bring it forward; move away and the list is gone. It never takes the keyboard from the app you are typing in.
-- **⌥Tab, on Windows Alt+`** (the key above Tab)**.** Hold ⌥ or Alt and press the other key to go through the windows, most recent first; Shift goes back, the arrow keys work too. The list opens on the display the pointer is on. Let go to switch, Esc to stay. A quick tap goes straight back to the window before this one.
-- **The launcher.** Type part of a title or an app's name to find a window, or `windows` to see them all.
+## Turning it on
 
-## Find a window by typing
+It is off until you want it. Choose “Window Management…” in Medeo's menu: it says what it reads, what it does not, and what changes. Before you click “Turn On” it reads nothing and takes no key.
 
-Click the field at the top of the list at the side and type; the list then stays until you choose a window, press Esc, or click elsewhere. The list of ⌥Tab has the same field: type a letter while you hold ⌥, or click the field; from then on the list stays when you let go of ⌥, and Return switches. In the list of Show All Windows you can type right away. The initials of an app come first: `vsc` is VS Code. The name an app has on the other system or in another language works too: 微信 and WeChat find the same one. The next time you type the same letters, the window you chose comes first, also after a restart.
+![What it says before it is on](media/en/intro.png)
 
-![Finding a window by typing](media/en/find.png)
+macOS asks for one permission, Accessibility, under System Settings › Privacy & Security. It goes on by itself once that is given, without a restart. Windows needs none.
 
-A number says which display a window is on when it is not this one, counted from the left. Minimized windows and windows of hidden apps are greyed and marked, and come back when you choose them.
+The sidebar then slides out once by itself for five seconds. After that, move the pointer to the left edge of a screen to bring it out, and away to let it go.
 
-It needs Medeo 0.1.91 or later, on macOS or Windows.
+## Getting to a window
 
-## Containers
+| How | macOS | Windows |
+|---|---|---|
+| Sidebar: touch the left edge, click a row | pointer | pointer |
+| Switcher: hold the first key, tap the second, let go | ⌘Tab | Alt+Tab |
+| Only the windows of the current app | ⌘\` | Alt+\` |
+| Search: a few letters, then Return | ⌃Space | Ctrl+Shift+Space |
+| Search while a key is held: type, let go | Fn | right Alt |
+| Numbers: hold it, type one or two digits, let go | ⌥ | Alt |
+| Switch workspaces | ⌃⌥1–9 | Ctrl+Win+1–9 |
 
-A container is a fixed place with a number from 1 to 9 that windows go into by themselves. **⌃1** (Alt+1 on Windows) switches to the window in container 1, wherever it is in the list just now.
+Every one of these can be changed in the settings, and all of them use the same list of windows.
 
-![Containers in the list at the side](media/en/containers.png)
+### The sidebar
 
-- **Put a window in:** point at it in the list at the side, click ⋯ (or right-click) and choose a number: for every window of the app, or only those whose title contains a text. Windows like it go there from then on, also after a restart.
-- **Switch:** ⌃ and the number, or click the container's name. With several windows in it, pressing again goes through them. With none, it opens the app of the first rule that has no window and goes to the window when it comes; if you have gone elsewhere meanwhile, it leaves you there.
-- **One line or more:** a container with one window is one line, with its number and key; with several, its name stands above them.
-- **Change:** ⋯ after the container's name (with one window: ⋯, then Edit Container…) renames it, gives it another number, removes a rule or the container. The others keep their numbers.
-- A window is in one container at most. A rule with a title comes before one for the whole app, and a window you moved by hand stays there until it closes.
+![The sidebar](media/en/sidebar.png)
 
-Only numbers that have a container are taken. A key that is taken already is crossed out: on Windows whichever program has it, on macOS only when Medeo itself or another plugin does.
+One row per window. What is unusual about one is said in words at its end: minimized, hidden, not responding, out of reach. Unread counts come from the icon in the Dock on macOS, and from a title that begins with “(3)” on Windows. The sidebar lies over your windows and never takes the keyboard from the app you type in.
 
-**Another app reacts to the same keys?** macOS does not say that another app uses them, so both do what they do: ⌃2 goes to container 2 and also takes a screenshot, for example. Set Keys for containers to ⌃⌥ with the number in the plugin's settings. The same goes for the shortcut of a workspace: give it another one.
+- **Using a window never changes the order.** A new one comes last in its group. Drag a row, or the title of a group, to change it; that lasts across restarts.
+- **Grouping and range**, at the top right: by app, by purpose or without groups; everything, only this display, or only the current desktop. Each display has a sidebar with settings of its own. When only some windows are listed, the bottom says how many are not.
+- **Pin** it to keep it. Two fingers to the left put it away for now, and the left edge brings it back.
+- **Right-click a row** to close, minimize, hide or quit, to put it into the stash, or to leave its app out of the sidebar. “Close” is also there when the pointer rests on a row. An app that asks whether to save is brought to the front.
 
-### One app, two systems
+### The switcher
 
-微信 put into a container on a Mac is known as WeChat on Windows. The plugin knows about 50 common apps. Add your own under ⋯ on a window, Other names…, with the name the app has on the other system.
+![The switcher](media/en/switcher.png)
+
+- A quick tap goes straight back to the window before, without a list.
+- Type while you hold it to search. The list then stays when you let go, and Return switches.
+- Hold W, Q, M or H for half a second to close, quit, minimize or hide what is chosen. A tap is a letter.
+- Apps without a window come last. Choosing one is a click on its icon in the Dock.
+
+### The search
+
+![The search](media/en/search.png)
+
+- First letters of the app and the title come first, Chinese by the first letters of its pinyin. The start of a word, letters in the middle and one wrong letter are found as well.
+- An app is known by its other names too: 微信 and WeChat are the same.
+- The same windows and the same letters always give the same order. How recently a window was used does not count.
+- **Teach it once**: choose a result that is not the first, and the next time the same letters lead there, whatever its title is by then and also after a restart. Only up to three letters are remembered, and each can be deleted in the settings.
+- The panel is on the display your pointer is on. Your Latin keyboard is chosen while it is open, and your own again afterwards.
+- Where ⌃Space changes the input source, the search uses ⌃⇧Space instead, and says so once.
+
+### Numbers
+
+![Numbers while ⌥ is held](media/en/numbers.png)
+
+Hold ⌥ and every row shows its number: 1 to 9 and 0 for the first group, tens, twenties and so on for the next ones. Type it, then let go. Typed fast enough the sidebar does not even slide out. The sidebar comes out on the display your pointer is on; where two displays are grouped differently, the numbers are those of that one.
 
 ## Workspaces
 
-A workspace is a group of containers that come to the front together. Without one, everything stays as it was.
+A workspace is a set of windows in a few groups by what they are for, such as “Ask AI”, “Writing” and “Research”. Save it once, and one click opens all of it and puts everything in its place.
 
-- **Save:** run Save Windows as a Workspace in the launcher. Each app on screen gets a container; those that have one keep it. You see which containers it will hold before anything is saved.
-- **Switch:** click its name at the top of the list at the side, or press the shortcut you gave it. Its windows go to their places, and the others are hidden. A hidden window is still in the list, and a click brings it back; when Medeo ends, all of them come back. Windows you open later are not hidden. A window you minimized stays so.
-- **Change:** ⋯ on its name renames it, sets a shortcut, chooses its containers, changes the order or removes it. Its containers stay.
+### Save what is on screen
 
-![Workspaces in the list at the side](media/en/workspaces.png)
+![Save as Workspace](media/en/save.png)
 
-With a workspace the list has two more places: In no container, and Set aside, for windows you put off for later. A container can also be limited to a number of windows: those used last stay, the others are set aside or stack behind.
+Arrange your windows and click “Save as Workspace” at the bottom of the sidebar. The groups come from where the windows are, and have names already: type to change one, and press Return. Windows that were only open for a moment are left out.
 
-### Places
+From then on the sidebar is grouped by purpose.
 
-⋯ on a container, then Place on the display…: a half, a third, a quarter or all of a display, an area you draw, or simply where its window is now. It is kept as a part of the display, so another resolution changes nothing. Saving a workspace keeps where its windows are.
+- **Another group**: drag a row, or the window itself, onto a group of the sidebar. It belongs there from then on, also after it was closed and opened again. The line that says so can undo it. What belongs nowhere is under “Unassigned”.
+- **What is not open** stays as a grey row. Click it to open it. For an app that is not installed there is a link to download it.
 
-![Choosing the place of a container](media/en/place.png)
+### Launch and switch
 
-- **Every set of displays has its own places.** Plug one in or out, and the windows go where they belong with these. A set you have not arranged yet gets a suggestion; change it once and it is kept. Locking and unlocking moves nothing.
-- **After a restart** of an app or of Medeo, windows go back to their containers and places, also those you put somewhere by hand. One that cannot be told from another is not moved: it is listed in no container until you put it somewhere once.
-- **Changed your mind?** At the top of the list: Undo takes back the last move as a whole, Show all, As before (every window back to where it was before anything was arranged, also after a restart), and Pause. Show all and As before leave the workspace: apps you open again and displays you plug in put nothing in place after that, until you go to a workspace again.
-- **An app you want to keep for yourself:** tick Never move or hide under ⋯ on its window.
+![How far a launch is](media/en/launch.png)
 
-### Open with files and addresses
+Click a workspace, or press ⌃⌥ and a digit. Apps that are not open are opened one after another, and each window goes to its place when it comes. The panel at the bottom right says how far it is, and can stop it. It never takes your keyboard: click a window that is there already, and you stay in it.
 
-⋯ on a container, then Files and addresses to open…, attaches up to 8 files, folders and addresses. When the container has no window, its number opens them with the first of its apps that is installed, waits for the window, puts it in place and goes to it. ⋯ on a workspace has Open what is not open: all of it at once, in place, with a single change of the keyboard at the end.
+- Once everything has a result, only what did not work out is listed, with one thing to do about each: “This Is It”, wait, try again, download, or skip.
+- A window that cannot be told from another one is not moved. You are asked once, and it is known afterwards.
+- When you switch, these windows take their places and the others are put away. Those are still in the sidebar, and a click goes to where they belong. A window you minimized yourself stays minimized.
+- The name at the top of the sidebar also has “Arrange Again”, “Show All Windows”, and the way back to where everything was before.
 
-- Only you choose a file, in the system's dialog; the plugin never learns its path. Programs and scripts cannot be attached. Addresses are https, http, obsidian, vscode and slack.
-- Not installed, not opened, busy, a file that is gone, one that is refused, no window, or a window with another title: it says which. When an app asks you to sign in first it waits longer, a minute at most.
+### Where the groups are
 
-Windows move by themselves at four moments only: a workspace is shown, an app was opened again, the displays changed, Medeo was started. Full screens are left alone.
+![The layout](media/en/layout.png)
 
-Hiding, arranging and attaching files need a Medeo that can do it. On an earlier one a workspace only comes to the front, and these choices are not there.
+Before the first launch on a computer you see where each group will be. Drag the line between two, or start from where your windows are now; “Adjust Layout…” brings it back later. Every set of displays has a layout of its own, and it only counts on this computer. Layouts of your other computers can be looked at, and be a start for this one.
 
-## The same on every device
+**Auto-reposition**: windows are only moved after you launch a workspace, reopen an app, restart the computer, or connect a display. It says how many were moved, can undo all of it, and can be turned off. A full-screen window is not moved.
 
-On by itself once you are signed in to Medeo: every device signed in to the same account uses one set, and the same number leads to the same container on each. To see how it stands or to turn it off: ⋯ on a container, then Sync across devices…, or Same Containers on Every Device in the launcher.
+### Edit
 
-![The same on every device](media/en/sync.png)
+![Editing a workspace](media/en/workspace.png)
 
-- **Goes along:** containers (number, name, apps, the title text you typed, how many windows they hold, addresses), workspaces (name, containers, order, shortcut; macOS and Windows each have their own shortcut), and names of apps you added.
-- **Stays on this computer:** window titles, attached files, places on the display, and what you typed to find a window.
-- **Changed on two devices at once:** different things are both kept; of the same thing the later change counts. Without a connection everything works as usual and is sent later.
-- **The same number twice:** the container that was made first keeps it, the other gets a free one, and it says so once. If both devices made a container with the same number for the same app, they become one. When all 9 numbers are taken, containers of other devices are not added here and not removed there; the window says how many.
-- **Removing:** what you remove on one device is removed on the others. Before most of what is in your account goes at once (3 or more), Medeo asks you, and keeps it until then.
-- A change from another device changes containers and workspaces and moves none of your windows. When the workspace that is shown is removed elsewhere, the windows it hid come back.
-- A container or workspace can be about 4 KB. One with many long addresses may be more; it stays on this computer only, and the window says so.
-- Turn it off and this computer stops. What both sides have stays. What you remove here while it is off comes back when you turn it on again.
-- **Another account:** when somebody signs in to Medeo with another account on this computer, it turns off, also after you come back. Turn it on again; only then Medeo asks first, because what is on this computer by then is added to your account.
+Click the name at the top of the sidebar and choose “Edit…”. Everything counts at once; there is no button to save.
+
+- A workspace: its name, icon, shortcut and order, and whether launching it opens what is not open.
+- A group: which apps it takes, or only windows with certain words in the title. Browsers and terminals can go in as a kind. How important it is, how many windows it holds, and which folders, files and addresses are opened with it.
+- A deleted workspace can be restored for 30 days. Deleting the one in use brings back every window that was put away for it.
+
+### The stash
+
+For a window you want out of the way: right-click it and choose “Stash”, or drag it to the bottom of the sidebar. It is out of sight at once, and in the stash whatever workspace you switch to. One click brings it back.
+
+### No window is ever lost
+
+When Medeo quits, when this is turned off, or when something breaks, every hidden window comes back.
 
 ## Settings
 
-Which side of the screen, and the edge and the shortcut each on or off. When a workspace is shown, the other windows can be hidden, minimized or left alone. The keys for containers can be ⌃, ⌥ or ⌃⌥ with the number, or off; on Windows they start as Alt, because browsers and editors change tabs with Ctrl and a number. ⌘Tab on macOS and Alt+Tab on Windows stay the way the system has them; Windows gives Alt+Tab to no other program.
+Choose “Window Management…” in Medeo's menu, or run it from the launcher.
 
-## What it does not do
+![Settings](media/en/settings.png)
 
-- Places, attached files and what you typed to find a window do not go to other devices.
-- Switching to a workspace by itself opens no app, and has nothing to do with Spaces or virtual desktops.
-- macOS cannot hide a single window of an app: it goes to a corner of the display, where 1 pixel of it stays in view, or is minimized where the corner borders on another display.
-- On Windows a hidden window is minimized: its button stays on the taskbar and brings it back as well. Windows that run as administrator are neither moved nor hidden. Consoles, terminals and script programs cannot be opened with files or addresses.
-- Some apps do not become as small as an area. Their windows stay in view.
-- With nothing attached, opening an app opens just the app, and one that is open already, only without a window whose title fits, is not opened again.
-- An app may open a file or address in a window it has. There are no command line arguments, and no choice of a Chrome profile.
-- Attached files are for this computer only.
-- macOS: a window on another Space appears once you have been on that Space since Medeo started: macOS does not tell apps about it earlier.
-- When the system does not bring a window forward, the list says so. It never switches to a different one instead.
+- **Workspaces**: see “Edit” above. Recently deleted ones are here as well.
+- **General**: take over ⌘Tab, auto-reposition, slide out over full-screen apps, swipe down from the top edge of the trackpad, syncing, and turning it all off.
+- **Shortcuts**: change any of them; it says who uses one already. Add switchers of your own for one workspace, or one of its groups.
+- **Apps**: three switches each: show in the sidebar, may move its windows, and pause shortcuts while it is in front, for virtual machines and remote desktops.
+- **Hidden windows**: show an app again, or hide only windows with certain words in the title. You see which ones before you save.
+- **Learned letters**: delete them one by one.
 
-## Permissions
+Turn off “Take over ⌘Tab” and ⌘Tab and ⌘\` are the system's again at once. Switching windows is then on ⌥Tab and ⌥\` (Alt+\` and Ctrl+Alt+\` on Windows).
 
-Window management (to list other apps' windows, bring one forward, and move and hide them for a workspace; macOS asks for Accessibility, on newer versions called Device Control and Data Access, Windows for nothing), applications (the list of installed apps, only to open the one of a container and what you attached to it), global shortcuts, its own window, and storage: the containers you make (name, number, apps, and the title text you typed), workspaces, names of apps you added, the addresses and names of files attached to containers (never a path), what you typed to find a window and which one you chose, and whether the explanation of Accessibility was shown. Only titles and positions are read, never what is inside a window. Apart from the text you typed for a container, no title is saved as it reads. To remember what you chose, and to know a window again after a restart, this computer keeps a print of its title (a salted hash that does not show it), the print Medeo gives for its document, its position and its container: for 300 windows at most, and 30 days after they were last seen. Without a workspace nothing is kept of windows. Once you are signed in to Medeo, what is listed under The same on every device as going along is kept in your Medeo account, until you turn that off; nothing else is sent.
+## When the keys go back to the system
+
+When Medeo stops, quits or breaks, ⌘Tab is the system's at once. In these cases it is only for a while; the top of the sidebar says why, and the sidebar still works:
+
+- A password is being typed, and macOS lets no other program see the keyboard. It says which program that is.
+- An app you chose to pause the shortcuts for is in front.
+- On Windows, a window that runs as administrator is in front.
+- Accessibility was turned off: the sidebar only has a button to restore it, and goes on by itself after that.
+
+## Coming from Contexts
+
+Both use the same keys by default. If Contexts is running when you turn this on, you are asked who gets them: quit Contexts and use these, or leave the shortcuts off and only use the sidebar. In the second case you are asked once more when Contexts has quit.
+
+## Upgrading from 0.3.0
+
+- The sidebar is the new one. ⌘Tab does not change yet and ⌥Tab still works, until you click “Turn On” in the introduction.
+- Containers 1–9 become groups of the workspaces that used them, one copy for each. Those no workspace used become “Workspace 1”. Numbers become an order, and ⌃ with a digit is not used any more.
+- Windows you placed by hand, positions, attached files and addresses, and learned letters come along. The old data stays as it was.
+- While only some of your devices are upgraded, all of them work, but changes do not reach the others until they are upgraded as well.
+
+## The same on every device
+
+It is on once you are signed in to Medeo, and can be turned off under General in the settings.
+
+- **Synced**: workspaces and their groups (names, rules, order, shortcuts), the three switches of each app, windows that are not shown, app names you added, learned letters, and the name of this computer with its layouts, which other devices can see but not change.
+- **Only on this computer**: window titles, projects recognized from them, attached files, shortcuts, and how the sidebar is grouped, pinned and ordered.
+- Words you write yourself are synced, such as those of a title to hide. It says so where you write them.
+- Changes to different things on two devices are both kept; for the same thing the later one counts. It works offline too.
+- What another device changes never moves your windows right away. It counts from the next launch on, or when windows go back to their places.
+- When you delete most of what the account has at once, Medeo asks first and keeps it there until you confirm.
+- When another account signs in on this computer, syncing is turned off until you turn it on again.
+
+**On another computer** you are told how many workspaces came along when you sign in, and no window is touched before you click “Turn On Here”. Apps are the same ones as far as this system has them; for browsers and terminals the one you use here is taken; for others you choose once.
+
+## Limits
+
+- Projects recognized from titles stay on this computer, so on another one a window has to be dragged once more.
+- macOS cannot hide a single window of an app. It is moved to a corner of the screen, where one pixel of it stays visible. On Windows hidden means minimized.
+- On macOS a window on another desktop is sometimes only listed after you have been there.
+- An app without Accessibility support has one row: you can go to it, but it cannot be moved. Windows that run as administrator are listed on Windows, but cannot be changed.
+- Letters typed while Fn is held go to the search, so Fn+A, C, D and N of the system do not arrive. Choose another key if you need those. Many external keyboards keep Fn to themselves, and some input methods take it first, such as those you speak to while it is held. The settings say who does; the right ⌥ works there.
+- macOS cannot tell the left ⌃ apart, so only the right one can show the numbers, and does not say when Caps Lock is let go, so it cannot be held to type.
+- Some apps refuse to get as small as their place. Such a window stays on the screen.
+
+## Permissions and privacy
+
+- **Window management**: lists, switches, moves, closes and hides windows, and takes over the shortcuts you chose. It reads the title, size and position of windows and nothing inside them, and asks for neither screen recording nor input monitoring. Only your shortcuts are taken; every other key passes through and is neither recorded nor stored.
+- **Applications**: reads which apps run and are installed, for their icons and to open them.
+- **System info**: the system and the name of this computer, to tell your devices apart.
+- **Storage**: the settings and workspaces above. To know a window again after it was reopened, titles are kept on this computer: at most 400, and those not seen for 90 days are deleted. They are never uploaded.
+- **Windows of its own**: the sidebar, the panel, the line at the bottom, and the settings.

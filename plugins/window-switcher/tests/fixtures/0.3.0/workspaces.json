@@ -1,0 +1,491 @@
+{
+ "containers": {
+  "version": 1,
+  "containers": [
+   {
+    "id": "6c10039e-7a88-4c81-bd93-4b70f49af762",
+    "slot": 1,
+    "name": "查",
+    "rules": [
+     {
+      "app": "Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ab5f74b2-ce2c-44d7-aee1-7781f48b1396",
+    "slot": 2,
+    "name": "写",
+    "rules": [
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "7bd383cd-3b28-4327-82c5-a3c204718ab3",
+    "slot": 3,
+    "name": "问 AI",
+    "rules": [
+     {
+      "app": "Claude",
+      "ids": [
+       "com.anthropic.claudefordesktop"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "48328714-3d9c-460b-a9ce-151083caef25",
+    "slot": 4,
+    "name": "微信",
+    "rules": [
+     {
+      "app": "微信",
+      "ids": [
+       "com.tencent.xinWeChat"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "7b1eaab7-838f-4ab8-a29d-f3ef38244e9c",
+    "slot": 6,
+    "name": "Notion",
+    "rules": [
+     {
+      "app": "Notion",
+      "ids": [
+       "notion.id"
+      ]
+     },
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ],
+      "title": "README.md — medeo-docs"
+     }
+    ]
+   }
+  ]
+ },
+ "containers.backup": {
+  "version": 1,
+  "containers": [
+   {
+    "id": "6c10039e-7a88-4c81-bd93-4b70f49af762",
+    "slot": 1,
+    "name": "查",
+    "rules": [
+     {
+      "app": "Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ab5f74b2-ce2c-44d7-aee1-7781f48b1396",
+    "slot": 2,
+    "name": "写",
+    "rules": [
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "7bd383cd-3b28-4327-82c5-a3c204718ab3",
+    "slot": 3,
+    "name": "问 AI",
+    "rules": [
+     {
+      "app": "Claude",
+      "ids": [
+       "com.anthropic.claudefordesktop"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "48328714-3d9c-460b-a9ce-151083caef25",
+    "slot": 4,
+    "name": "微信",
+    "rules": [
+     {
+      "app": "微信",
+      "ids": [
+       "com.tencent.xinWeChat"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "7b1eaab7-838f-4ab8-a29d-f3ef38244e9c",
+    "slot": 6,
+    "name": "Notion",
+    "rules": [
+     {
+      "app": "Notion",
+      "ids": [
+       "notion.id"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "workspaces": {
+  "version": 2,
+  "workspaces": [
+   {
+    "id": "15e43a4f-dc7f-47b4-9692-b8cc44c248af",
+    "name": "写方案",
+    "containers": [
+     "6c10039e-7a88-4c81-bd93-4b70f49af762",
+     "ab5f74b2-ce2c-44d7-aee1-7781f48b1396",
+     "7bd383cd-3b28-4327-82c5-a3c204718ab3"
+    ],
+    "hotkey": {
+     "mac": "Control+Alt+1",
+     "windows": null
+    }
+   },
+   {
+    "id": "da997dab-5616-44c8-a3cb-4547e42c1905",
+    "name": "剪视频",
+    "containers": [
+     "ab5f74b2-ce2c-44d7-aee1-7781f48b1396",
+     "48328714-3d9c-460b-a9ce-151083caef25"
+    ],
+    "hotkey": {
+     "mac": "Control+Alt+2",
+     "windows": null
+    }
+   }
+  ],
+  "extras": {
+   "ab5f74b2-ce2c-44d7-aee1-7781f48b1396": {
+    "role": "main",
+    "urls": [
+     "https://example.com/spec"
+    ]
+   },
+   "6c10039e-7a88-4c81-bd93-4b70f49af762": {
+    "capacity": 1,
+    "overflow": "stack"
+   },
+   "48328714-3d9c-460b-a9ce-151083caef25": {
+    "capacity": 2,
+    "overflow": "stash"
+   }
+  }
+ },
+ "layouts": {
+  "version": 2,
+  "layouts": [
+   {
+    "displays": [
+     "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+     "9E3C1B52-0C4F-4A61-8E57-5D0C6B1E77AA"
+    ],
+    "regions": {
+     "6c10039e-7a88-4c81-bd93-4b70f49af762": null,
+     "7bd383cd-3b28-4327-82c5-a3c204718ab3": {
+      "display": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "area": [
+       0,
+       0,
+       1,
+       1
+      ]
+     },
+     "ab5f74b2-ce2c-44d7-aee1-7781f48b1396": {
+      "display": "9E3C1B52-0C4F-4A61-8E57-5D0C6B1E77AA",
+      "area": [
+       0,
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    "used": 1798702623504
+   },
+   {
+    "displays": [
+     "37D8832A-2D66-02CA-B9F7-8F30A301B230"
+    ],
+    "regions": {
+     "7bd383cd-3b28-4327-82c5-a3c204718ab3": {
+      "display": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "area": [
+       0,
+       0,
+       0.5,
+       0.5
+      ]
+     },
+     "6c10039e-7a88-4c81-bd93-4b70f49af762": {
+      "display": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "area": [
+       0,
+       0.5,
+       0.5,
+       0.5
+      ]
+     },
+     "ab5f74b2-ce2c-44d7-aee1-7781f48b1396": {
+      "display": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "area": [
+       0.5,
+       0,
+       0.5,
+       1
+      ]
+     }
+    },
+    "used": 1798702623231
+   }
+  ],
+  "current": "15e43a4f-dc7f-47b4-9692-b8cc44c248af",
+  "paused": true,
+  "leave": [
+   "com.tencent.xinwechat"
+  ]
+ },
+ "windows.3": {
+  "version": 2,
+  "salt": "36d65899-cdcd-478e-b2a3-9ae2612e16b9",
+  "windows": [
+   {
+    "id": "c2eb8387-8cb3-4baa-9339-7c55df61484b",
+    "win": "w1",
+    "app": "com.microsoft.vscode",
+    "doc": "",
+    "title": "3c2441b309c3cda2",
+    "only": false,
+    "open": true,
+    "seen": 1798702622133,
+    "pin": "ab5f74b2-ce2c-44d7-aee1-7781f48b1396",
+    "before": {
+     "x": 750,
+     "y": 40,
+     "width": 750,
+     "height": 940
+    },
+    "at": {
+     "x": 1500,
+     "y": 40,
+     "width": 2560,
+     "height": 1400
+    }
+   },
+   {
+    "id": "4f18c38d-c648-495c-9d83-fa3ece5ba7db",
+    "win": "w6",
+    "app": "com.tencent.xinwechat",
+    "doc": "",
+    "title": "34eb8a004c07929f",
+    "only": true,
+    "open": true,
+    "seen": 1798702622133,
+    "pin": "48328714-3d9c-460b-a9ce-151083caef25"
+   },
+   {
+    "id": "b467aa59-83e6-42fb-88d4-bd831134d0d8",
+    "win": "w7",
+    "app": "notion.id",
+    "doc": "",
+    "title": "899bf7eaeaf20363",
+    "only": true,
+    "open": true,
+    "seen": 1798702622133,
+    "pin": "7b1eaab7-838f-4ab8-a29d-f3ef38244e9c"
+   }
+  ]
+ },
+ "windows.4": {
+  "version": 2,
+  "salt": "36d65899-cdcd-478e-b2a3-9ae2612e16b9",
+  "windows": [
+   {
+    "id": "91a9e55e-18d6-4e81-bb1f-328fce35445d",
+    "win": "w3",
+    "app": "com.google.chrome",
+    "doc": "",
+    "title": "c0fd5ea0644fbb51",
+    "only": false,
+    "open": true,
+    "seen": 1798702622133,
+    "pin": "6c10039e-7a88-4c81-bd93-4b70f49af762",
+    "before": {
+     "x": 0,
+     "y": 40,
+     "width": 750,
+     "height": 940
+    },
+    "at": {
+     "x": 0,
+     "y": 510,
+     "width": 750,
+     "height": 470
+    }
+   }
+  ]
+ },
+ "windows.2": {
+  "version": 2,
+  "salt": "36d65899-cdcd-478e-b2a3-9ae2612e16b9",
+  "windows": [
+   {
+    "id": "d9204cce-55d5-4050-bf75-67855e2ed11e",
+    "win": "w5",
+    "app": "com.anthropic.claudefordesktop",
+    "doc": "",
+    "title": "a7a8dcc40afd3309",
+    "only": true,
+    "open": true,
+    "seen": 1798702622133,
+    "pin": "7bd383cd-3b28-4327-82c5-a3c204718ab3",
+    "before": {
+     "x": 0,
+     "y": 0,
+     "width": 800,
+     "height": 600
+    },
+    "at": {
+     "x": 0,
+     "y": 40,
+     "width": 1500,
+     "height": 940
+    }
+   }
+  ]
+ },
+ "windows.5": {
+  "version": 2,
+  "salt": "36d65899-cdcd-478e-b2a3-9ae2612e16b9",
+  "windows": [
+   {
+    "id": "1e2ec42d-8d72-4bf0-acc1-f2067981f652",
+    "win": "w8",
+    "app": "com.acme.notes",
+    "doc": "",
+    "title": "adc767d39121dc43",
+    "only": true,
+    "open": true,
+    "seen": 1798702623881,
+    "pin": "stash"
+   },
+   {
+    "id": "59dbf5ef-a606-4704-9b5d-237190648dd7",
+    "win": "w4",
+    "app": "com.google.chrome",
+    "doc": "",
+    "title": "ae57b55e8b5a6424",
+    "only": false,
+    "open": true,
+    "seen": 1798702623231,
+    "before": {
+     "x": 0,
+     "y": 40,
+     "width": 750,
+     "height": 940
+    },
+    "at": {
+     "x": 0,
+     "y": 510,
+     "width": 750,
+     "height": 470
+    },
+    "pin": null
+   }
+  ]
+ },
+ "windows.1": {
+  "version": 2,
+  "salt": "36d65899-cdcd-478e-b2a3-9ae2612e16b9",
+  "windows": [
+   {
+    "id": "d18031c4-b591-4bc1-9723-73d2c78481d4",
+    "win": "w2",
+    "app": "com.microsoft.vscode",
+    "doc": "",
+    "title": "bdc74ce56d881ddd",
+    "only": false,
+    "open": true,
+    "seen": 1798702623418,
+    "before": {
+     "x": 750,
+     "y": 40,
+     "width": 750,
+     "height": 940
+    },
+    "at": {
+     "x": 1500,
+     "y": 40,
+     "width": 2560,
+     "height": 1400
+    },
+    "pin": "7b1eaab7-838f-4ab8-a29d-f3ef38244e9c"
+   }
+  ]
+ },
+ "apps": {
+  "version": 2,
+  "apps": [
+   {
+    "id": "f2105fd6-5b2b-4f5b-89b2-6cde78710dc0",
+    "names": [
+     "Acme Notes",
+     "Acme 笔记"
+    ],
+    "mac": [
+     "com.acme.notes"
+    ],
+    "windows": []
+   }
+  ]
+ },
+ "files": {
+  "version": 2,
+  "files": {
+   "ab5f74b2-ce2c-44d7-aee1-7781f48b1396": [
+    {
+     "id": "file-1",
+     "kind": "folder",
+     "name": "medeo"
+    }
+   ]
+  }
+ },
+ "choices": {
+  "version": 2,
+  "salt": "1c55d2f3-09a7-4167-abd2-199b9f6bc844",
+  "choices": [
+   {
+    "text": "me",
+    "app": "com.microsoft.vscode",
+    "print": "366b8d06fea714c3"
+   },
+   {
+    "text": "cl",
+    "app": "com.anthropic.claudefordesktop",
+    "print": "84f703243861874f"
+   }
+  ]
+ },
+ "explained": true
+}

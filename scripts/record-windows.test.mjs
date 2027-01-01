@@ -2,11 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { check, record } from './record-windows.mjs';
-import { anonymizer, recorder } from './window-recorder/anonymize.ts';
-import { KNOWN } from '../plugins/window-switcher/src/apps.ts';
+import { COMMON, anonymizer, recorder } from './window-recorder/anonymize.ts';
 
 const win = (id, application, application_id, title, more = {}) => ({ id, title, application, application_id, application_path: `/Users/miller/${application}.app`, bundle_id: application_id, frame: { x: 1, y: 2, width: 3, height: 4 }, display_id: '69', minimized: false, fullscreen: false, hidden: false, focused: false, ...more });
-const NAMES = KNOWN.map(a => a.names[0]);
 
 test('nothing of a title, a path, a document or an app nobody knows is left', () => {
   const { window, screen } = anonymizer();
@@ -16,7 +14,7 @@ test('nothing of a title, a path, a document or an app nobody knows is left', ()
     win('t-5', 'Google Chrome', 'com.google.Chrome', 'Picture in Picture'), win('t-6', 'Millers', 'millers-aabbccdd', ''),
   ].map(window);
   assert.deepEqual(list.map(w => w.title), ['(1) Title 1 - Google Chrome', 'Title 1 - Google Chrome', 'Title 2 — Title 3', '● Title 4 - Title 5 - Visual Studio Code', 'Picture in picture', '']);
-  assert.deepEqual(list.map(w => [w.application, w.application_id]), [['Google Chrome', 'com.google.Chrome'], ['Google Chrome', 'com.google.Chrome'], ['App 1', 'com.example.app1'], ['Visual Studio Code', 'code-00000001'], ['Google Chrome', 'com.google.Chrome'], ['App 2', 'app2-00000000']]);
+  assert.deepEqual(list.map(w => [w.application, w.application_id]), [['Google Chrome', 'com.google.Chrome'], ['Google Chrome', 'com.google.Chrome'], ['App 1', 'com.example.app1'], ['Code', 'code-00000001'], ['Google Chrome', 'com.google.Chrome'], ['App 2', 'app2-00000000']]);
   const text = JSON.stringify([list, screen({ id: '69', uuid: '37D8832A-2D66', name: "Miller's Display", primary: true, scale: 2, frame: {}, visible_frame: {} })]);
   assert.ok(!/miller|salary|secret|budget|abc123|37D8|Users/i.test(text), text);
 });
@@ -32,11 +30,11 @@ test('a recording is read in parts, and one with a title in it is refused', asyn
   const parts = [{ events: [{ at: 0, windows: [{ title: 'Title 1 - Google Chrome' }] }], more: true }, { events: [{ at: 5, gone: ['w1'] }], more: false }], ran = [];
   const recording = await record({ run: async command => { ran.push(command); return command === 'recorder.read' ? parts.shift() : { ok: true }; }, stop: async () => {}, system: 'mac' });
   assert.deepEqual([ran, recording.events.length, recording.source], [['recorder.start', 'recorder.stop', 'recorder.read', 'recorder.read'], 2, 'recorded']);
-  assert.ok(check(recording, NAMES));
-  for (const title of ['Salary', 'Title 1 - Salary', '(1) Salary - Google Chrome']) assert.throws(() => check({ events: [{ windows: [{ title }] }] }, NAMES), /nothing was written/);
+  assert.ok(check(recording, COMMON));
+  for (const title of ['Salary', 'Title 1 - Salary', '(1) Salary - Google Chrome']) assert.throws(() => check({ events: [{ windows: [{ title }] }] }, COMMON), /nothing was written/);
 });
 
 test('no recording in the repository has a title in it', async () => {
-  const folder = new URL('../plugins/window-switcher/tests/recordings/', import.meta.url), { default: quirks } = await import('../plugins/window-switcher/src/quirks.json', { with: { type: 'json' } });
-  for (const file of await readdir(folder)) assert.ok(check(JSON.parse(await readFile(new URL(file, folder), 'utf8')), [...NAMES, ...quirks.quirks.flatMap(q => q.float ?? [])]), file);
+  const folder = new URL('../plugins/window-switcher/tests/recordings/', import.meta.url);
+  for (const file of await readdir(folder)) assert.ok(check(JSON.parse(await readFile(new URL(file, folder), 'utf8')), COMMON), file);
 });

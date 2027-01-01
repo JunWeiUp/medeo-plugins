@@ -1,0 +1,266 @@
+{
+ "containers": {
+  "version": 1,
+  "containers": [
+   {
+    "id": "bedc18b1-d941-4d5f-8d52-12371cbd69e6",
+    "slot": 1,
+    "name": "Code",
+    "rules": [
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a3e0470d-e27d-48d4-a9fd-304e4139667d",
+    "slot": 2,
+    "name": "Chrome",
+    "rules": [
+     {
+      "app": "Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "9e0cd1fa-4317-44a5-8fc6-190a7a33e05c",
+    "slot": 3,
+    "name": "Claude",
+    "rules": [
+     {
+      "app": "Claude",
+      "ids": [
+       "com.anthropic.claudefordesktop"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "49949b68-3e91-4546-ac8e-91c248fc2733",
+    "slot": 4,
+    "name": "微信",
+    "rules": [
+     {
+      "app": "微信",
+      "ids": [
+       "com.tencent.xinWeChat"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "f53ac52a-b99b-4447-88df-75bb40276c80",
+    "slot": 5,
+    "name": "Notion",
+    "rules": [
+     {
+      "app": "Notion",
+      "ids": [
+       "notion.id"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ca2cbedc-40ae-4b54-8baf-1a7fbbc7d82c",
+    "slot": 6,
+    "name": "Obsidian",
+    "rules": [
+     {
+      "app": "Obsidian",
+      "ids": [
+       "md.obsidian"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "36a0da96-f104-44c7-910f-555cf37496c5",
+    "slot": 7,
+    "name": "Slack",
+    "rules": [
+     {
+      "app": "Slack",
+      "ids": [
+       "com.tinyspeck.slackmacgap"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "48df0916-9a13-4637-bfb0-f7fbd8dea487",
+    "slot": 8,
+    "name": "Figma",
+    "rules": [
+     {
+      "app": "Figma",
+      "ids": [
+       "com.figma.Desktop"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "9b2f345d-b774-4dff-bab6-5d9b063005ee",
+    "slot": 9,
+    "name": "Zed",
+    "rules": [
+     {
+      "app": "Zed",
+      "ids": [
+       "dev.zed.Zed"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "containers.backup": {
+  "version": 1,
+  "containers": [
+   {
+    "id": "bedc18b1-d941-4d5f-8d52-12371cbd69e6",
+    "slot": 1,
+    "name": "Code",
+    "rules": [
+     {
+      "app": "Code",
+      "ids": [
+       "com.microsoft.VSCode"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a3e0470d-e27d-48d4-a9fd-304e4139667d",
+    "slot": 2,
+    "name": "Chrome",
+    "rules": [
+     {
+      "app": "Chrome",
+      "ids": [
+       "com.google.Chrome"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "9e0cd1fa-4317-44a5-8fc6-190a7a33e05c",
+    "slot": 3,
+    "name": "Claude",
+    "rules": [
+     {
+      "app": "Claude",
+      "ids": [
+       "com.anthropic.claudefordesktop"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "49949b68-3e91-4546-ac8e-91c248fc2733",
+    "slot": 4,
+    "name": "微信",
+    "rules": [
+     {
+      "app": "微信",
+      "ids": [
+       "com.tencent.xinWeChat"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "f53ac52a-b99b-4447-88df-75bb40276c80",
+    "slot": 5,
+    "name": "Notion",
+    "rules": [
+     {
+      "app": "Notion",
+      "ids": [
+       "notion.id"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ca2cbedc-40ae-4b54-8baf-1a7fbbc7d82c",
+    "slot": 6,
+    "name": "Obsidian",
+    "rules": [
+     {
+      "app": "Obsidian",
+      "ids": [
+       "md.obsidian"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "36a0da96-f104-44c7-910f-555cf37496c5",
+    "slot": 7,
+    "name": "Slack",
+    "rules": [
+     {
+      "app": "Slack",
+      "ids": [
+       "com.tinyspeck.slackmacgap"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "48df0916-9a13-4637-bfb0-f7fbd8dea487",
+    "slot": 8,
+    "name": "Figma",
+    "rules": [
+     {
+      "app": "Figma",
+      "ids": [
+       "com.figma.Desktop"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "9b2f345d-b774-4dff-bab6-5d9b063005ee",
+    "slot": 9,
+    "name": "Zed",
+    "rules": [
+     {
+      "app": "Zed",
+      "ids": [
+       "dev.zed.Zed"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "workspaces": {
+  "version": 2,
+  "workspaces": [
+   {
+    "id": "1c441108-2a8c-4dce-83ec-fbd90baa547f",
+    "name": "工作区 1",
+    "containers": [
+     "bedc18b1-d941-4d5f-8d52-12371cbd69e6",
+     "a3e0470d-e27d-48d4-a9fd-304e4139667d",
+     "9e0cd1fa-4317-44a5-8fc6-190a7a33e05c",
+     "49949b68-3e91-4546-ac8e-91c248fc2733"
+    ],
+    "hotkey": {
+     "mac": null,
+     "windows": null
+    }
+   }
+  ],
+  "extras": {}
+ }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Writes down how windows come, change and go on this computer, for the tests of Window Switcher:
+// Writes down how windows come, change and go on this computer, for the tests of Window Management:
 //   node scripts/record-windows.mjs <name> [--channel stg|prd]   → plugins/window-switcher/tests/recordings/<name>.json
 // It loads the recorder (scripts/window-recorder) into a Medeo in developer mode, which asks once whether it may. No title leaves
 // the recorder: it writes `Title 1` for each. Look at the file before you commit it, and describe in `setup` what the test does.
@@ -38,9 +38,9 @@ async function main([name, ...rest]) {
   const ask = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const recording = await record({ run, stop: () => ask.question('Recording. Do what is to be tested, then press Return. '), system: process.platform === 'win32' ? 'windows' : 'mac' });
-    const { KNOWN } = await import('../plugins/window-switcher/src/apps.ts'), { default: quirks } = await import('../plugins/window-switcher/src/quirks.json', { with: { type: 'json' } });
+    const { COMMON } = await import('./window-recorder/anonymize.ts');
     const file = path.join(repo, 'plugins/window-switcher/tests/recordings', `${name}.json`);
-    await writeFile(file, JSON.stringify(check(recording, [...KNOWN.map(a => a.names[0]), ...quirks.quirks.flatMap(q => q.float ?? [])]), null, 1) + '\n', { flag: 'wx' });
+    await writeFile(file, JSON.stringify(check(recording, COMMON), null, 1) + '\n', { flag: 'wx' });
     console.log(`${recording.events.length} changes → ${path.relative(repo, file)}`);
   } finally { ask.close(); await call(['stop', ID]).catch(() => {}); console.log('Remove "Window Recorder" in the plugin center when you are done.'); }
 }
