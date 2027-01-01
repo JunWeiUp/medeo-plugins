@@ -2,7 +2,7 @@
 
 A sidebar at the left edge of the screen lists every open window. Click one, press ⌘Tab, or type two or three letters, and you are in exactly the window you want, not just in its app.
 
-Needs a Medeo later than 0.1.91, on macOS or Windows.
+Needs Medeo 0.1.93 or later, on macOS or Windows.
 
 ## Turning it on
 

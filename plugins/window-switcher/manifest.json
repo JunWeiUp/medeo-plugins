@@ -3,10 +3,10 @@
   "name": "Window Management",
   "description": "Every window of every app in a sidebar at the left edge, under ⌘Tab (Alt+Tab on Windows) and by a few letters. Switches to exactly the one you want, and keeps your windows in workspaces.",
   "icon": "icon.svg",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "api_version": 1,
   "engines": {
-    "medeo": ">=0.1.91"
+    "medeo": ">=0.1.93"
   },
   "platforms": [
     "macos",
